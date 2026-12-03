@@ -1,5 +1,11 @@
 # 更新记录
 
+## 2.5.1
+
+- 修复 V3 设备码轮询把 HTTP 403/404/409 当作“授权被拒绝”并删除本地授权状态的问题：现在保留授权到本地 `expires_at`，只有服务端明确返回 `expired`/`denied` 才清理，避免用户完成浏览器授权后丢失绑定、反复“重新发起”。
+- 轮询失败时透传服务端响应 `detail`，并在 `status` 应答新增 `authorization.last_poll_status`/`last_poll_detail` 诊断字段（不暴露 `exchange`、`state` 等凭据）。
+- 更新授权轮询错误语义的单元测试：403/404/409 保留状态，`expired`/`denied` 才清理。
+
 ## 2.5.0
 
 - 生产默认入口切换至 V3 云原生网关 `https://platform.filtalgo.com`。

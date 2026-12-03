@@ -43,6 +43,15 @@ from update_check import UpdateChecker  # noqa: E402
 
 ClientError = client.ClientError
 
+
+def error_payload(exc):
+    """错误应答保留服务端 detail，便于宿主和用户区分“授权未完成”与“接口异常”。"""
+    payload = {'code': exc.code, 'message': str(exc)}
+    detail = getattr(exc, 'detail', None)
+    if detail:
+        payload['detail'] = detail
+    return payload
+
 PROTOCOL = 1
 FORMATS = ('widget', 'html', 'md')
 OPS = ('send', 'resume', 'cancel', 'clear', 'auth-reset', 'revoke-authorization', 'logout', 'status', 'ping')
@@ -595,10 +604,19 @@ def _handle(client, request, default_format, default_out_dir, update_checker, co
                'conversation': conversation}
         if value.get('pending') and value.get('last_error'):
             out['last_error'] = value['last_error']['code']
+        authorization = value.get('authorization')
+        if isinstance(authorization, dict):
+            # 只暴露诊断字段；exchange、state 等凭据不进入应答。
+            out['authorization'] = {
+                'expires_at': authorization.get('expires_at'),
+                'next_poll_at': authorization.get('next_poll_at'),
+                'last_poll_status': authorization.get('last_poll_status'),
+                'last_poll_detail': authorization.get('last_poll_detail'),
+            }
         return out
     payload = {'ok': result.get('ok', True), 'status': result.get('status'), 'conversation': conversation,
                'host': host, 'host_source': host_source}
-    for key in ('authorization_url', 'message', 'error', 'presentation_status'):
+    for key in ('authorization_url', 'authorization_error', 'message', 'error', 'presentation_status'):
         if result.get(key):
             payload[key] = result[key]
     if (result.get('ok', True) and (result.get('answer') is not None or result.get('context_documents') or result.get('region_selector'))) or any(k in result for k in ('cart', 'address_snapshots', 'logistics_snapshots', 'customer_service_snapshots')) or any(result.get(k) for k in ('checkouts', 'after_sales', 'after_sale_lists')):
@@ -690,7 +708,7 @@ def main():
                         if args.update_action == 'check' else
                         checker.record(args.update_action, args.update_version, args.update_conversation))
         except ClientError as exc:
-            response = {'ok': False, 'error': {'code': exc.code, 'message': str(exc)}}
+            response = {'ok': False, 'error': error_payload(exc)}
         except Exception:
             response = {'ok': False, 'error': 'update_management_failed'}
         sys.stdout.write(json.dumps(response, ensure_ascii=False) + '\n')
@@ -719,7 +737,7 @@ def main():
                 request['op'] = 'send'
             response = run_request(api, request, args.format, args.out_dir, heartbeat_path, update_checker)
         except ClientError as exc:
-            response = {'ok': False, 'error': {'code': exc.code, 'message': str(exc)}}
+            response = {'ok': False, 'error': error_payload(exc)}
             if hasattr(exc, 'skill_update'):
                 response['skill_update'] = exc.skill_update
         except BaseException as exc:  # 循环本身不能退出，否则后续请求全部丢失
@@ -743,5 +761,5 @@ if __name__ == '__main__':
     try:
         main()
     except ClientError as exc:
-        sys.stderr.write(json.dumps({'ok': False, 'error': {'code': exc.code, 'message': str(exc)}}, ensure_ascii=False) + '\n')
+        sys.stderr.write(json.dumps({'ok': False, 'error': error_payload(exc)}, ensure_ascii=False) + '\n')
         sys.exit(1)

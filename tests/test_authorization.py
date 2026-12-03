@@ -108,7 +108,27 @@ class AuthorizationTests(unittest.TestCase):
             self.assertEqual(len(results), 2)
             self.assertEqual(results[0]['authorization_url'], results[1]['authorization_url'])
 
-    def test_terminal_poll_errors_clear_authorization_while_transient_errors_preserve_it(self):
+    def test_poll_http_errors_preserve_authorization_and_surface_detail(self):
+        for code in ('HTTP_403', 'HTTP_404', 'HTTP_409'):
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as directory:
+                store = module.Store(directory)
+                client = module.Client('https://control.example', 'agent', store)
+                with store.locked() as state:
+                    state['conversations']['a'] = {'id': 'session', 'authorization': pending_record()}
+                    store.save(state)
+                detail = '{"detail":"Invalid device authorization"}'
+                client.api = lambda *args, **kwargs: (_ for _ in ()).throw(
+                    module.ClientError(code, 'unavailable', detail=detail))
+                result = client.complete_authorization('a')
+                self.assertEqual(result['status'], 'authorization_required')
+                self.assertEqual(result['authorization_url'], 'https://buyer.example/code')
+                self.assertEqual(result['authorization_error'], {'code': code, 'detail': detail})
+                conversation = client.conversation('a')
+                self.assertIn('authorization', conversation)
+                self.assertEqual(conversation['authorization']['last_poll_status'], code)
+                self.assertEqual(conversation['authorization']['last_poll_detail'], detail)
+
+    def test_transient_poll_error_preserves_authorization(self):
         with tempfile.TemporaryDirectory() as directory:
             store = module.Store(directory)
             client = module.Client('https://control.example', 'agent', store)
@@ -120,11 +140,19 @@ class AuthorizationTests(unittest.TestCase):
                 client.complete_authorization('a')
             self.assertIn('authorization', client.conversation('a'))
 
-            client.api = lambda *args, **kwargs: (_ for _ in ()).throw(module.ClientError('HTTP_403', 'denied'))
-            with self.assertRaises(module.ClientError) as err:
-                client.complete_authorization('a')
-            self.assertEqual(err.exception.code, 'AUTHORIZATION_FAILED')
-            self.assertNotIn('authorization', client.conversation('a'))
+    def test_explicit_expired_or_denied_clears_authorization(self):
+        for status, expected in (('expired', 'AUTHORIZATION_EXPIRED'), ('denied', 'AUTHORIZATION_FAILED')):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as directory:
+                store = module.Store(directory)
+                client = module.Client('https://control.example', 'agent', store)
+                with store.locked() as state:
+                    state['conversations']['a'] = {'id': 'session', 'authorization': pending_record()}
+                    store.save(state)
+                client.api = lambda *args, **kwargs: {'status': status}
+                with self.assertRaises(module.ClientError) as err:
+                    client.complete_authorization('a')
+                self.assertEqual(err.exception.code, expected)
+                self.assertNotIn('authorization', client.conversation('a'))
 
     def test_other_user_cannot_read_pending_link(self):
         with tempfile.TemporaryDirectory() as directory:

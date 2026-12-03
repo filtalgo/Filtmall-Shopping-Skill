@@ -30,9 +30,10 @@ def _valid_oauth_session_path(path, suffix=''):
 
 
 class ClientError(Exception):
-    def __init__(self, code, message):
+    def __init__(self, code, message, detail=None):
         super().__init__(message)
         self.code = code
+        self.detail = detail
 
 
 def decode_region_selector(document):
@@ -83,7 +84,13 @@ class HTTP:
                 except ValueError:
                     raise ClientError('INVALID_RESPONSE', '响应不是 JSON，保留原请求并使用 resume 核对。') from None
         except error.HTTPError as exc:
-            raise ClientError('HTTP_' + str(exc.code), 'Control 返回 HTTP ' + str(exc.code) + '；未自动重试或切换环境。') from None
+            detail = None
+            try:
+                raw = exc.read(2048)
+                detail = raw.decode('utf8', 'replace')[:300] if raw else None
+            except (OSError, ValueError, AttributeError):
+                detail = None
+            raise ClientError('HTTP_' + str(exc.code), 'Control 返回 HTTP ' + str(exc.code) + '；未自动重试或切换环境。', detail=detail) from None
         except (error.URLError, TimeoutError, OSError):
             raise ClientError('RESULT_UNKNOWN', '连接中断或超时；结果未知，使用同一会话的 resume，不要重发新消息。') from None
 
@@ -441,12 +448,24 @@ class Client:
             result = self.api('POST', pending['poll_path'], {'exchange': pending['exchange']})
         except ClientError as exc:
             if exc.code in ('HTTP_403', 'HTTP_404', 'HTTP_409'):
+                # 轮询接口报错不等于用户拒绝授权：403 也可能只是服务端暂未确认或尚未授权。
+                # 一次性删掉本地授权会让用户在浏览器里刚完成的授权作废，并陷入“重新发起”的死循环，
+                # 所以只记录诊断信息，保留授权到本地 expires_at；只有服务端明确 expired/denied 才清理。
+                interval = pending.get('interval', 5)
+                if not isinstance(interval, int) or isinstance(interval, bool) or not 1 <= interval <= 300:
+                    interval = 5
+                detail = getattr(exc, 'detail', None)
                 with self.store.locked() as state:
-                    conversation = state['conversations'].get(key) or {}
-                    if conversation.get('authorization', {}).get('id') == pending['id']:
-                        conversation.pop('authorization', None)
+                    current = (state['conversations'].get(key) or {}).get('authorization')
+                    if current and current.get('id') == pending['id']:
+                        current['last_poll_status'] = exc.code
+                        current['last_poll_detail'] = detail
+                        current['next_poll_at'] = int(time.time() * 1000) + interval * 1000
                         self.store.save(state)
-                raise ClientError('AUTHORIZATION_FAILED', '授权已失效或被拒绝，请重新发起业务请求。') from None
+                return {'ok': True, 'status': 'authorization_required', 'conversation': key,
+                        'authorization_url': pending['url'],
+                        'authorization_error': {'code': exc.code, 'detail': detail},
+                        'message': '授权状态暂未确认（%s），已保留本次授权；请完成商城授权后用 resume 继续。' % exc.code}
             raise
         if not isinstance(result, dict):
             raise ClientError('INVALID_RESPONSE', '授权状态响应无效。')
