@@ -333,6 +333,121 @@ def resolve_host(request, client, conversation):
     return host, source, raw
 
 
+CHECKOUT_TERMINAL_STATUSES = frozenset(('completed', 'cancelled', 'canceled'))
+
+
+def _checkout_value(document):
+    value = document.get('value') if isinstance(document, dict) else None
+    return value if isinstance(value, dict) else {}
+
+
+def _checkout_signature(value):
+    amounts = value.get('amounts') if isinstance(value, dict) else None
+    total = amounts.get('total') if isinstance(amounts, dict) else None
+    if not isinstance(total, dict):
+        return None
+    currency, minor = total.get('currency'), total.get('minor_units')
+    if isinstance(minor, bool):
+        return None
+    if isinstance(minor, int):
+        normalized_minor = minor
+    elif isinstance(minor, str) and re.fullmatch(r'\d{1,30}', minor):
+        normalized_minor = int(minor)
+    else:
+        return None
+    if currency not in ('CNY', 'USD', 'EUR', 'GBP') or normalized_minor < 0:
+        return None
+    items = value.get('items') if isinstance(value.get('items'), list) else []
+    quantity = 0
+    for item in items:
+        if not isinstance(item, dict):
+            return None
+        count = item.get('quantity')
+        if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+            return None
+        quantity += count
+    return (currency, normalized_minor, quantity) if quantity > 0 else None
+
+
+def _merge_checkout_pair(preview, session):
+    preview_value = _checkout_value(preview)
+    session_value = _checkout_value(session)
+    if preview_value.get('status') != 'current' or session_value.get('status') != 'current':
+        return None
+    checkout_status = str(session_value.get('checkout_status') or '').lower()
+    if checkout_status in CHECKOUT_TERMINAL_STATUSES:
+        return (session, 'checkout')
+    links = session_value.get('links') if isinstance(session_value.get('links'), list) else []
+    has_payment = any(isinstance(link, dict) and link.get('rel') == 'payment' for link in links)
+    value = dict(preview_value)
+    value['mode'] = (
+        'session'
+        if checkout_status == 'in_progress' or (has_payment and checkout_status != 'ready_for_payment')
+        else 'preview'
+    )
+    value['status'] = 'current'
+    value['items'] = preview_value.get('items') or session_value.get('items') or []
+    value['amounts'] = preview_value.get('amounts') or session_value.get('amounts') or {}
+    value['checkout_status'] = session_value.get('checkout_status', preview_value.get('checkout_status'))
+    value['payment_status'] = session_value.get('payment_status', preview_value.get('payment_status'))
+    value['links'] = session_value.get('links') or preview_value.get('links') or []
+    if not value.get('next_actions') and session_value.get('next_actions'):
+        value['next_actions'] = session_value['next_actions']
+    document = dict(preview)
+    document['value'] = value
+    document['revision'] = max(preview.get('revision') or 0, session.get('revision') or 0)
+    document['display_order'] = min(preview.get('display_order') or 0, session.get('display_order') or 0)
+    return (document, 'checkout')
+
+
+def merge_checkout_documents(ordered):
+    """Merge preview/session documents for the same checkout inside one Control session."""
+    checkouts, passthrough = [], []
+    for pair in ordered:
+        (checkouts if pair[1] == 'checkout' else passthrough).append(pair)
+
+    used, merged = set(), []
+    by_checkout = {}
+    for index, (document, _kind) in enumerate(checkouts):
+        checkout_id = _checkout_value(document).get('checkout_id')
+        if isinstance(checkout_id, str) and checkout_id:
+            by_checkout.setdefault(checkout_id, []).append(index)
+
+    for indices in by_checkout.values():
+        previews = [i for i in indices if _checkout_value(checkouts[i][0]).get('mode') == 'preview']
+        sessions = [i for i in indices if _checkout_value(checkouts[i][0]).get('mode') != 'preview']
+        if not previews or not sessions:
+            continue
+        preview = checkouts[max(previews, key=lambda i: checkouts[i][0].get('revision') or 0)][0]
+        session = checkouts[max(sessions, key=lambda i: checkouts[i][0].get('revision') or 0)][0]
+        pair = _merge_checkout_pair(preview, session)
+        if pair is not None:
+            merged.append(pair)
+            used.update(indices)
+
+    by_signature = {}
+    for index, (document, _kind) in enumerate(checkouts):
+        if index in used:
+            continue
+        signature = _checkout_signature(_checkout_value(document))
+        if signature is not None:
+            by_signature.setdefault(signature, []).append(index)
+
+    for indices in by_signature.values():
+        previews = [i for i in indices if _checkout_value(checkouts[i][0]).get('mode') == 'preview']
+        sessions = [i for i in indices if _checkout_value(checkouts[i][0]).get('mode') != 'preview']
+        if len(previews) != 1 or len(sessions) != 1:
+            continue
+        pair = _merge_checkout_pair(checkouts[previews[0]][0], checkouts[sessions[0]][0])
+        if pair is not None:
+            merged.append(pair)
+            used.update(indices)
+
+    merged.extend(pair for index, pair in enumerate(checkouts) if index not in used)
+    merged.extend(passthrough)
+    return merged
+
+
 def render(result, fmt, max_cards, all_cards=False):
     budget = cards.ImageBudget()
     out = {'answer': answer_text(result), '_format': fmt, '_image_budget': budget}
@@ -377,6 +492,8 @@ def render(result, fmt, max_cards, all_cards=False):
             continue
         try:
             ordered = [(document, kind) for docs, kind in documents for document in docs]
+            if field == 'checkout':
+                ordered = merge_checkout_documents(ordered)
             ordered.sort(key=lambda pair: (pair[0].get('display_order', 0), pair[0].get('revision', 0)))
             md_parts, links = [], []
             for document, kind in ordered:
@@ -385,7 +502,7 @@ def render(result, fmt, max_cards, all_cards=False):
                 links.extend(navigation)
             md_combined = '\n'.join(md_parts)
             md_sections_by_field[field] = md_combined
-            out[field + '_count'] = sum(len(docs) for docs, _ in documents)
+            out[field + '_count'] = len(ordered)
             if field == 'checkout':
                 out['payment_links'] = list(dict.fromkeys(url for _, url, rel in links if rel == 'payment'))
             if fmt == 'md':
