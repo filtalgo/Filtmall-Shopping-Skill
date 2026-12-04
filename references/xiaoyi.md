@@ -6,7 +6,7 @@
 
 所有方法都 POST 到运维提供的 `https://<control-host>/a2a/xiaoyi`，请求头 `Content-Type: application/json`。禁用时路由不注册；404 也可能来自代理路径错误，需运维核实。不要把 protocol-adapter `/gateway/mcp` 或 Agent Runtime 内部地址当作此入口。
 
-宿主配置建议：`FILTALGO_CONTROL_URL`、`FILTALGO_A2A_ACCESS_KEY`、`FILTALGO_A2A_SECRET_KEY`。这些只是接入宿主的约定，不是 Control 自身环境变量。SK 只供可信宿主使用；不可信模型执行环境应由宿主代理完成签名和请求。
+宿主配置建议：小艺渠道的 `FILTALGO_A2A_ACCESS_KEY`、`FILTALGO_A2A_SECRET_KEY`；`FILTALGO_CONTROL_URL` / `FILTALGO_AGENT_ID` 仅用于本 Skill 连接 Control（非生产时由宿主注入），不是小艺 Control 自身的环境变量。SK 只供可信宿主使用；不可信模型执行环境应由宿主代理完成签名和请求。
 
 初始化请求头：
 

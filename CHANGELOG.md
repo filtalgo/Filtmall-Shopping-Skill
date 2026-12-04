@@ -1,5 +1,12 @@
 # 更新记录
 
+## 2.5.3
+
+- 环境切换改为宿主注入：默认生产；非生产测试由可信宿主设置 `FILTALGO_ENVIRONMENT=pre`，并成对设置 `FILTALGO_CONTROL_URL` 与 `FILTALGO_AGENT_ID`。新增 `scripts/runtime_env.py` 统一解析环境、目标、买家域与地区快照；缺失或非法配置直接拒绝启动，不静默回退生产。
+- 非生产环境自动关闭双入口解析与生产版本更新提醒，保留 pre-m 单入口；正文中的生产商品链接归一到当前买家域，避免 pre 测试点击跳到生产商品页。`ping` / `status` 回显 `environment`，`calls.jsonl` 记录环境。
+- 公开包不再携带非生产目标：`defaults.json` 只保留派生配置；`validate:skills` 硬拦截非生产默认值、非生产目标和包内 pre 端点。
+- `--control-url` / `--agent-id` 保留为兼容校验，切换环境请使用宿主环境变量；新增 `docs/filtmall-shopping-environments.md` 内部 runbook。
+
 ## 2.5.2
 
 - 默认云端 Agent 切换为独立 Agent `filtmall-shopping-skill`，与生产商城商务助手 `production-shopping-commerce` 解耦；模型、扩展、工具与 Prompt 配置保持一致。

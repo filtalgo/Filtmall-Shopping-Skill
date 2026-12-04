@@ -7,6 +7,8 @@ import sys
 import unicodedata
 from pathlib import Path
 
+import runtime_env
+
 SKILL_DIR = Path(__file__).resolve().parents[1]
 DATA_PATH = SKILL_DIR / 'data' / 'regions-prod.json'
 LEVELS = ('province', 'city', 'district', 'street')
@@ -207,16 +209,35 @@ def main():
         request = json.load(sys.stdin)
         if not isinstance(request, dict):
             raise ValueError('请求必须为 JSON 对象')
-        if 'environment' not in request:
-            request['environment'] = json.loads((SKILL_DIR / 'defaults.json').read_text(encoding='utf8'))['environment']
-        environment = request['environment']
+        requested = request.get('environment')
+        if requested is not None:
+            if not isinstance(requested, str) or not requested.strip():
+                raise ValueError('environment 必须是非空字符串')
+            requested = requested.strip()
         data_file = args.data_file
         if data_file is None:
-            if environment not in ('prod', 'pre'):
-                raise ValueError('当前环境没有内置地区目录，请用--data-file提供同环境可信目录')
-            data_file = SKILL_DIR / 'data' / ('regions-' + environment + '.json')
+            if requested is not None:
+                requested = requested.lower()
+                if requested not in runtime_env.SUPPORTED_ENVIRONMENTS:
+                    raise runtime_env.ConfigurationError(
+                        'ENVIRONMENT_INVALID', 'environment 只能是 prod 或 pre；其他目录请用 --data-file')
+                active = runtime_env.explicit_environment()
+                if active is not None and requested != active:
+                    raise runtime_env.ConfigurationError(
+                        'ENVIRONMENT_MISMATCH',
+                        'environment=%s 与宿主环境 %s 不一致；不要照抄另一环境的示例。' % (requested, active),
+                    )
+            environment = requested or runtime_env.environment_name()
+            if environment == runtime_env.environment_name():
+                data_file = runtime_env.regions_file()
+            else:
+                # 未显式设置宿主环境时，仍允许调用方明确选择另一套内置快照。
+                data_file = SKILL_DIR / 'data' / ('regions-' + environment + '.json')
         data = json.loads(data_file.read_text(encoding='utf-8-sig'))
+        request['environment'] = requested or data.get('environment')
         result = lookup(request, data)
+    except runtime_env.ConfigurationError as exc:
+        result = {'ok': False, 'error': exc.code, 'message': str(exc)}
     except (ValueError, KeyError, OSError) as exc:
         result = {'ok': False, 'error': 'INVALID_REQUEST_OR_DATA', 'message': str(exc)}
     print(json.dumps(result, ensure_ascii=False))

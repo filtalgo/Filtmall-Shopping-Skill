@@ -4,7 +4,7 @@
 
 ## 离线地区解析工具（`scripts/region_lookup.py`）
 
-包内随附只读地区快照 `data/regions-prod.json`（默认生产环境 `prod`）与 `data/regions-pre.json`（仅明确切换到 `pre` 时使用），无需联网或调用后端 `/system/region/resolve`。`environment` 必须与当前实际连接环境一致，省略时读取 `defaults.json`（正式包为 `prod`）；不得跨环境混用地区 ID 或把 `pre` 快照改名为 `prod`。
+包内随附只读地区快照 `data/regions-prod.json`（默认生产环境 `prod`）与 `data/regions-pre.json`（宿主环境为 `pre` 时使用），无需联网或调用后端 `/system/region/resolve`。`environment` **省略时跟随宿主环境**（`FILTALGO_ENVIRONMENT`，默认 `prod`）；显式传入的值必须与宿主环境一致，否则返回 `ENVIRONMENT_MISMATCH`。不要照抄示例里的 `prod`，也不得跨环境混用地区 ID 或把 `pre` 快照改名为 `prod`。只有在 `--data-file` 指定自定义目录时，才需要显式传入与该目录一致的 `environment`。
 
 通过标准输入传入单行 JSON，读取单行 JSON 输出：
 
@@ -13,13 +13,13 @@ python3 "<skill-dir>/scripts/region_lookup.py"
 ```
 
 ```json
-{"environment":"prod","op":"prepare","address":"浙江省杭州市西湖区翠苑街道测试路1号"}
-{"environment":"prod","op":"prepare","names":["福建省","厦门市","翔安区"],"detail":"测试位置1号"}
-{"environment":"prod","op":"prepare","names":["浙江省","杭州市","西湖区","翠苑街道"],"detail":"测试路1号"}
-{"environment":"prod","op":"children","parent_id":"0"}
-{"environment":"prod","op":"children","parent_id":"<上级地区ID>"}
-{"environment":"prod","op":"resolve","ids":["<省ID>","<市ID>","<区ID>"]}
-{"environment":"prod","op":"resolve","names":["<省名>","<市名>","<区名>"]}
+{"op":"prepare","address":"浙江省杭州市西湖区翠苑街道测试路1号"}
+{"op":"prepare","names":["福建省","厦门市","翔安区"],"detail":"测试位置1号"}
+{"op":"prepare","names":["浙江省","杭州市","西湖区","翠苑街道"],"detail":"测试路1号"}
+{"op":"children","parent_id":"0"}
+{"op":"children","parent_id":"<上级地区ID>"}
+{"op":"resolve","ids":["<省ID>","<市ID>","<区ID>"]}
+{"op":"resolve","names":["<省名>","<市名>","<区名>"]}
 ```
 
 ### 解析与澄清规则

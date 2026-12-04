@@ -1,6 +1,8 @@
 # Control 公开访客与会话协议
 
-已按 Control 的 `server/routes/identity.py`、`sessions.py`、`sessions/results.py` 与 `sessions/public_documents.py` 核对。默认生产根地址和目标见包内 `defaults.json`；这些公开值不需要按机器配置。此入口是 Control 原生公开 API，不是标准 A2A 发现协议。
+已按 Control 的 `server/routes/identity.py`、`sessions.py`、`sessions/results.py` 与 `sessions/public_documents.py` 核对。默认生产根地址、Agent 与派生配置见包内 `defaults.json`；非生产目标由可信宿主通过环境变量注入，不写入公开包。此入口是 Control 原生公开 API，不是标准 A2A 发现协议。
+
+`ping`（不触网）与 `status` 应答包含 `environment`，值为 `prod` 或 `pre`；宿主可用它确认当前连接环境。环境名非法、非生产缺少目标、或目标与当前环境不一致时，进程以非零退出并在 stderr 输出一行 JSON 错误（`ENVIRONMENT_INVALID` / `TARGET_REQUIRED` / `ENVIRONMENT_CONFLICT` 等），不会回退生产。
 
 ## Skill 更新检查与本地提醒
 
@@ -27,7 +29,7 @@
 
 实际展示提醒后记录 `shown`，稍后记录 `later`；二者要求 `--update-version <原 release_tag>` 和 `--update-conversation <当前随机 conversation>`，抑制该会话同版本的后续提醒。`ignore` 要求 version，抑制本机用户及该安装对此版本的提醒，仍真实查询；可同时传当前 conversation。`reset` 无需 version/conversation，清除该用户及安装的全部提醒选择。只在私有 `skill-update-reminders/` 保存提醒选择，不保存远端查询结果。
 
-管理调用须沿用同一安装路径、`--state-dir`、`--user-key` 与成对目标参数 `--control-url` / `--agent-id`（默认目标则都省略）；默认 state namespace 按目标及用户隔离，提醒文件再按安装路径和用户隔离，对话只保存摘要。宿主先处理业务失败与授权，仅在 `available` 且 `notify=true` 时提示，并只在本地处理三种选择，不再次向远端 Agent `send`。更新先核对未知业务结果并结束旧服务，再按原渠道安装原 tag；步骤见 [README](../README.md#更新与提醒选择)。
+管理调用须沿用同一安装路径、`--state-dir`、`--user-key` 与环境变量；目标由环境决定，默认 state namespace 按目标及用户隔离，提醒文件再按安装路径和用户隔离，对话只保存摘要。宿主先处理业务失败与授权，仅在 `available` 且 `notify=true` 时提示，并只在本地处理三种选择，不再次向远端 Agent `send`。更新先核对未知业务结果并结束旧服务，再按原渠道安装原 tag；步骤见 [README](../README.md#更新与提醒选择)。
 
 ## 自动身份
 

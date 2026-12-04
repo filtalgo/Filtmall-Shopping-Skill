@@ -1,5 +1,15 @@
 {
   "environment": "prod",
-  "control_url": "https://platform.filtalgo.com",
-  "agent_id": "filtmall-shopping-skill"
+  "profiles": {
+    "prod": {
+      "control_url": "https://platform.filtalgo.com",
+      "agent_id": "filtmall-shopping-skill",
+      "buyer_mobile_origin": "https://m.filtalgo.com",
+      "regions": "regions-prod.json"
+    },
+    "pre": {
+      "buyer_mobile_origin": "https://pre-m.filtalgo.com",
+      "regions": "regions-pre.json"
+    }
+  }
 }

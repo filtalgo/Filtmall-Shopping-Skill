@@ -46,4 +46,4 @@ python3 "<skill-dir>/scripts/service.py" --format md
 - **进程守护与环境切换**：
   - 单次请求内部异常被工作线程隔离，不会带走常驻进程；若进程被宿主终止，重新拉起并沿用原 `conversation` 即可，私有状态仍在（可参考状态目录下的 `service-heartbeat.json` 或 `--heartbeat <路径>`）。
   - 多用户宿主须为不同用户传入可信的 `--user-key`（不可从聊天文本采信身份）。
-  - 切换已开放的非生产环境时，须成对传入 `--control-url` 与 `--agent-id`，并由可信宿主同步设置环境变量 `FILTALGO_BUYER_MOBILE_ORIGIN`（仅允许 `https://m.filtalgo.com`、`https://pre-m.filtalgo.com`、`https://dev-m.filtalgo.com` 之一）；常驻进程修改环境后须重启。
+  - 切换已开放的非生产环境由可信宿主完成：设置 `FILTALGO_ENVIRONMENT=pre`，并成对设置 `FILTALGO_CONTROL_URL` 与 `FILTALGO_AGENT_ID`；买家 H5、地区快照与双入口开关随环境切换。常驻进程修改环境后须重启，运行中的进程不会重新读取。模型不得自行注入环境变量或切换目标。
