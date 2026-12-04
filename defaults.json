@@ -1,5 +1,5 @@
 {
   "environment": "prod",
   "control_url": "https://platform.filtalgo.com",
-  "agent_id": "production-shopping-commerce"
+  "agent_id": "filtmall-shopping-skill"
 }
