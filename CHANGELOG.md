@@ -1,5 +1,11 @@
 # 更新记录
 
+## 2.5.2
+
+- 默认云端 Agent 切换为独立 Agent `filtmall-shopping-skill`，与生产商城商务助手 `production-shopping-commerce` 解耦；模型、扩展、工具与 Prompt 配置保持一致。
+- 状态目录按 `agent_id` 区分，升级后首次使用会为新 Agent 重新授权一次。
+- 仅变更默认目标配置，skill 代码、协议与现有命令不变。
+
 ## 2.5.1
 
 - 修复 V3 设备码轮询把 HTTP 403/404/409 当作“授权被拒绝”并删除本地授权状态的问题：现在保留授权到本地 `expires_at`，只有服务端明确返回 `expired`/`denied` 才清理，避免用户完成浏览器授权后丢失绑定、反复“重新发起”。
