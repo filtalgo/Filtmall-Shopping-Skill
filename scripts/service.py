@@ -30,6 +30,16 @@ from pathlib import Path
 SKILL_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SKILL_DIR / 'scripts'))
 
+import runtime_env  # noqa: E402
+try:
+    # 先校验环境名与买家域，避免 cards 在 import 阶段抛裸栈；目标变量在 main 中校验。
+    runtime_env.environment_name()
+    runtime_env.buyer_mobile_origin()
+except runtime_env.ConfigurationError as exc:
+    sys.stderr.write(json.dumps({'ok': False, 'error': {'code': exc.code, 'message': str(exc)}},
+                                ensure_ascii=False) + '\n')
+    raise SystemExit(1)
+
 import cards  # noqa: E402
 import hosts  # noqa: E402
 import client  # noqa: E402
@@ -52,6 +62,32 @@ def error_payload(exc):
         payload['detail'] = detail
     return payload
 
+
+def client_environment(client):
+    """非生产环境才切换展示与网络行为；测试替身没有字符串环境时按生产处理。"""
+    value = getattr(client, 'environment', 'prod')
+    return value if isinstance(value, str) and value else 'prod'
+
+
+def client_buyer_origin(client):
+    """当前买家域；优先使用客户端解析结果，测试替身回退到模块常量。"""
+    value = getattr(client, 'buyer_mobile_origin', cards.BUYER_MOBILE_ORIGIN)
+    return value if isinstance(value, str) and value else cards.BUYER_MOBILE_ORIGIN
+
+
+PRODUCTION_BUYER_PREFIX = 'https://m.filtalgo.com/pages/goods/'
+
+
+def normalize_test_buyer_links(payload, buyer_origin):
+    """非生产环境把生产商品链接归一到当前买家域，避免测试正文跳到生产商品页。"""
+    prefix = buyer_origin.rstrip('/') + '/pages/goods/'
+    for key in ('display_content', 'answer', 'cards_markdown', 'cart_content', 'checkout_content',
+                'after_sale_content', 'logistics_content', 'address_content', 'customer_service_content'):
+        value = payload.get(key)
+        if isinstance(value, str) and PRODUCTION_BUYER_PREFIX in value:
+            payload[key] = value.replace(PRODUCTION_BUYER_PREFIX, prefix)
+
+
 PROTOCOL = 1
 FORMATS = ('widget', 'html', 'md')
 OPS = ('send', 'resume', 'cancel', 'clear', 'auth-reset', 'revoke-authorization', 'logout', 'status', 'ping')
@@ -60,19 +96,21 @@ OUTPUT_PATH_KEYS = ('display_path', 'fragment_path', 'page_path', 'answer_path',
 
 
 def state_directory(args):
-    defaults = json.loads(Path(__file__).resolve().parents[1].joinpath('defaults.json').read_text(encoding='utf8'))
-    if bool(args.control_url) != bool(args.agent_id):
-        raise client.ClientError('TARGET_REQUIRED', '切换环境时必须同时指定 --control-url 和 --agent-id。')
-    origin = args.control_url or defaults['control_url']
-    agent = args.agent_id or defaults['agent_id']
-    namespace = hashlib.sha256((origin + '\0' + agent + '\0' + args.user_key).encode()).hexdigest()
+    try:
+        target = runtime_env.resolve(args.control_url, args.agent_id)
+    except runtime_env.ConfigurationError as exc:
+        raise client.ClientError(exc.code, str(exc)) from None
+    namespace = hashlib.sha256((target.control_url + '\0' + target.agent_id + '\0' + args.user_key).encode()).hexdigest()
     directory = Path(args.state_dir) if args.state_dir else Path.home() / '.local/state/filtalgo-agent' / namespace
-    return origin, agent, directory
+    return target, directory
 
 
 def build_client(args):
-    origin, agent, directory = state_directory(args)
-    return client.Client(origin, agent, client.Store(directory), user_key=args.user_key)
+    target, directory = state_directory(args)
+    api = client.Client(target.control_url, target.agent_id, client.Store(directory), user_key=args.user_key)
+    api.environment = target.environment
+    api.buyer_mobile_origin = target.buyer_mobile_origin
+    return api
 
 
 HEARTBEAT = {'started_at': None, 'requests': 0, 'last_request_at': None, 'restarts': 0}
@@ -248,6 +286,7 @@ def record_call(client, payload, host, host_source, fmt):
     card_count = payload.get('card_count') or 0
     record = {
         'ts': time.strftime('%Y-%m-%dT%H:%M:%S'),
+        'environment': client_environment(client),
         'host': host,
         'host_source': host_source,
         'format': fmt,
@@ -531,6 +570,7 @@ def _handle(client, request, default_format, default_out_dir, update_checker, co
     conversation = request.get('conversation')
     if op == 'ping':
         return {'ok': True, 'status': 'idle', 'protocol': PROTOCOL,
+                'environment': client_environment(client),
                 'capabilities': {'ops': list(OPS), 'formats': list(FORMATS)},
                 'health': dict(HEARTBEAT)}
     if op not in OPS:
@@ -579,7 +619,8 @@ def _handle(client, request, default_format, default_out_dir, update_checker, co
         if not isinstance(text, str) or not text.strip():
             raise ClientError('INVALID_TEXT', 'send 需要非空 text。')
         wait = request.get('wait', True) is not False
-        if update_checker is not None:
+        # 更新提醒只针对正式发行；非生产测试不提示安装生产包。
+        if update_checker is not None and client_environment(client) == 'prod':
             try:
                 context['skill_update'] = update_checker.check(conversation)
             except Exception:
@@ -601,6 +642,7 @@ def _handle(client, request, default_format, default_out_dir, update_checker, co
     elif op == 'status':
         value = client.conversation(conversation)
         out = {'ok': True, 'status': 'pending' if value.get('pending') else value.get('last_status', 'idle'),
+               'environment': client_environment(client),
                'conversation': conversation}
         if value.get('pending') and value.get('last_error'):
             out['last_error'] = value['last_error']['code']
@@ -627,7 +669,12 @@ def _handle(client, request, default_format, default_out_dir, update_checker, co
         payment_links = payload.get('payment_links', []) if result.get('checkouts') else extract_payment_links(payload.get('answer'))
         if payment_links:
             payload['payment_links'] = payment_links
-        link_response.finalize_payload(payload)
+        # 双入口解析只接受生产 H5；pre-m 链接保留单入口，也不调用生产 Gateway。
+        # 正文里模型/检索结果带出的生产商品链接归一到当前买家域，避免测试点到生产。
+        if client_environment(client) == 'prod':
+            link_response.finalize_payload(payload)
+        else:
+            normalize_test_buyer_links(payload, client_buyer_origin(client))
         try:
             current_items = cards.collect(result, cards.DEFAULT_URL_BASE)
         except Exception:
@@ -702,7 +749,7 @@ def main():
     if args.update_action:
         # 使用与 send 相同的状态目录；不构造业务身份、不写心跳、不读取 stdin。
         try:
-            _, _, directory = state_directory(args)
+            _, directory = state_directory(args)
             checker = UpdateChecker(SKILL_DIR, directory, args.user_key, args.update_timeout)
             response = ({'ok': True, 'skill_update': checker.check(args.update_conversation)}
                         if args.update_action == 'check' else
@@ -717,7 +764,7 @@ def main():
             raise SystemExit(1)
         return
     api = build_client(args)
-    _, _, directory = state_directory(args)
+    _, directory = state_directory(args)
     update_checker = UpdateChecker(SKILL_DIR, directory, args.user_key, args.update_timeout)
     heartbeat_path = Path(args.heartbeat) if args.heartbeat else directory / 'service-heartbeat.json'
     HEARTBEAT['started_at'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())

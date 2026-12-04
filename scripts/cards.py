@@ -7,7 +7,6 @@ widget 模式将缩略图压缩后以内联 data URI 写入 HTML。
 """
 import base64
 import html
-import os
 import re
 import sys
 import time
@@ -16,14 +15,13 @@ import unicodedata
 import urllib.request
 import urllib.parse
 import commerce_ui
+import runtime_env
 
 
 CARD_KIND_PREFIX = 'filtalgo.shopping.block:'
 CARD_SCHEMAS = ('filtmall.product-card/v1', 'filtmall.product-card/v2')
 LIST_SCHEMAS = ('filtmall.products/v1', 'filtmall.products/v2')
-BUYER_MOBILE_ORIGIN = os.environ.get('FILTALGO_BUYER_MOBILE_ORIGIN', 'https://m.filtalgo.com')
-if BUYER_MOBILE_ORIGIN not in ('https://m.filtalgo.com', 'https://pre-m.filtalgo.com', 'https://dev-m.filtalgo.com'):
-    raise ValueError('FILTALGO_BUYER_MOBILE_ORIGIN must be a trusted buyer mobile HTTPS origin')
+BUYER_MOBILE_ORIGIN = runtime_env.buyer_mobile_origin()
 DEFAULT_URL_BASE = BUYER_MOBILE_ORIGIN + '/pages/goods/product/detail'
 IMAGE_MAX_BYTES = 12 * 1024
 IMAGE_MAX_SIDE = 160

@@ -180,8 +180,7 @@ class MainUpdateTests(unittest.TestCase):
             checker.record.return_value = {'ok': True, 'action': action}
             with self.subTest(action=action), tempfile.TemporaryDirectory() as directory:
                 code, lines, build, factory, heartbeat = run_main([
-                    '--state-dir', directory, '--user-key', 'user', '--control-url', 'https://control.test',
-                    '--agent-id', 'agent', '--update-action', action,
+                    '--state-dir', directory, '--user-key', 'user', '--update-action', action,
                     '--update-version', 'v99.0.0', '--update-conversation', 'c'], checker=checker, forbid_input=True)
                 self.assertEqual(code, 0)
                 self.assertEqual(lines, [{'ok': True, 'skill_update': UPDATE}] if action == 'check' else [{'ok': True, 'action': action}])

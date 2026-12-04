@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -7,6 +8,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import region_lookup
+
+
+def run_cli(payload, env=None, args=()):
+    process_env = {key: value for key, value in os.environ.items() if not key.startswith('FILTALGO_')}
+    process_env.update(env or {})
+    return subprocess.run([sys.executable, '-B', '-X', 'utf8', region_lookup.__file__, *args],
+                          input=json.dumps(payload), text=True, capture_output=True, timeout=15, env=process_env)
 
 
 def directory():
@@ -195,17 +203,14 @@ class RegionPrepareTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             source = Path(folder) / 'regions.json'
             source.write_text(json.dumps(directory(), ensure_ascii=False), encoding='utf8')
-            result = subprocess.run([sys.executable, '-B', '-X', 'utf8', region_lookup.__file__, '--data-file', str(source)],
-                                    input=json.dumps({'op': 'prepare', 'environment': 'test', 'names': ['浙江', '杭州', '西湖'], 'detail': '测试路1号'}),
-                                    text=True, capture_output=True, timeout=10)
+            result = run_cli({'op': 'prepare', 'environment': 'test', 'names': ['浙江', '杭州', '西湖'], 'detail': '测试路1号'},
+                             args=('--data-file', str(source)))
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
             self.assertEqual(json.loads(result.stdout)['region_id_path'], 'z,h,x')
 
     def test_cli_production_directory_resolves_real_xiangan_path(self):
-        result = subprocess.run([sys.executable, '-B', '-X', 'utf8', region_lookup.__file__],
-                                input=json.dumps({'environment': 'prod', 'op': 'prepare',
-                                                  'names': ['福建省', '厦门市', '翔安区'], 'detail': '测试位置1号'}),
-                                text=True, capture_output=True, timeout=15)
+        result = run_cli({'environment': 'prod', 'op': 'prepare',
+                          'names': ['福建省', '厦门市', '翔安区'], 'detail': '测试位置1号'})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         data = json.loads(result.stdout)
         self.assertEqual(data['environment'], 'prod')
@@ -214,12 +219,24 @@ class RegionPrepareTests(unittest.TestCase):
         self.assertTrue(data['requires_confirmation'])
 
     def test_cli_keeps_explicit_pre_selection(self):
-        result = subprocess.run([sys.executable, '-B', '-X', 'utf8', region_lookup.__file__],
-                                input=json.dumps({'environment': 'pre', 'op': 'prepare',
-                                                  'names': ['浙江省', '杭州市', '西湖区'], 'detail': '测试位置1号'}),
-                                text=True, capture_output=True, timeout=15)
+        result = run_cli({'environment': 'pre', 'op': 'prepare',
+                          'names': ['浙江省', '杭州市', '西湖区'], 'detail': '测试位置1号'})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(json.loads(result.stdout)['environment'], 'pre')
+
+    def test_cli_default_environment_follows_host(self):
+        result = run_cli({'op': 'prepare', 'names': ['浙江省', '杭州市', '西湖区'], 'detail': '测试路1号'},
+                         env={'FILTALGO_ENVIRONMENT': 'pre'})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(result.stdout)['environment'], 'pre')
+
+    def test_cli_rejects_explicit_environment_conflicting_with_host(self):
+        result = run_cli({'environment': 'pre', 'op': 'prepare',
+                          'names': ['浙江省', '杭州市', '西湖区'], 'detail': '测试路1号'},
+                         env={'FILTALGO_ENVIRONMENT': 'prod'})
+        self.assertNotEqual(result.returncode, 0)
+        data = json.loads(result.stdout)
+        self.assertEqual(data['error'], 'ENVIRONMENT_MISMATCH')
 
 
 if __name__ == '__main__':

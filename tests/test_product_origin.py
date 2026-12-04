@@ -22,9 +22,10 @@ print(json.dumps(outputs))
 
 
 class ProductOrigin(unittest.TestCase):
-    def render(self, origin):
-        env = dict(os.environ)
-        env.pop('FILTALGO_BUYER_MOBILE_ORIGIN', None)
+    def render(self, origin, environment=None):
+        env = {key: value for key, value in os.environ.items() if not key.startswith('FILTALGO_')}
+        if environment is not None:
+            env['FILTALGO_ENVIRONMENT'] = environment
         if origin is not None:
             env['FILTALGO_BUYER_MOBILE_ORIGIN'] = origin
         return subprocess.run([sys.executable, '-X', 'utf8', '-B', '-c', RENDER, str(SCRIPTS)],
@@ -41,6 +42,18 @@ class ProductOrigin(unittest.TestCase):
                     self.assertEqual(outputs[fmt]['widget_cards'][0]['url'], url)
                     self.assertEqual(outputs[fmt]['product_links'], [{'title': '真实商品', 'url': url}])
                 self.assertIn('[查看商品](%s)' % url, outputs['md']['cards_markdown'])
+
+    def test_default_origin_follows_environment(self):
+        for environment, expected in ((None, 'https://m.filtalgo.com'),
+                                      ('prod', 'https://m.filtalgo.com'),
+                                      ('pre', 'https://pre-m.filtalgo.com')):
+            with self.subTest(environment=environment):
+                process = self.render(None, environment)
+                self.assertEqual(process.returncode, 0, process.stderr)
+                outputs = json.loads(process.stdout)
+                self.assertTrue(all(outputs[fmt]['widget_cards'][0]['url'].startswith(expected)
+                                    for fmt in ('widget', 'html')))
+                self.assertIn(expected + '/pages/goods/product/detail', outputs['md']['cards_markdown'])
 
     def test_invalid_origin_fails_without_product_output(self):
         for origin in ('', 'http://pre-m.filtalgo.com', 'https://evil.example',

@@ -16,6 +16,9 @@ import time
 from urllib import error, parse, request
 import uuid
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import runtime_env
+
 
 class ClientError(Exception):
     def __init__(self, code, message):
@@ -484,25 +487,25 @@ class Client:
 
 
 def main():
-    defaults = json.loads(Path(__file__).resolve().parents[1].joinpath('defaults.json').read_text())
     parser = argparse.ArgumentParser(description='通过公开访客接口委托筛电 Agent；默认生产环境，不需要 AK/SK。')
     parser.add_argument('command', choices=['send', 'resume', 'cancel', 'clear', 'status', 'auth-reset'])
     parser.add_argument('--conversation', required=True, help='宿主为当前用户当前对话生成的独立本地标识')
     parser.add_argument('--user-key', default='local', help='多用户宿主必须使用可信的独立用户标识')
-    parser.add_argument('--control-url', default=None)
-    parser.add_argument('--agent-id', default=None)
+    parser.add_argument('--control-url', default=None, help='仅兼容校验；切换环境请设置 FILTALGO_ENVIRONMENT')
+    parser.add_argument('--agent-id', default=None, help='仅兼容校验；切换环境请设置 FILTALGO_ENVIRONMENT')
     parser.add_argument('--state-dir', default=None)
     parser.add_argument('--timeout', type=float, default=120)
     parser.add_argument('--no-wait', action='store_true')
     args = parser.parse_args()
     if not 0 < args.timeout <= 600:
         raise ClientError('INVALID_TIMEOUT', 'timeout 必须大于 0 且不超过 600 秒。')
-    if bool(args.control_url) != bool(args.agent_id):
-        raise ClientError('TARGET_REQUIRED', '切换环境时必须同时指定 --control-url 和 --agent-id。')
-    origin = args.control_url or defaults['control_url']; agent = args.agent_id or defaults['agent_id']
-    namespace = hashlib.sha256((origin + '\0' + agent + '\0' + args.user_key).encode()).hexdigest()
+    try:
+        target = runtime_env.resolve(args.control_url, args.agent_id)
+    except runtime_env.ConfigurationError as exc:
+        raise ClientError(exc.code, str(exc)) from None
+    namespace = hashlib.sha256((target.control_url + '\0' + target.agent_id + '\0' + args.user_key).encode()).hexdigest()
     directory = Path(args.state_dir) if args.state_dir else Path.home() / '.local/state/filtalgo-agent' / namespace
-    client = Client(origin, agent, Store(directory), user_key=args.user_key)
+    client = Client(target.control_url, target.agent_id, Store(directory), user_key=args.user_key)
     if args.command == 'send':
         result = client.send(args.conversation, sys.stdin.read(), not args.no_wait, args.timeout)
     elif args.command == 'resume': result = client.resume(args.conversation, args.timeout)

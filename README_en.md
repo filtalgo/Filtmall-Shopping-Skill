@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/filtalgo/Filtmall-Shopping-Skill/releases"><img alt="Release" src="https://img.shields.io/badge/Release-v2.4.3-blue?logo=github"></a>
+  <a href="https://github.com/filtalgo/Filtmall-Shopping-Skill/releases"><img alt="Release" src="https://img.shields.io/badge/Release-v2.5.3-blue?logo=github"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-Apache--2.0-2EA44F?logo=apache"></a>
   <a href="SKILL.md"><img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white"></a>
   <a href="https://github.com/filtalgo/Filtmall-Shopping-Skill"><img alt="Stars" src="https://img.shields.io/github/stars/filtalgo/Filtmall-Shopping-Skill?logo=github"></a>
@@ -107,7 +107,7 @@ Filtmall is built by **Filtmall (Beijing) Intelligent Technology Co., Ltd.**, de
 
 ### Configuration
 
-- **Environment**: Production by default. Pass both `--control-url` and `--agent-id` to switch to another open environment.
+- **Environment**: Production by default. For non-production testing, the trusted host sets `FILTALGO_ENVIRONMENT=pre` and injects both `FILTALGO_CONTROL_URL` and `FILTALGO_AGENT_ID`; a missing pair aborts startup. Buyer H5 origin, region snapshot and dual-entry resolution follow the active environment. `--control-url` / `--agent-id` are compatibility checks only; the published package contains no non-production target.
 - **Host identifier**: Supports `host` values `today` / `workbuddy` / `doubao` / `qianwen` / `lingguang` / `default`.
 
 ### Offline Tests

@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/filtalgo/Filtmall-Shopping-Skill/releases"><img alt="Release" src="https://img.shields.io/badge/Release-v2.4.3-blue?logo=github"></a>
+  <a href="https://github.com/filtalgo/Filtmall-Shopping-Skill/releases"><img alt="Release" src="https://img.shields.io/badge/Release-v2.5.3-blue?logo=github"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-Apache--2.0-2EA44F?logo=apache"></a>
   <a href="SKILL.md"><img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white"></a>
   <a href="https://github.com/filtalgo/Filtmall-Shopping-Skill"><img alt="Stars" src="https://img.shields.io/github/stars/filtalgo/Filtmall-Shopping-Skill?logo=github"></a>
@@ -138,7 +138,7 @@ AI：展示已选/未选商品、数量、单价与合计金额
 
 ### 配置
 
-- **环境**：默认生产环境。切换其他已开放环境须同时指定 `--control-url` 与 `--agent-id`。
+- **环境**：默认生产环境。非生产测试由可信宿主设置 `FILTALGO_ENVIRONMENT=pre`，并成对注入 `FILTALGO_CONTROL_URL` 与 `FILTALGO_AGENT_ID`；缺一即拒绝启动。买家 H5、地区快照与双入口解析随环境自动切换。`--control-url` / `--agent-id` 仅做兼容校验，不再用于切换环境，公开包不包含非生产目标。
 - **宿主标识**：请求可带 `host`（`today` / `workbuddy` / `doubao` / `qianwen` / `lingguang` / `default`），用于适配展示格式；不传或不确定时按 `default` 处理。
 - **展示格式**：默认输出 Markdown 正文；支持卡片的宿主可按配置生成 HTML 商品卡片。
 
@@ -152,6 +152,7 @@ Skill 通过 Control 的公开访客与会话接口提交请求，并在本地�
 SKILL.md                    # 宿主调用与交互规则
 references/                 # 展示、授权、恢复、地址、维护与接口协议
 scripts/service.py          # 单次调用与常驻服务入口
+scripts/runtime_env.py      # 环境、目标、买家域与地区快照的统一解析
 scripts/hosts.py            # 宿主枚举与展示策略
 data/                       # 生产与预发地区数据快照
 third_party/                # 离线号码库与许可证
