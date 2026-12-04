@@ -520,9 +520,7 @@ def render_widget(cards, meta, theme, images=True):
     out = ['<style>.fcard-root{%s;--commerce-card-radius:var(--border-radius-lg,12px);font-family:%s;color:var(--fcard-fg)}'
            '.fcard-root .fcard-t{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}'
            '.fcard-root .fcard-o{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}'
-           '.fcard-root .fcard-r{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}'
-           '.fcard-root a{text-decoration:none;color:inherit}'
-           '.fcard-root a:hover .fcard-go{text-decoration:underline}%s</style>' % (style_vars, commerce_ui.FONT, dark_rule)]
+           '.fcard-root a{text-decoration:none;color:inherit}%s</style>' % (style_vars, commerce_ui.FONT, dark_rule)]
     out.append('<div class="fcard-root" style="display:flex;flex-direction:column;gap:10px">')
     out.append('<h2 style="%s">%s</h2>' % (head_style, html.escape(summary)))
     for card in cards:
@@ -554,18 +552,17 @@ def render_widget(cards, meta, theme, images=True):
                          % html.escape(rate)) if rate else ''
             source = comparison_source(advantage.get('source_url'))
             source_html = ('<a href="%s" style="font-size:12px;color:var(--fcard-price);'
-                           'margin-left:6px;text-decoration:none">查看比价来源</a>'
+                           'margin-left:6px;text-decoration:none;pointer-events:auto;'
+                           'position:relative;z-index:3">查看比价来源</a>'
                            % html.escape(source, quote=True)) if source else ''
             advantage_html = (
                 '%s<span style="font-size:12px;color:var(--fcard-muted)">%s ¥%s，现价 ¥%s</span>%s'
                 % (rate_chip, html.escape(advantage['platform']),
                    html.escape(advantage['comparison']), html.escape(price or '?'), source_html))
-        go_html = ('<span class="fcard-go" style="font-size:12px;color:var(--fcard-muted);'
-                   'white-space:nowrap;margin-left:auto">查看商品 ›</span>') if card.get('url') else ''
         footer_html = ''
-        if advantage_html or go_html:
-            footer_html = ('<div style="display:flex;align-items:center;gap:6px;margin-top:8px">%s%s</div>'
-                           % (advantage_html, go_html))
+        if advantage_html:
+            footer_html = ('<div style="display:flex;align-items:center;gap:6px;margin-top:8px">%s</div>'
+                           % advantage_html)
         thumb = card.get('thumbnail') if images else ''
         thumb_html = (
             '<div style="width:76px;height:76px;flex:0 0 76px;border-radius:var(--border-radius-md,8px);'
@@ -608,12 +605,18 @@ def render_widget(cards, meta, theme, images=True):
                ('<span style="display:flex;gap:6px;flex-wrap:wrap">%s</span>' % chip_html) if chip_html else '',
                html.escape(card['title']), subtitle_html, price_html, origin_html,
                overview_html, reason_html, brand_note_html, footer_html))
-        card_html = ('<div style="display:flex;gap:12px;%s">%s%s</div>'
-                     % (commerce_ui.card_style('fcard'), thumb_html, body))
+        content_html = ('<div style="display:flex;gap:12px;%s">%s%s</div>'
+                        % (commerce_ui.card_style('fcard'), thumb_html, body))
         if card.get('url'):
-            card_html = ('<a href="%s" target="_blank" rel="noopener noreferrer" '
-                         'style="display:block">%s</a>'
-                         % (html.escape(card['url'], quote=True), card_html))
+            card_html = ('<div style="position:relative">'
+                         '<a href="%s" target="_blank" rel="noopener noreferrer" '
+                         'aria-label="打开商品详情" '
+                         'style="position:absolute;top:0;left:0;right:0;bottom:0;z-index:1;display:block"></a>'
+                         '<div style="position:relative;z-index:2;pointer-events:none">%s</div>'
+                         '</div>'
+                         % (html.escape(card['url'], quote=True), content_html))
+        else:
+            card_html = content_html
         out.append(card_html)
     if meta.get('footer'):
         out.append('<div style="font-size:11px;color:var(--fcard-muted);padding:0 2px">%s</div>'
