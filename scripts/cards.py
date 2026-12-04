@@ -520,7 +520,6 @@ def render_widget(cards, meta, theme, images=True):
     out = ['<style>.fcard-root{%s;--commerce-card-radius:var(--border-radius-lg,12px);font-family:%s;color:var(--fcard-fg)}'
            '.fcard-root .fcard-t{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}'
            '.fcard-root .fcard-o{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}'
-           '.fcard-root .fcard-r{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}'
            '.fcard-root a{text-decoration:none;color:inherit}'
            '.fcard-root a:hover .fcard-go{text-decoration:underline}%s</style>' % (style_vars, commerce_ui.FONT, dark_rule)]
     out.append('<div class="fcard-root" style="display:flex;flex-direction:column;gap:10px">')
