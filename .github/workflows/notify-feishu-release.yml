@@ -1,0 +1,122 @@
+name: Notify Feishu on Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "手动测试时填写版本号（留空则自动读取最新 Release）"
+        required: false
+        default: ""
+
+jobs:
+  notify-feishu:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send Feishu Release Card to Code Repo Notification Group
+        env:
+          FEISHU_WEBHOOK: ${{ secrets.FEISHU_RELEASE_WEBHOOK }}
+          FEISHU_SECRET: ${{ secrets.FEISHU_RELEASE_WEBHOOK_SECRET }}
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_NAME: ${{ github.event.release.name }}
+          RELEASE_URL: ${{ github.event.release.html_url }}
+          RELEASE_BODY: ${{ github.event.release.body }}
+          RELEASE_AUTHOR: ${{ github.event.release.author.login }}
+          REPO_FULL_NAME: ${{ github.repository }}
+        run: |
+          python3 - <<'PYEOF'
+          import base64, hashlib, hmac, json, os, sys, time, urllib.request
+
+          webhook = os.environ.get("FEISHU_WEBHOOK", "").strip()
+          if not webhook:
+              print("::error::Missing repository secret FEISHU_RELEASE_WEBHOOK. Please add the Feishu custom bot webhook URL of「筛电代码仓库通知群」in repo Settings -> Secrets and variables -> Actions.")
+              sys.exit(1)
+
+          repo = os.environ["REPO_FULL_NAME"]
+          tag = os.environ.get("RELEASE_TAG") or os.environ.get("INPUT_TAG") or ""
+          title = os.environ.get("RELEASE_NAME") or tag
+          url = os.environ.get("RELEASE_URL") or f"https://github.com/{repo}/releases"
+          body = (os.environ.get("RELEASE_BODY") or "").strip()
+          author = os.environ.get("RELEASE_AUTHOR") or "manual-trigger"
+
+          # If workflow_dispatch without tag, fetch latest release from GitHub API
+          if not tag:
+              req = urllib.request.Request(
+                  f"https://api.github.com/repos/{repo}/releases/latest",
+                  headers={"Accept": "application/vnd.github+json", "Authorization": f"Bearer {os.environ['GH_TOKEN']}"}
+              )
+              with urllib.request.urlopen(req, timeout=15) as resp:
+                  rel = json.loads(resp.read().decode("utf-8"))
+                  tag = rel.get("tag_name", "latest")
+                  title = rel.get("name") or tag
+                  url = rel.get("html_url") or url
+                  body = (rel.get("body") or "").strip()
+                  author = (rel.get("author") or {}).get("login") or author
+
+          summary = body[:400] + ("..." if len(body) > 400 else "") if body else "（本次 Release 未填写说明，请点击上方链接查看变更内容）"
+          # Luo Chen Feishu open_id
+          luochen_id = "ou_5ac8a4cec1a0ad7eb0359c7735614115"
+
+          card_md = (
+              f"<at id={luochen_id}>罗晨</at> 公开仓库已发布新版本 **{tag}**，请在 **24 小时内** 同步至各对外技能平台并回执：\n\n"
+              f"**仓库**：[{repo}](https://github.com/{repo})\n"
+              f"**版本**：[{title}]({url})（发布人：`{author}`）\n\n"
+              f"**更新摘要**：\n{summary}\n\n"
+              f"---\n"
+              f"**待同步与核验清单（5 渠道）**：\n"
+              f"1. **ClawHub**：[filtmall/filtmall-shopping](https://clawhub.ai/filtmall/skills/filtmall-shopping)（在 `filtmall` 组织下发布）\n"
+              f"2. **SkillHub**：[团队技能入口](https://skillhub.cn/skills/org-r0hb81co/filtmall-agentic-shopping)（务必使用「团队登录」）\n"
+              f"3. **WorkBuddy**：[open.workbuddy.cn](https://open.workbuddy.cn/)（注意版本号不可复用）\n"
+              f"4. **skills.sh / SkillsMP**：核验自动索引是否跟进至 `{tag}`\n"
+              f"5. **收尾闭环**：在本群回复同步状态，过审后更新飞书《基础信息》版本号（[查看渠道表](https://pcni03plf8j4.feishu.cn/wiki/Ob0HwtyVziWFeBkuKt3cfB3rnOd)）"
+          )
+
+          payload = {
+              "msg_type": "interactive",
+              "card": {
+                  "config": {"wide_screen_mode": True},
+                  "header": {
+                      "title": {"tag": "plain_text", "content": f"🚀 新版 Skill 已发布：{tag}（请同步对外平台）"},
+                      "template": "blue",
+                  },
+                  "elements": [
+                      {"tag": "markdown", "content": card_md},
+                      {
+                          "tag": "action",
+                          "actions": [
+                              {
+                                  "tag": "button",
+                                  "text": {"tag": "plain_text", "content": "查看 GitHub Release"},
+                                  "type": "primary",
+                                  "url": url,
+                              }
+                          ],
+                      },
+                  ],
+              },
+          }
+
+          secret = os.environ.get("FEISHU_SECRET", "").strip()
+          if secret:
+              ts = str(int(time.time()))
+              string_to_sign = f"{ts}\n{secret}".encode("utf-8")
+              sign = base64.b64encode(hmac.new(string_to_sign, digestmod=hashlib.sha256).digest()).decode("utf-8")
+              payload["timestamp"] = ts
+              payload["sign"] = sign
+
+          req = urllib.request.Request(
+              webhook,
+              data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+              headers={"Content-Type": "application/json; charset=utf-8"},
+              method="POST",
+          )
+          with urllib.request.urlopen(req, timeout=15) as resp:
+              res = json.loads(resp.read().decode("utf-8"))
+              print("Feishu response:", res)
+              if res.get("code", 0) != 0 and res.get("StatusCode", 0) != 0:
+                  sys.exit(1)
+          PYEOF
