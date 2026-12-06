@@ -14,7 +14,7 @@ jobs:
   notify-feishu:
     runs-on: ubuntu-latest
     steps:
-      - name: Send Feishu Release Card to Code Repo Notification Group
+      - name: Send Feishu Release Card to Filtmall Skill Group
         env:
           FEISHU_WEBHOOK: ${{ secrets.FEISHU_RELEASE_WEBHOOK }}
           FEISHU_SECRET: ${{ secrets.FEISHU_RELEASE_WEBHOOK_SECRET }}
@@ -33,7 +33,7 @@ jobs:
 
           webhook = os.environ.get("FEISHU_WEBHOOK", "").strip()
           if not webhook:
-              print("::error::Missing repository secret FEISHU_RELEASE_WEBHOOK. Please add the Feishu custom bot webhook URL of「筛电代码仓库通知群」in repo Settings -> Secrets and variables -> Actions.")
+              print("::error::Missing repository secret FEISHU_RELEASE_WEBHOOK. Please add the Feishu custom bot webhook URL of「筛电skill」群in repo Settings -> Secrets and variables -> Actions.")
               sys.exit(1)
 
           repo = os.environ["REPO_FULL_NAME"]
