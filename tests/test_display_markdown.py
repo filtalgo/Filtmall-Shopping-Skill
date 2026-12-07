@@ -7,11 +7,7 @@ import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-import address_cards
 import cards
-import client
-import customer_service_cards
-import logistics_cards
 import service
 
 
