@@ -14,7 +14,6 @@ stdout: {"id":<请求序号>,"ok":true,"status":"completed","card_count":3,"disp
 """
 import argparse
 import hashlib
-import html
 import json
 import os
 import tempfile

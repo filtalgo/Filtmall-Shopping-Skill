@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/filtalgo/Filtmall-Shopping-Skill/releases"><img alt="Release" src="https://img.shields.io/badge/Release-v2.5.4-blue?logo=github"></a>
+  <a href="https://github.com/filtalgo/Filtmall-Shopping-Skill/releases"><img alt="Release" src="https://img.shields.io/badge/Release-v2.5.5-blue?logo=github"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-Apache--2.0-2EA44F?logo=apache"></a>
   <a href="SKILL.md"><img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white"></a>
   <a href="https://github.com/filtalgo/Filtmall-Shopping-Skill"><img alt="Stars" src="https://img.shields.io/github/stars/filtalgo/Filtmall-Shopping-Skill?logo=github"></a>
@@ -155,7 +155,7 @@ scripts/service.py          # 单次调用与常驻服务入口
 scripts/runtime_env.py      # 环境、目标、买家域与地区快照的统一解析
 scripts/hosts.py            # 宿主枚举与展示策略
 data/                       # 生产与预发地区数据快照
-third_party/                # 离线号码库与许可证
+third_party/                # 离线号码识别库（纯 Python）与许可证
 tests/                      # 离线测试
 ```
 

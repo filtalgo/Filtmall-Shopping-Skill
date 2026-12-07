@@ -8,7 +8,6 @@ widget 模式将缩略图压缩后以内联 data URI 写入 HTML。
 import base64
 import html
 import re
-import sys
 import time
 import threading
 import unicodedata

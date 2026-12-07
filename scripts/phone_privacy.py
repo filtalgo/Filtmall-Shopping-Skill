@@ -4,14 +4,37 @@ from pathlib import Path
 import sys
 import unicodedata
 
-WHEEL = Path(__file__).resolve().parents[1] / 'third_party/phonenumberslite-9.0.43-py2.py3-none-any.whl'
-SHA256 = '986de6a460e9f67215b00d5ec68e7b909eb7f7830581e54269d413756033913e'
-if not WHEEL.is_file() or hashlib.sha256(WHEEL.read_bytes()).hexdigest() != SHA256:
-    raise RuntimeError('Bundled phone privacy component is missing or corrupt')
-sys.path.insert(0, str(WHEEL))
+THIRD_PARTY = Path(__file__).resolve().parents[1] / 'third_party'
+MANIFEST = THIRD_PARTY / 'MANIFEST.sha256'
+VERSION = '9.0.43'
+ERROR = 'Bundled phone privacy component is missing or corrupt'
+
+
+def _digest(path):
+    # Line endings are not part of the component; a checkout may rewrite them.
+    return hashlib.sha256(path.read_bytes().replace(b'\r\n', b'\n')).hexdigest()
+
+
+def _verify_component():
+    try:
+        lines = MANIFEST.read_text(encoding='ascii').splitlines()
+    except OSError:
+        raise RuntimeError(ERROR) from None
+    if not lines:
+        raise RuntimeError(ERROR)
+    for line in lines:
+        digest, separator, relative = line.partition('  ')
+        path = THIRD_PARTY / relative
+        if (separator != '  ' or len(digest) != 64 or not relative.startswith('phonenumbers/')
+                or not path.is_file() or _digest(path) != digest):
+            raise RuntimeError(ERROR)
+
+
+_verify_component()
+sys.path.insert(0, str(THIRD_PARTY))
 import phonenumbers
 
-if phonenumbers.__version__ != '9.0.43':
+if phonenumbers.__version__ != VERSION:
     raise RuntimeError('Unexpected phone privacy component version')
 
 
