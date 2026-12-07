@@ -4,7 +4,7 @@
 
 ## 离线地区解析工具（`scripts/region_lookup.py`）
 
-包内随附只读地区快照 `data/regions-prod.json`（默认生产环境 `prod`）与 `data/regions-pre.json`（宿主环境为 `pre` 时使用），无需联网或调用后端 `/system/region/resolve`。`environment` **省略时跟随宿主环境**（`FILTALGO_ENVIRONMENT`，默认 `prod`）；显式传入的值必须与宿主环境一致，否则返回 `ENVIRONMENT_MISMATCH`。不要照抄示例里的 `prod`，也不得跨环境混用地区 ID 或把 `pre` 快照改名为 `prod`。只有在 `--data-file` 指定自定义目录时，才需要显式传入与该目录一致的 `environment`。
+包内随附只读地区快照 `data/regions-prod.json`（默认生产环境 `prod`）与 `data/regions-pre.json`（宿主环境为 `pre` 时使用），无需联网或调用后端 `/system/region/resolve`。快照只含省、市、区三级节点；街道/乡镇名称随原文保留在 `detail` 前缀，不查第四级 ID。`environment` **省略时跟随宿主环境**（`FILTALGO_ENVIRONMENT`，默认 `prod`）；显式传入的值必须与宿主环境一致，否则返回 `ENVIRONMENT_MISMATCH`。不要照抄示例里的 `prod`，也不得跨环境混用地区 ID 或把 `pre` 快照改名为 `prod`。只有在 `--data-file` 指定自定义目录时，才需要显式传入与该目录一致的 `environment`。
 
 通过标准输入传入单行 JSON，读取单行 JSON 输出：
 
@@ -43,5 +43,5 @@ python3 "<skill-dir>/scripts/region_lookup.py"
 
 ## 号码隐私与离线依赖
 
-- 包内 `third_party/` 提供固定版本且校验 SHA-256 的离线 `phonenumberslite` 库（许可说明见 [../third_party/README.md](../third_party/README.md)），复制安装 Skill 时必须完整保留该目录，缺失或损坏会拒绝启动。
+- 包内 `third_party/` 以纯 Python 源码形式提供固定版本的离线 `phonenumberslite` 库，并用 `MANIFEST.sha256` 校验随包文件（许可说明见 [../third_party/README.md](../third_party/README.md)），复制安装 Skill 时必须完整保留该目录，缺失或被修改会拒绝启动。
 - 地址快照中的手机号仅接受 `138****1234` 脱敏格式；姓名、地区或详细地址字段若夹带完整电话号码会被拦截降级为不可用。自由文本中的完整号码（含国际区号、分机与 Unicode 数字）展示为 `[号码已隐藏]`，不得在回复中反推或复述完整号码。

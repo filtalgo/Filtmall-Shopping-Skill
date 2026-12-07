@@ -10,7 +10,6 @@ from pathlib import Path
 import runtime_env
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
-DATA_PATH = SKILL_DIR / 'data' / 'regions-prod.json'
 LEVELS = ('province', 'city', 'district', 'street')
 SEPARATORS = ' \t\r\n,，/、>＞'
 MUNICIPALITIES = {'北京', '上海', '天津', '重庆'}
