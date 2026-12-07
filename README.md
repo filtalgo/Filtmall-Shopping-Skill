@@ -155,7 +155,7 @@ scripts/service.py          # 单次调用与常驻服务入口
 scripts/runtime_env.py      # 环境、目标、买家域与地区快照的统一解析
 scripts/hosts.py            # 宿主枚举与展示策略
 data/                       # 生产与预发地区数据快照
-third_party/                # 离线号码库与许可证
+third_party/                # 离线号码识别库（纯 Python）与许可证
 tests/                      # 离线测试
 ```
 

@@ -1,0 +1,4 @@
+# The bundled phone component is verified by SHA-256 over its exact bytes.
+# Keep those files byte-stable across checkouts (no CRLF conversion).
+third_party/phonenumbers/** -text
+third_party/MANIFEST.sha256 -text

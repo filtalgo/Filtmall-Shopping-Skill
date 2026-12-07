@@ -1,10 +1,8 @@
 # Offline phone recognition
 
-- Component: phonenumberslite 9.0.43 (Python port of Google libphonenumber).
+- Component: phonenumberslite 9.0.43 (pure Python port of Google libphonenumber). No pip install, network lookup or OS package is needed.
 - Upstream: https://github.com/daviddrysdale/python-phonenumbers
-- Distribution: https://pypi.org/project/phonenumberslite/9.0.43/
-- Wheel: phonenumberslite-9.0.43-py2.py3-none-any.whl (unmodified pure Python wheel).
-- SHA-256: 986de6a460e9f67215b00d5ec68e7b909eb7f7830581e54269d413756033913e
-- License: Apache-2.0; full license in PHONENUMBERS-LICENSE and inside the wheel.
-
-Included for offline import through Python zipimport. No pip installation, network lookup, or operating-system package is needed. Copy this directory together with scripts. Missing/corrupt components stop startup; phone checks must not silently downgrade. Upgrades must pin the version and hash and run the shared phone-privacy fixtures against the JavaScript producer and Python consumer.
+- License: Apache-2.0; full text in [PHONENUMBERS-LICENSE](PHONENUMBERS-LICENSE).
+- Layout: `phonenumbers/` is the upstream runtime source; the generated per-region modules are bundled into a few files. `MANIFEST.sha256` pins every shipped file.
+- Do not edit these files by hand. `scripts/phone_privacy.py` verifies the manifest on import, and a missing or modified file stops the skill instead of silently degrading phone detection.
+- Rebuild from the pinned wheel: `python tooling/vendor_phonenumbers.py --wheel <phonenumberslite-9.0.43-py2.py3-none-any.whl>`.
