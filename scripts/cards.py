@@ -75,6 +75,198 @@ def normalize_dimensions(raw):
     return out[:6]
 
 
+def _https_url(value):
+    text = clean(value)
+    return text if text.startswith('https://') and not any(ch.isspace() for ch in text) else None
+
+
+def _normalize_match_percent(value):
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        num = int(round(float(value)))
+    except (TypeError, ValueError):
+        return None
+    return num if 0 <= num <= 100 else None
+
+
+def _normalize_hit_tags(raw):
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for item in raw:
+        text = clean(item)
+        if text and text not in out:
+            out.append(text)
+        if len(out) >= 6:
+            break
+    return out
+
+
+def _normalize_price_samples(raw):
+    """白名单归一多平台比价样本；same_spec=false 强制置空 saving_amount/saving_rate。"""
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        platform = clean(item.get('platform_name') or item.get('platform'))
+        comp_price = money(item.get('comparison_price') if item.get('comparison_price') is not None else item.get('price'))
+        if not platform or not comp_price:
+            continue
+        same_spec = item.get('same_spec') is not False
+        out.append({
+            'platform_name': platform,
+            'shop_name': clean(item.get('shop_name')) or None,
+            'comparison_price': comp_price,
+            'same_spec': same_spec,
+            'ext_spec_text': clean(item.get('ext_spec_text')) or None,
+            'saving_amount': money(item.get('saving_amount')) if same_spec else None,
+            'saving_rate': money(item.get('saving_rate')) if same_spec else None,
+            'compared_at': clean(item.get('compared_at') or item.get('collected_at')) or None,
+            'source_url': _https_url(item.get('source_url')),
+        })
+        if len(out) >= 8:
+            break
+    return out
+
+
+def _normalize_trust(raw):
+    """严格白名单提取店铺信任与售后保障，物理剔除证件原号/银行账户/材料 URL 等敏感字段。"""
+    if not isinstance(raw, dict):
+        return None
+    auths = []
+    for entry in raw.get('brand_authorizations') or []:
+        if not isinstance(entry, dict):
+            continue
+        bname = clean(entry.get('brand_name'))
+        status = clean(entry.get('status'))
+        if bname and status in ('APPROVED', 'PENDING', 'REJECTED'):
+            auths.append({'brand_name': bname, 'status': status})
+    sg_raw = raw.get('service_guarantees') if isinstance(raw.get('service_guarantees'), dict) else None
+    sg = None
+    if sg_raw is not None:
+        rstat = clean(sg_raw.get('return_status'))
+        fins = clean(sg_raw.get('freight_insurance'))
+        sg = {
+            'return_status': rstat if rstat in ('SUPPORTED', 'NOT_APPLICABLE', 'UNKNOWN') else 'UNKNOWN',
+            'return_policy': clean(sg_raw.get('return_policy')) or None,
+            'freight_responsibility': clean(sg_raw.get('freight_responsibility')) or None,
+            'freight_insurance': fins if fins in ('INCLUDED', 'NONE', 'UNKNOWN') else 'UNKNOWN',
+            'shipping_promise': clean(sg_raw.get('shipping_promise')) or None,
+        }
+    return {
+        'store_name': clean(raw.get('store_name')) or None,
+        'merchant_name': clean(raw.get('merchant_name')) or None,
+        'license_verified': bool(raw.get('license_verified')),
+        'license_number_masked': clean(raw.get('license_number_masked')) or None,
+        'brand_authorizations': auths,
+        'service_guarantees': sg,
+    }
+
+
+def _normalize_certificate(raw):
+    if not isinstance(raw, dict):
+        return None
+    ctype = clean(raw.get('type'))
+    origin = clean(raw.get('origin'))
+    return {
+        'type': ctype if ctype in ('REGISTRATION', 'PRODUCTION_LICENSE', 'NONE') else 'NONE',
+        'number': clean(raw.get('number')) or None,
+        'origin': origin if origin in ('EVIDENCE', 'MERCHANT', 'UNKNOWN') else 'UNKNOWN',
+    }
+
+
+def _normalize_brand_profile(raw):
+    if not isinstance(raw, dict):
+        return None
+    name = clean(raw.get('brand_name'))
+    summary = clean(raw.get('summary')) or None
+    quals = [clean(q) for q in (raw.get('qualifications') or []) if clean(q)][:10]
+    try:
+        cites = max(0, int(raw.get('citation_count') or 0))
+    except (TypeError, ValueError):
+        cites = 0
+    if not name and not summary and not quals:
+        return None
+    return {
+        'brand_name': name,
+        'summary': summary,
+        'qualifications': quals,
+        'citation_count': cites,
+    }
+
+
+def _normalize_regulatory_evidence(raw):
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        stype = clean(item.get('source_type'))
+        pub = clean(item.get('publisher'))
+        summary = clean(item.get('summary'))
+        if not pub or not summary:
+            continue
+        out.append({
+            'source_type': stype if stype in ('REGULATORY', 'BRAND_OFFICIAL') else 'REGULATORY',
+            'publisher': pub,
+            'record_id': clean(item.get('record_id')) or None,
+            'summary': summary,
+            'collected_at': clean(item.get('collected_at')) or '',
+            'public_url': _https_url(item.get('public_url')),
+        })
+        if len(out) >= 10:
+            break
+    return out
+
+
+def _normalize_citations(raw):
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        title = clean(item.get('title'))
+        if not title:
+            continue
+        try:
+            idx = int(item.get('index') or (len(out) + 1))
+        except (TypeError, ValueError):
+            idx = len(out) + 1
+        kind = clean(item.get('kind'))
+        out.append({
+            'index': max(1, idx),
+            'kind': kind if kind in ('REGULATORY', 'PLATFORM_INTERNAL', 'PUBLIC_WEB', 'PUBLIC_REVIEW') else 'PUBLIC_WEB',
+            'title': title,
+            'note': clean(item.get('note')) or None,
+            'url': _https_url(item.get('url')),
+        })
+        if len(out) >= 20:
+            break
+    return out
+
+
+def has_p3_fields(card):
+    """判断商品卡是否携带三期新增字段，用于自动切换极简 3 行 Markdown 渲染。"""
+    if not isinstance(card, dict):
+        return False
+    return bool(
+        card.get('match_percent') is not None
+        or card.get('hit_tags')
+        or card.get('caveat')
+        or card.get('price_samples')
+        or card.get('trust')
+        or card.get('certificate')
+        or card.get('brand_profile')
+        or card.get('regulatory_evidence')
+        or card.get('citations')
+    )
+
+
 def pick(doc, payload, product, schema, index):
     """把两种商品 schema 归一到同一结构；缺失字段留 None。"""
     price = product.get('price_amount')
@@ -84,7 +276,8 @@ def pick(doc, payload, product, schema, index):
     goods_id = str(product.get('goods_id') or '').strip() or None
     sku_id = str(product.get('sku_id') or '').strip() or None
     rank = product.get('rank') or payload.get('rank') or index
-    return {
+    brand_profile = _normalize_brand_profile(payload.get('brand'))
+    item = {
         'schema': schema,
         'document_id': doc.get('document_id'),
         'request_id': doc.get('request_id'),
@@ -96,6 +289,7 @@ def pick(doc, payload, product, schema, index):
         'currency': currency,
         'origin_price': money(product.get('original_price_amount')),
         'spec': clean(product.get('spec_summary')),
+        'unit_price': clean(product.get('unit_price')) or '',
         'dimensions': normalize_dimensions(payload.get('dimensions')),
         'thumbnail': clean(product.get('thumbnail')),
         'availability': product.get('availability'),
@@ -105,8 +299,8 @@ def pick(doc, payload, product, schema, index):
         'overview': clean(payload.get('product_overview')),
         'reason': clean(payload.get('recommendation_reason')),
         'reason_source': 'block' if clean(payload.get('recommendation_reason')) else None,
-        'brand': clean(brand.get('brand_name')),
-        'brand_note': clean(brand.get('overview')),
+        'brand': clean(brand.get('brand_name')) or (brand_profile['brand_name'] if brand_profile else ''),
+        'brand_note': clean(brand.get('overview')) or (brand_profile['summary'] if brand_profile and brand_profile.get('summary') else ''),
         'advantage': {
             'platform': clean(advantage.get('platform_name')),
             'current': money(advantage.get('current_price')),
@@ -118,7 +312,17 @@ def pick(doc, payload, product, schema, index):
         } if advantage else None,
         'verified_at': clean(product.get('verified_at')),
         'url': None,
+        'match_percent': _normalize_match_percent(payload.get('match_percent')),
+        'hit_tags': _normalize_hit_tags(payload.get('hit_tags')),
+        'caveat': clean(payload.get('caveat')),
+        'price_samples': _normalize_price_samples(payload.get('price_samples')),
+        'trust': _normalize_trust(payload.get('trust')),
+        'certificate': _normalize_certificate(payload.get('certificate')),
+        'brand_profile': brand_profile,
+        'regulatory_evidence': _normalize_regulatory_evidence(payload.get('regulatory_evidence')),
+        'citations': _normalize_citations(payload.get('citations')),
     }
+    return item
 
 
 def collect(result, url_base):
@@ -889,3 +1093,138 @@ def render_markdown(cards, meta, omit_answer_extracts=False):
     if meta.get('footer'):
         lines.append('_%s_' % meta['footer'])
     return '\n'.join(lines).rstrip() + '\n'
+
+
+def _short_date(value):
+    text = clean(value)
+    match = re.search(r'\d{4}-(\d{2}-\d{2})', text)
+    if match:
+        return match.group(1)
+    match = re.search(r'(\d{2}-\d{2})', text)
+    return match.group(1) if match else ''
+
+
+def _format_price_sample_p3(sample):
+    platform = sample['platform_name']
+    price = sample['comparison_price']
+    src = sample.get('source_url')
+    src_link = (' [来源](%s)' % src.replace('(', '%28').replace(')', '%29')) if src else ''
+    if sample.get('same_spec'):
+        save_parts = []
+        if sample.get('saving_amount'):
+            save_parts.append('**省 ¥%s**' % sample['saving_amount'])
+        elif sample.get('saving_rate'):
+            save_parts.append('**省 %s%%**' % sample['saving_rate'])
+        inner = (' '.join(save_parts) + src_link).strip()
+        return ('%s ¥%s（%s）' % (platform, price, inner)) if inner else ('%s ¥%s' % (platform, price))
+    # 异规格硬红线：绝不渲染省钱金额或省钱比例
+    ext_spec = sample.get('ext_spec_text')
+    label = ('%s %s' % (platform, ext_spec)) if ext_spec else ('%s（异规格）' % platform)
+    return '%s（¥%s%s）' % (label, price, src_link)
+
+
+def render_markdown_p3(items, meta=None, host_profile=None):
+    """P3.0 A1 极简 3 行单列 Markdown 图文底座渲染器。
+
+    - 第 1 行：匹配度（命中标签）+ 融合推荐理由 + 注意事项（缺项自然收敛禁编造）
+    - 第 2 行：多平台比价（same_spec=true 展示省钱额，same_spec=false 严禁展示省钱额）
+    - 第 3 行：库存/单位价 + 入口链接
+    """
+    meta = meta or {}
+    images_policy = (host_profile or {}).get('images')
+    lines = []
+    if meta.get('title'):
+        lines.append('## %s' % meta['title'])
+        lines.append('')
+    for index, card in enumerate(items, 1):
+        if index > 1:
+            lines.append('---')
+            lines.append('')
+        rank = card.get('rank') or index
+        title_text = card['title']
+        if card.get('spec') and card['spec'] != '默认':
+            title_text += '（%s）' % card['spec']
+        price_text = ('**¥%s**' % card['price']) if card.get('price') else '价格未提供'
+        origin_text = (' ~~¥%s~~' % card['origin_price']) if card.get('origin_price') else ''
+        lines.append('#### %s. %s · %s%s' % (rank, title_text, price_text, origin_text))
+        lines.append('')
+        if images_policy == 'none':
+            lines.append('> 当前端不支持显示商品图片')
+        else:
+            img = markdown_image(card)
+            lines.append(img if img else '> 商品图片暂不可用')
+        lines.append('')
+
+        # Line 1: 匹配度 + 命中标签 + 推荐理由/概要 + 注意事项
+        head_parts = []
+        if card.get('match_percent') is not None:
+            head_parts.append('**匹配 %d%%**' % card['match_percent'])
+        if card.get('hit_tags'):
+            head_parts.append('（%s）' % ' · '.join(card['hit_tags']))
+        body_text = card.get('reason') or card.get('analysis') or card.get('overview') or ''
+        caveat_text = card.get('caveat') or ''
+        prefix = ''.join(head_parts)
+        line1_parts = []
+        if prefix and body_text:
+            line1_parts.append('%s：%s' % (prefix, body_text))
+        elif prefix:
+            line1_parts.append(prefix)
+        elif body_text:
+            line1_parts.append(body_text)
+        if caveat_text:
+            line1_parts.append('*注意：%s*' % caveat_text)
+        if line1_parts:
+            lines.append('- ' + '；'.join(line1_parts))
+
+        # Line 2: 多平台比价
+        samples = list(card.get('price_samples') or [])
+        if not samples:
+            adv = card.get('advantage') or {}
+            if adv.get('platform') and adv.get('comparison'):
+                samples = [{
+                    'platform_name': adv['platform'],
+                    'comparison_price': adv['comparison'],
+                    'same_spec': True,
+                    'saving_amount': adv.get('saving_amount'),
+                    'saving_rate': adv.get('saving_rate'),
+                    'compared_at': adv.get('compared_at'),
+                    'source_url': comparison_source(adv.get('source_url')) or None,
+                }]
+        if samples:
+            cmp_date = _short_date(samples[0].get('compared_at'))
+            cmp_head = ('**比价（%s）**' % cmp_date) if cmp_date else '**比价**'
+            lines.append('- %s：%s' % (cmp_head, ' ｜ '.join(_format_price_sample_p3(s) for s in samples)))
+        else:
+            lines.append('- **比价**：当前规格暂无已核实的同货源比价样本')
+
+        # Line 3: 库存 / 单位价 + 入口链接
+        stock_label = AVAILABILITY.get(card.get('availability') or '') or ''
+        unit_text = card.get('unit_price') or ''
+        stock_seg = ''
+        if stock_label and unit_text:
+            stock_seg = '**%s**（%s）' % (stock_label, unit_text)
+        elif stock_label:
+            stock_seg = '**%s**' % stock_label
+        elif unit_text:
+            stock_seg = unit_text
+        link_seg = ('[查看商品](%s)' % card['url']) if card.get('url') else '当前未提供详情入口'
+        lines.append('- ' + (' ｜ '.join(p for p in (stock_seg, link_seg) if p)))
+        lines.append('')
+    if meta.get('footer'):
+        lines.append('_%s_' % meta['footer'])
+    return '\n'.join(lines).rstrip() + '\n'
+
+
+LEGACY_PRODUCT_BLOCK_RE = re.compile(
+    r'(?:^|\n)###\s*\d+\.\s+[^\n]+\n+(?:!\[[^\]]*\]\([^\)]+\)\n+)?(?:\*\*价格\*\*：[^\n]+\n)(?:[^\n]*\n){0,8}?(?:\[打开商品页\]\([^\)]+\))',
+    re.MULTILINE,
+)
+
+
+def strip_redundant_product_text(answer, items):
+    """兼容旧版 Control：当同轮已携带商品块时，剥离重复的 7 行 ### N. 商品 Markdown 块，保留 opening/follow-up。"""
+    if not answer or not items:
+        return answer or ''
+    cleaned = LEGACY_PRODUCT_BLOCK_RE.sub('', answer)
+    cleaned = re.sub(r'\n{3,}', '\n\n', cleaned).strip()
+    return cleaned
