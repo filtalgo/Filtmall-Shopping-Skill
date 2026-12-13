@@ -45,7 +45,7 @@
 
 服务支持 `md`（默认）、`widget`（内联 HTML 片段）和 `html`（完整独立页面）。无论选择哪种格式，本轮基础正文始终写入 `display_file`，全部历史字段继续保留兼容：
 
-**格式由路由表决定**：`service.py` 按请求 `host`（见 SKILL.md 的下表）取固定格式，`workbuddy`→`html`、其余→`md`；识别到宿主时请求里的 `format` 默认被忽略（仅 `FILTALGO_FORMAT_OVERRIDE=1` 调试时生效），`host=default` 才沿用旧的 `--format` 行为。
+**格式由路由表决定（3.0.0）**：`service.py` 按请求 `host` 取固定策略并返回 `host_profile`（`workbuddy`→`html`、`qoder`→`widget`、`lingguang`→`md` 且严格不出 HTML 卡片、`today`→`md` 且 `images=none`、`doubao`/`qianwen`→`md`）；识别到宿主时请求里的 `format` 默认被忽略（仅 `FILTALGO_FORMAT_OVERRIDE=1` 调试时生效），`host=default` 才沿用旧的 `--format` 行为。三期新增静态 HTML 产物字段：`welcome_file`（`op="welcome"`）、`detail_file`（`product-detail.html`）、`compare_file`（`products-compare.html`）、`analysis_file`（`product-analysis.html`），所有静态 HTML 均零业务 JS、零 `-webkit-line-clamp`、375px 单列无横滚。
 
 | 适用场景 | 请求参数 | 统一正文 | 商品兼容产物 | 购物车 | 结算 / 售后 | 地址 / 物流 / 客服 |
 | --- | --- | --- | --- | --- | --- | --- |

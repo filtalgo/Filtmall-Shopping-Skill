@@ -92,7 +92,7 @@ PROTOCOL = 1
 FORMATS = ('widget', 'html', 'md')
 OPS = ('send', 'resume', 'welcome', 'cancel', 'clear', 'auth-reset', 'revoke-authorization', 'logout', 'status', 'ping')
 # 请求里可对单个产物指定完整文件路径，覆盖默认目录命名。
-OUTPUT_PATH_KEYS = ('display_path', 'fragment_path', 'page_path', 'answer_path', 'welcome_path', 'cart_path', 'checkout_path', 'after_sale_path', 'address_path', 'logistics_path', 'customer_service_path')
+OUTPUT_PATH_KEYS = ('display_path', 'fragment_path', 'page_path', 'answer_path', 'welcome_path', 'detail_path', 'compare_path', 'analysis_path', 'cart_path', 'checkout_path', 'after_sale_path', 'address_path', 'logistics_path', 'customer_service_path')
 
 
 def state_directory(args):
@@ -567,8 +567,29 @@ def render(result, fmt, max_cards, all_cards=False, host_profile=None):
         out['card_count'] = 0
         out['presentation_status'] = 'failed'
         out.setdefault('presentation_errors', []).append('product_render_failed')
+    p3_md_sections = []
+    try:
+        p3_blocks = p3_cards.collect_p3_blocks(result)
+        for kind in ('detail', 'compare', 'analysis'):
+            if not p3_blocks[kind]:
+                continue
+            status, count, md_part, html_part, err = p3_cards.render_card(
+                kind, p3_blocks[kind][-1], effective_fmt, host_profile=host_profile, budget=budget
+            )
+            if err:
+                out['presentation_status'] = 'failed'
+                out.setdefault('presentation_errors', []).append(err)
+                continue
+            if md_part:
+                p3_md_sections.append(md_part)
+            if html_part and not cards_none:
+                out[kind + '_content'] = html_part
+    except Exception:
+        out['presentation_status'] = 'failed'
+        out.setdefault('presentation_errors', []).append('p3_block_render_failed')
     display_content = build_display_markdown(out['answer'], [
         products_md,
+        *p3_md_sections,
         cart_md,
         address_md,
         md_sections_by_field.get('checkout', ''),
@@ -643,6 +664,15 @@ def write_outputs(payload, request, default_out_dir):
             payload[field + '_file'] = str(target)
             if fmt == 'widget': payload[field + '_fragment_file'] = str(target)
             if fmt == 'html': payload[field + '_page_file'] = str(target)
+    for p3_kind, suffix in (('detail', 'product-detail.html'), ('compare', 'products-compare.html'), ('analysis', 'product-analysis.html')):
+        if p3_kind + '_content' not in payload:
+            continue
+        p3_html = payload.pop(p3_kind + '_content')
+        if p3_html and (payload.get('host_profile') or {}).get('cards') != 'none' and fmt in ('widget', 'html'):
+            target = target_path(p3_kind + '_path', suffix)
+            if save(target, p3_html):
+                payload[p3_kind + '_file'] = str(target)
+                payload.setdefault('html_file', str(target))
     if 'welcome_content' in payload:
         welcome_html = payload.pop('welcome_content')
         if welcome_html and (payload.get('host_profile') or {}).get('cards') != 'none' and fmt in ('widget', 'html'):

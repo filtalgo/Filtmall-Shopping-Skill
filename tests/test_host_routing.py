@@ -299,5 +299,125 @@ class M1P3PresentationTests(unittest.TestCase):
             self.assertIn('#### 1. 金陵丝白麒麟竭面膜', display)
 
 
+class M2M3StaticCardsAndMatrixTests(unittest.TestCase):
+    def test_products_html_slim_constraints(self):
+        items = cards.collect(_p3_product_result(same_spec_second=False), 'https://m.filtalgo.com/pages/goods/product/detail')
+        frag = cards.render_widget(items, {'title': '', 'footer': ''}, 'auto', images=True)
+        self.assertIn('width:108px;height:108px', frag)
+        self.assertNotIn('-webkit-line-clamp', frag)
+        self.assertNotIn('<script', frag.lower())
+        self.assertIn('<details class="fcard-more">', frag)
+        self.assertIn('@media(max-width:400px)', frag)
+        self.assertIn('省 ¥22', frag)
+        self.assertNotIn('省 ¥83', frag)
+        self.assertNotIn('javascript:', frag)
+
+    def test_detail_compare_analysis_blocks_end_to_end_and_lingguang_isolation(self):
+        result = {
+            'ok': True,
+            'status': 'completed',
+            'request_id': 'req-m2-1',
+            'answer': {'value': {'content': '已完成详情、对比与深度分析整理。'}},
+            'context_documents': [
+                {
+                    'kind': 'filtalgo.shopping.block:filtmall.product-detail/v1',
+                    'value': {
+                        'block': {
+                            'schema': 'filtmall.product-detail/v1',
+                            'fallbackText': '单品详情',
+                            'payload': {
+                                'goods_id': '2115403927354417153',
+                                'title': '察罕苏力德暖城牛肉干',
+                                'trust': {
+                                    'store_name': '内蒙古暖城食品',
+                                    'license_verified': False,
+                                    'service_guarantees': {
+                                        'return_status': 'NOT_APPLICABLE',
+                                        'shipping_promise': None,
+                                    },
+                                },
+                                'full_params': [{'label': '净含量', 'value': '250g'}],
+                                'citations': [
+                                    {'index': 1, 'kind': 'REGULATORY', 'title': 'SC 生产许可核验', 'url': 'https://hzpba.nmpa.gov.cn/x'},
+                                    {'index': 2, 'kind': 'PUBLIC_WEB', 'title': '恶意链接测试', 'url': 'javascript:alert(1)'},
+                                ],
+                            },
+                        }
+                    },
+                },
+                {
+                    'kind': 'filtalgo.shopping.block:filtmall.product-compare/v1',
+                    'value': {
+                        'block': {
+                            'schema': 'filtmall.product-compare/v1',
+                            'fallbackText': '商品对比',
+                            'payload': {
+                                'items': [
+                                    {'goods_id': 'G1', 'title': '金陵丝白面膜', 'price_amount': '46', 'dimensions': [{'label': '备案', 'value': '普妆'}]},
+                                    {'goods_id': 'G2', 'title': '理皙面膜', 'price_amount': '59', 'dimensions': [{'label': '备案', 'value': '普妆'}]},
+                                ]
+                            },
+                        }
+                    },
+                },
+                {
+                    'kind': 'filtalgo.product-analysis.block:product-analysis',
+                    'value': {
+                        'block': {
+                            'schema': 'filtmall.product-analysis/v1',
+                            'fallbackText': '商品分析',
+                            'payload': {
+                                'mode': 'in_stock',
+                                'goods_id': '2097266617306644481',
+                                'title': '金陵丝白麒麟竭面膜 <script>x</script>',
+                                'summary': '日常保湿抗皱定位，非美白特证。',
+                                'pros': ['药企体系备案齐全'],
+                                'cons': ['未标注全成分浓度'],
+                                'caveat': '敏感肌建议耳后测试',
+                                'citations': [{'index': 1, 'kind': 'REGULATORY', 'title': 'NMPA 备案公示', 'url': 'https://hzpba.nmpa.gov.cn/gccx/chakan.html?prodId=1464276789009317888&gb=G'}],
+                            },
+                        }
+                    },
+                },
+            ],
+        }
+
+        class Stub:
+            def send(self, *args):
+                return result
+
+        with tempfile.TemporaryDirectory() as directory:
+            out_wb = service.handle(Stub(), {'op': 'send', 'conversation': 'm2-wb', 'text': '对比分析', 'host': 'workbuddy'}, 'md', directory)
+            for key in ('display_file', 'detail_file', 'compare_file', 'analysis_file'):
+                self.assertIn(key, out_wb)
+                self.assertTrue(Path(out_wb[key]).is_file())
+            detail_html = Path(out_wb['detail_file']).read_text(encoding='utf8')
+            self.assertIn('不支持七天无理由退货', detail_html)
+            self.assertIn('暂未公示', detail_html)
+            self.assertNotIn('<script', detail_html.lower())
+            self.assertNotIn('javascript:', detail_html)
+            analysis_html = Path(out_wb['analysis_file']).read_text(encoding='utf8')
+            self.assertNotIn('<script>x</script>', analysis_html)
+            self.assertIn('&lt;script&gt;x&lt;/script&gt;', analysis_html)
+            self.assertIn('NMPA 备案公示', analysis_html)
+
+            # lingguang must emit ONLY display_file and ZERO HTML card files
+            out_lg = service.handle(Stub(), {'op': 'send', 'conversation': 'm2-lg', 'text': '对比分析', 'host': 'lingguang'}, 'html', directory)
+            self.assertIn('display_file', out_lg)
+            for forbidden in ('detail_file', 'compare_file', 'analysis_file', 'html_file', 'page_file'):
+                self.assertNotIn(forbidden, out_lg)
+
+        # Research VO pass-through check
+        st, cnt, r_md, r_html, err = p3_cards.render_card(
+            'analysis',
+            {'traceId': 't1', 'partialDegraded': True, 'product': {'title': '站外测试款'}},
+            'html',
+            host_profile={'cards': 'required'},
+        )
+        self.assertEqual((st, cnt, err), ('completed', 1, None))
+        self.assertIn('站外商品调研', r_md)
+        self.assertIn('部分来源本次降级', r_html)
+
+
 if __name__ == '__main__':
     unittest.main()
