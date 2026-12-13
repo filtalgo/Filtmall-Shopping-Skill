@@ -717,49 +717,117 @@ def render_widget(cards, meta, theme, images=True):
     dark_rule = ''
     if theme == 'auto':
         dark_rule = commerce_ui.dark_rule('.fcard-root', 'fcard', 'price')
-    head_style = ('position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap')
+    head_style = 'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap'
     names = '、'.join(c['title'] for c in cards[:3])
     summary = '共 %d 件商品：%s%s' % (len(cards), names, '等' if len(cards) > 3 else '')
-    out = [
-        '<style>.fcard-root{%s;--commerce-card-radius:var(--border-radius-lg,12px);font-family:%s;color:var(--fcard-fg);max-width:100%%;box-sizing:border-box}'
+    css = (
+        '<style>'
+        '.fcard-root{%s;--fcard-ok:#1d6b43;--fcard-ok-bg:#eaf5ee;--commerce-card-radius:var(--border-radius-lg,12px);'
+        'font-family:%s;color:var(--fcard-fg);display:flex;flex-direction:column;gap:11px;max-width:100%%;box-sizing:border-box}'
         '.fcard-root *{box-sizing:border-box}'
-        '.fcard-root .fcard-row{display:flex;gap:12px;align-items:flex-start}'
-        '.fcard-root .fcard-thumb{width:108px;height:108px;flex:0 0 108px;border-radius:var(--border-radius-md,8px);background:var(--fcard-surface2);overflow:hidden}'
-        '.fcard-root .fcard-t{word-break:break-word;overflow-wrap:anywhere}'
-        '.fcard-root .fcard-o{word-break:break-word;overflow-wrap:anywhere}'
-        '.fcard-root details.fcard-more{margin-top:8px;font-size:12px;color:var(--fcard-muted);pointer-events:auto;position:relative;z-index:3}'
-        '.fcard-root details.fcard-more summary{cursor:pointer;color:var(--fcard-fg);font-weight:500}'
         '.fcard-root a{text-decoration:none;color:inherit}'
-        '@media(max-width:400px){.fcard-root .fcard-row{flex-direction:column}.fcard-root .fcard-thumb{width:108px;height:108px;flex:none}}'
+        '.fcard-card{display:flex;flex-direction:column;gap:9px;padding:13px;border-radius:var(--commerce-card-radius);'
+        'border:.5px solid var(--fcard-line);background:var(--fcard-surface)}'
+        '.fcard-card.is-primary-static{border:1.2px solid rgba(163,45,45,.5)}'
+        '.fcard-main-row{display:flex;gap:13px;align-items:flex-start}'
+        '.fcard-thumb{width:108px;height:108px;flex:0 0 108px;border-radius:9px;background:var(--fcard-surface2);'
+        'border:.5px solid rgba(0,0,0,.07);overflow:hidden;display:flex;align-items:center;justify-content:center;padding:4px}'
+        '.fcard-thumb-na{font-size:11px;line-height:1.3;color:var(--fcard-muted);text-align:center}'
+        '.fcard-body{min-width:0;flex:1 1 auto}'
+        '.fcard-top-row{display:flex;align-items:center;gap:5px;margin-bottom:5px;flex-wrap:wrap}'
+        '.fcard-rank{font-size:11px;line-height:1;padding:4px 6px;border-radius:4px;background:var(--fcard-price-bg);color:var(--fcard-price);font-weight:600}'
+        '.fcard-match{font-size:11px;line-height:1;padding:4px 6px;border-radius:4px;background:#edf4ff;color:#1f5599;font-weight:600}'
+        '.fcard-hit{font-size:11px;line-height:1;padding:3.5px 6px;border-radius:4px;background:var(--fcard-ok-bg);color:var(--fcard-ok);font-weight:600}'
+        '.fcard-chip{font-size:11px;line-height:1;padding:4px 6px;border-radius:4px;background:var(--fcard-surface2);color:var(--fcard-muted)}'
+        '.fcard-t{font-size:14px;line-height:1.42;font-weight:650;margin:0;word-break:break-word;overflow-wrap:anywhere}'
+        '.fcard-price-row{display:flex;align-items:baseline;gap:6px;margin-top:5px;flex-wrap:wrap}'
+        '.fcard-price{font-size:18px;font-weight:700;color:var(--fcard-price);font-variant-numeric:tabular-nums}'
+        '.fcard-origin{font-size:12px;color:var(--fcard-muted);text-decoration:line-through}'
+        '.fcard-unit{font-size:11.5px;color:var(--fcard-muted)}'
+        '.fcard-key3{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}'
+        '.fcard-key3 span{font-size:11.5px;line-height:1.3;padding:3px 7px;border-radius:5px;background:#f4f3ee;color:#3d3c37}'
+        '.fcard-reason-box{margin-top:2px;padding:7px 9px;border-radius:6px;background:var(--fcard-surface2)}'
+        '.fcard-reason-label{font-size:11px;color:var(--fcard-price);margin-right:6px;white-space:nowrap;font-weight:600}'
+        '.fcard-r{font-size:12px;line-height:1.55;color:var(--fcard-fg);word-break:break-word}'
+        '.fcard-cmp-box{border:.5px solid rgba(163,45,45,.22);background:#fffafa;border-radius:8px;padding:7px 9px;display:flex;flex-direction:column;gap:4.5px}'
+        '.fcard-cmp-box-hd{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:11.5px;font-weight:600;color:#494843}'
+        '.fcard-cmp-line{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:11.8px;color:#33322e;padding-top:3px;border-top:1px dashed rgba(0,0,0,.07)}'
+        '.fcard-cmp-line:first-of-type{border-top:0;padding-top:0}'
+        '.fcard-save{font-size:11px;line-height:1;padding:3px 5.5px;border-radius:4px;background:var(--fcard-price-bg);color:var(--fcard-price);font-weight:650}'
+        '.fcard-unit-cmp-tag{font-size:11px;line-height:1;padding:3px 5.5px;border-radius:4px;background:#efefea;color:#5b5a52;font-weight:600}'
+        '.fcard-cmp-txt{font-size:11.5px;color:var(--fcard-muted)}'
+        '.fcard-src-link{font-size:11.8px;color:var(--fcard-price);text-decoration:none;font-weight:500;white-space:nowrap}'
+        '.fcard-src-link:hover{text-decoration:underline}'
+        '.fcard-foot{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;padding-top:2px}'
+        '.fcard-noad{font-size:11px;color:var(--fcard-muted)}'
+        '.fcard-go{display:inline-flex;align-items:center;padding:4.5px 10px;border-radius:6px;background:var(--fcard-price);color:#ffffff !important;font-size:12px;font-weight:600;white-space:nowrap}'
+        '.fcard-footer-note{font-size:11.5px;color:var(--fcard-muted);padding:0 2px}'
+        'details.fcard-more{font-size:11.5px;color:var(--fcard-muted)}'
+        'details.fcard-more summary{cursor:pointer;color:var(--fcard-fg);font-weight:500}'
+        '@media(max-width:400px){.fcard-main-row{gap:10px}.fcard-thumb{width:88px;height:88px;flex:0 0 88px}}'
         '%s</style>' % (style_vars, commerce_ui.FONT, dark_rule)
-    ]
-    out.append('<div class="fcard-root" style="display:flex;flex-direction:column;gap:10px">')
-    out.append('<h2 style="%s">%s</h2>' % (head_style, html.escape(summary)))
-    for card in cards:
+    )
+    out = [css, '<div class="fcard-root">', '<h2 style="%s">%s</h2>' % (head_style, html.escape(summary))]
+    for idx, card in enumerate(cards, 1):
+        rank_num = card.get('rank') or idx
+        is_primary = (idx == 1)
+        url = card.get('url') or ''
         price = card.get('price')
-        price_html = ('<span style="font-size:16px;font-weight:600;color:var(--fcard-price)">¥%s</span>'
-                      % html.escape(price)) if price else ''
+        price_html = ('<span class="fcard-price">¥%s</span>' % html.escape(price)) if price else ''
         origin = card.get('origin_price')
-        origin_html = ('<span style="font-size:12px;color:var(--fcard-muted);text-decoration:line-through">¥%s</span>'
-                       % html.escape(origin)) if origin else ''
-        unit_html = ('<span style="font-size:11px;color:var(--fcard-muted)">%s</span>'
-                     % html.escape(card['unit_price'])) if card.get('unit_price') else ''
-        chips = []
-        if card.get('spec') and card['spec'] != '默认':
-            chips.append(html.escape(card['spec']))
-        for dimension in (card.get('dimensions') or [])[:2]:
-            chips.append(html.escape(dimension))
-        availability = AVAILABILITY.get(card.get('availability') or '', '')
-        if availability and len(chips) < 3:
-            chips.append(availability)
-        if card.get('brand') and len(chips) < 3:
-            chips.append(html.escape(card['brand']))
-        chips = chips[:3]
-        chip_html = ''.join(
-            '<span style="font-size:11px;line-height:1;padding:4px 6px;border-radius:4px;'
-            'background:var(--fcard-surface2);color:var(--fcard-muted)">%s</span>' % c for c in chips)
+        origin_html = ('<span class="fcard-origin">¥%s</span>' % html.escape(origin)) if origin else ''
+        unit_html = ('<span class="fcard-unit">%s</span>' % html.escape(card['unit_price'])) if card.get('unit_price') else ''
 
-        # 紧凑比价框：优先 price_samples[]，向后兼容 advantage
+        rank_label = '%s · 首选' % rank_num if is_primary else '%s · 备选' % rank_num
+        rank_badge = '<span class="fcard-rank">%s</span>' % html.escape(rank_label)
+        match_badge = ('<span class="fcard-match">匹配 %d%%</span>' % card['match_percent']) if card.get('match_percent') is not None else ''
+        hit_badges = ''.join(
+            '<span class="fcard-hit">%s</span>' % html.escape(t if t.startswith('✓') else ('✓ ' + t))
+            for t in (card.get('hit_tags') or [])
+        )
+        availability = AVAILABILITY.get(card.get('availability') or '', '')
+        avail_badge = ('<span class="fcard-chip">%s</span>' % html.escape(availability)) if availability else ''
+        score_badge = ('<span class="fcard-chip">评分 %s</span>' % html.escape(card['score'])) if (card.get('score') and card.get('match_percent') is None) else ''
+
+        title_full = card['title']
+        if card.get('spec') and card['spec'] != '默认':
+            title_full = '%s · %s' % (title_full, card['spec'])
+        title_p = '<p class="fcard-t">%s</p>' % html.escape(title_full)
+        if url:
+            title_p = '<a href="%s" target="_blank" rel="noopener noreferrer">%s</a>' % (html.escape(url, quote=True), title_p)
+
+        key3 = []
+        for d in (card.get('dimensions') or [])[:3]:
+            key3.append(d)
+        cert = card.get('certificate') or {}
+        if cert.get('number') and len(key3) < 3:
+            key3.append('备案：' + cert['number'])
+        if card.get('brand') and len(key3) < 3:
+            key3.append('品牌：' + card['brand'])
+        key3_html = ('<div class="fcard-key3">%s</div>' % ''.join('<span>%s</span>' % html.escape(k) for k in key3[:3])) if key3 else ''
+
+        thumb = card.get('thumbnail') if images else ''
+        thumb_inner = (
+            '<img src="%s" alt="" style="width:100%%;height:100%%;object-fit:contain;display:block">'
+            % html.escape(thumb, quote=True)
+        ) if thumb else '<span class="fcard-thumb-na">商品图片<br>暂不可用</span>'
+        if url:
+            thumb_html = '<a href="%s" target="_blank" rel="noopener noreferrer" class="fcard-thumb" title="打开原 H5 商品页">%s</a>' % (html.escape(url, quote=True), thumb_inner)
+        else:
+            thumb_html = '<div class="fcard-thumb">%s</div>' % thumb_inner
+
+        # 宽幅「推荐与注意」区
+        reason_text = card.get('reason') or card.get('analysis') or card.get('overview') or ''
+        caveat_text = card.get('caveat') or ''
+        combined_reason = reason_text
+        if caveat_text:
+            combined_reason = (combined_reason + ' · 注意：' + caveat_text) if combined_reason else ('注意：' + caveat_text)
+        reason_html = (
+            '<div class="fcard-reason-box"><span class="fcard-reason-label">推荐与注意</span>'
+            '<span class="fcard-r">%s</span></div>' % html.escape(combined_reason)
+        ) if combined_reason else ''
+
+        # 独立浅红边框「多平台比价」框
         samples = list(card.get('price_samples') or [])
         if not samples:
             advantage = card.get('advantage') or {}
@@ -770,111 +838,81 @@ def render_widget(cards, meta, theme, images=True):
                     'same_spec': True,
                     'saving_amount': advantage.get('saving_amount'),
                     'saving_rate': advantage.get('saving_rate'),
+                    'compared_at': advantage.get('compared_at'),
                     'source_url': comparison_source(advantage.get('source_url')) or None,
                 }]
-        cmp_rows = []
-        for s in samples[:3]:
-            src = comparison_source(s.get('source_url') or '')
-            src_html = ('<a href="%s" target="_blank" rel="noopener noreferrer" style="font-size:11px;color:var(--fcard-price);'
-                        'margin-left:4px;pointer-events:auto;position:relative;z-index:3">来源</a>'
-                        % html.escape(src, quote=True)) if src else ''
-            if s.get('same_spec', True):
-                badge = ''
-                if s.get('saving_amount'):
-                    badge = ('<span style="font-size:11px;padding:2px 5px;border-radius:4px;'
-                             'background:var(--fcard-price-bg);color:var(--fcard-price)">省 ¥%s</span>'
-                             % html.escape(str(s['saving_amount'])))
-                elif s.get('saving_rate'):
-                    badge = ('<span style="font-size:11px;padding:2px 5px;border-radius:4px;'
-                             'background:var(--fcard-price-bg);color:var(--fcard-price)">省 %s%%</span>'
-                             % html.escape(str(s['saving_rate'])))
-                cmp_rows.append(
-                    '<div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:12px;color:var(--fcard-muted)">'
-                    '%s<span>%s ¥%s，现价 ¥%s</span>%s</div>'
-                    % (badge, html.escape(s['platform_name']), html.escape(str(s['comparison_price'])),
-                       html.escape(price or '?'), src_html))
-            else:
-                ext_label = html.escape(s.get('ext_spec_text') or '异规格')
-                cmp_rows.append(
-                    '<div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:12px;color:var(--fcard-muted)">'
-                    '<span>%s %s ¥%s</span>%s</div>'
-                    % (html.escape(s['platform_name']), ext_label, html.escape(str(s['comparison_price'])), src_html))
-        footer_html = ''
-        if cmp_rows:
-            footer_html = ('<div style="display:flex;flex-direction:column;gap:4px;margin-top:8px;'
-                           'padding:6px 8px;border-radius:6px;background:var(--fcard-surface2)">%s</div>'
-                           % ''.join(cmp_rows))
-
-        thumb = card.get('thumbnail') if images else ''
-        thumb_html = (
-            '<div class="fcard-thumb">%s</div>'
-            % ('<img src="%s" alt="" style="width:100%%;height:100%%;object-fit:cover;display:block">'
-               % html.escape(thumb, quote=True) if thumb else ''))
-        score = card.get('score')
-        rank_badge = ('<span style="font-size:11px;line-height:1;padding:4px 6px;border-radius:4px;'
-                      'background:var(--fcard-price-bg);color:var(--fcard-price);font-weight:500">%s</span>'
-                      % html.escape(str(card.get('rank'))))
-        match_badge = ('<span style="font-size:11px;line-height:1;padding:4px 6px;border-radius:4px;'
-                       'background:var(--fcard-surface2);color:var(--fcard-fg);font-weight:500">匹配 %d%%</span>'
-                       % card['match_percent']) if card.get('match_percent') is not None else ''
-        score_html = ('<span style="font-size:11px;color:var(--fcard-muted)">评分 %s</span>'
-                      % html.escape(score)) if score else ''
-        overview = card.get('analysis') or card.get('overview')
-        overview_html = ('<p class="fcard-o" style="font-size:12px;line-height:1.55;color:var(--fcard-muted);'
-                         'margin:6px 0 0">%s</p>' % html.escape(overview)) if overview else ''
-        subtitle_html = ('<p style="font-size:11px;line-height:1.45;color:var(--fcard-muted);'
-                         'margin:2px 0 0">%s</p>' % html.escape(card['subtitle'])) if card.get('subtitle') else ''
-        reason = card.get('reason')
-        reason_html = ''
-        if reason:
-            reason_html = ('<div style="margin-top:8px;padding:7px 9px;border-radius:6px;'
-                           'background:var(--fcard-surface2)">'
-                           '<span style="font-size:11px;color:var(--fcard-price);margin-right:6px;'
-                           'white-space:nowrap">推荐理由</span>'
-                           '<span class="fcard-r" style="font-size:12px;line-height:1.55;'
-                           'color:var(--fcard-fg)">%s</span></div>' % html.escape(reason))
-        # 原生 <details> 折叠收纳次要信息（注意事项/品牌背景/资质摘要）
-        more_items = []
-        if card.get('caveat'):
-            more_items.append('<div><strong>注意：</strong>%s</div>' % html.escape(card['caveat']))
-        if card.get('brand_note'):
-            prefix = ('品牌 %s：' % card['brand']) if card.get('brand') else '品牌背景：'
-            more_items.append('<div>%s%s</div>' % (html.escape(prefix), html.escape(card['brand_note'])))
-        cert = card.get('certificate') or {}
-        if cert.get('number'):
-            more_items.append('<div>备案/证号：%s</div>' % html.escape(cert['number']))
-        details_html = (
-            '<details class="fcard-more"><summary>展开更多说明与资质</summary>'
-            '<div style="margin-top:6px;display:flex;flex-direction:column;gap:4px;line-height:1.55">%s</div></details>'
-            % ''.join(more_items)
-        ) if more_items else ''
-
-        body = (
-            '<div style="min-width:0;flex:1 1 auto">'
-            '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px">%s%s%s%s</div>'
-            '<p class="fcard-t" style="font-size:13px;line-height:1.45;font-weight:500;margin:0">%s</p>'
-            '%s<div style="display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;margin-top:5px">%s%s%s</div>'
-            '%s%s%s%s</div>'
-            % (rank_badge, match_badge, score_html,
-               ('<span style="display:flex;gap:6px;flex-wrap:wrap">%s</span>' % chip_html) if chip_html else '',
-               html.escape(card['title']), subtitle_html, price_html, origin_html, unit_html,
-               overview_html, reason_html, footer_html, details_html))
-        content_html = ('<div class="fcard-row" style="%s">%s%s</div>'
-                        % (commerce_ui.card_style('fcard'), thumb_html, body))
-        if card.get('url'):
-            card_html = ('<div style="position:relative">'
-                         '<a href="%s" target="_blank" rel="noopener noreferrer" '
-                         'aria-label="打开商品详情" '
-                         'style="position:absolute;top:0;left:0;right:0;bottom:0;z-index:1;display:block"></a>'
-                         '<div style="position:relative;z-index:2;pointer-events:none">%s</div>'
-                         '</div>'
-                         % (html.escape(card['url'], quote=True), content_html))
+        if samples:
+            cmp_date = _short_date(samples[0].get('compared_at'))
+            hd_left = ('多平台比价（%s 采集）' % cmp_date) if cmp_date else '多平台比价'
+            cmp_rows = []
+            for s in samples[:4]:
+                src = comparison_source(s.get('source_url') or '')
+                src_a = ('<a class="fcard-src-link" href="%s" target="_blank" rel="noopener noreferrer">来源 ↗</a>' % html.escape(src, quote=True)) if src else ''
+                if s.get('same_spec', True):
+                    save_txt = ''
+                    if s.get('saving_amount') and s.get('saving_rate'):
+                        save_txt = ' · <span class="fcard-save">省 ¥%s (%s%%)</span>' % (html.escape(str(s['saving_amount'])), html.escape(str(s['saving_rate'])))
+                    elif s.get('saving_amount'):
+                        save_txt = ' · <span class="fcard-save">省 ¥%s</span>' % html.escape(str(s['saving_amount']))
+                    elif s.get('saving_rate'):
+                        save_txt = ' · <span class="fcard-save">省 %s%%</span>' % html.escape(str(s['saving_rate']))
+                    cmp_rows.append(
+                        '<div class="fcard-cmp-line"><span><strong>%s</strong> ¥%s%s</span>%s</div>'
+                        % (html.escape(s['platform_name']), html.escape(str(s['comparison_price'])), save_txt, src_a)
+                    )
+                else:
+                    ext_spec = html.escape(s.get('ext_spec_text') or '异规格')
+                    cmp_rows.append(
+                        '<div class="fcard-cmp-line"><span><strong>%s</strong> %s ¥%s · '
+                        '<span class="fcard-unit-cmp-tag">规格不同不标立省</span></span>%s</div>'
+                        % (html.escape(s['platform_name']), ext_spec, html.escape(str(s['comparison_price'])), src_a)
+                    )
+            cmp_html = (
+                '<div class="fcard-cmp-box">'
+                '<div class="fcard-cmp-box-hd"><span>%s</span><span>异规格按单位价不标立省</span></div>'
+                '%s</div>' % (html.escape(hd_left), ''.join(cmp_rows))
+            )
         else:
-            card_html = content_html
-        out.append(card_html)
+            cmp_html = '<div class="fcard-cmp-txt">当前规格暂无已核实的同货源外部比价</div>'
+
+        # 折叠补充信息（品牌背景）
+        details_html = ''
+        if card.get('brand_note'):
+            details_html = (
+                '<details class="fcard-more"><summary>品牌背景（点击展开）</summary>'
+                '<div style="margin-top:4px;line-height:1.5">%s</div></details>'
+                % html.escape(card['brand_note'])
+            )
+
+        # 底部信任脚注 + 红色实体「查看商品 ›」按钮
+        trust = card.get('trust') or {}
+        if trust.get('license_verified') and trust.get('license_number_masked'):
+            noad_txt = '客观排序无竞价 · ✓ 营业执照已核验（%s）（详情与出处可对话展开）' % trust['license_number_masked']
+        elif trust.get('store_name'):
+            noad_txt = '客观排序无竞价 · 店铺：%s（详情与出处可对话展开）' % trust['store_name']
+        else:
+            noad_txt = '客观排序无竞价（详情与出处可对话展开）'
+        go_btn = (
+            '<a class="fcard-go" href="%s" target="_blank" rel="noopener noreferrer">查看商品 ›</a>'
+            % html.escape(url, quote=True)
+        ) if url else ''
+        foot_html = '<div class="fcard-foot"><span class="fcard-noad">%s</span>%s</div>' % (html.escape(noad_txt), go_btn)
+
+        body_html = (
+            '<div class="fcard-body">'
+            '<div class="fcard-top-row">%s%s%s%s%s</div>'
+            '%s'
+            '<div class="fcard-price-row">%s%s%s</div>'
+            '%s</div>'
+            % (rank_badge, match_badge, hit_badges, avail_badge, score_badge, title_p, price_html, origin_html, unit_html, key3_html)
+        )
+        card_cls = 'fcard-card is-primary-static' if is_primary else 'fcard-card'
+        out.append(
+            '<article class="%s"><div class="fcard-main-row">%s%s</div>%s%s%s%s</article>'
+            % (card_cls, thumb_html, body_html, reason_html, cmp_html, details_html, foot_html)
+        )
     if meta.get('footer'):
-        out.append('<div style="font-size:11px;color:var(--fcard-muted);padding:0 2px">%s</div>'
-                   % html.escape(meta['footer']))
+        out.append('<div class="fcard-footer-note">%s</div>' % html.escape(meta['footer']))
     out.append('</div>')
     return '\n'.join(out)
 
@@ -1170,8 +1208,8 @@ def _format_price_sample_p3(sample):
         return ('%s ¥%s（%s）' % (platform, price, inner)) if inner else ('%s ¥%s' % (platform, price))
     # 异规格硬红线：绝不渲染省钱金额或省钱比例
     ext_spec = sample.get('ext_spec_text')
-    label = ('%s %s' % (platform, ext_spec)) if ext_spec else ('%s（异规格）' % platform)
-    return '%s（¥%s%s）' % (label, price, src_link)
+    label = ('%s %s ¥%s' % (platform, ext_spec, price)) if ext_spec else ('%s 异规格 ¥%s' % (platform, price))
+    return '%s（规格不同不标立省%s）' % (label, src_link)
 
 
 def render_markdown_p3(items, meta=None, host_profile=None):
@@ -1211,7 +1249,8 @@ def render_markdown_p3(items, meta=None, host_profile=None):
         if card.get('match_percent') is not None:
             head_parts.append('**匹配 %d%%**' % card['match_percent'])
         if card.get('hit_tags'):
-            head_parts.append('（%s）' % ' · '.join(card['hit_tags']))
+            tags = [t if t.startswith('✓') else ('✓ ' + t) for t in card['hit_tags']]
+            head_parts.append('（%s）' % ' · '.join(tags))
         body_text = card.get('reason') or card.get('analysis') or card.get('overview') or ''
         caveat_text = card.get('caveat') or ''
         prefix = ''.join(head_parts)

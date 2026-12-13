@@ -1,16 +1,13 @@
-"""筛电通用 Skill 3.0 卡片渲染注册表与 P3.0 专属展示卡。
+"""筛电通用 Skill 3.0 卡片渲染注册表与 P3.0 专属展示卡（像素级对齐 P3.0 原型）。
 
 收口承载：
 - 统一卡片注册表与异常隔离调度（CARD_RENDERERS / render_card）
-- A0 开箱欢迎卡（welcome）
+- A0 开箱欢迎卡（welcome -> welcome.html）
 - A2 并排对比卡（compare -> products-compare.html）
 - A3 五分区单品详情卡（detail -> product-detail.html）
 - A4/A5 在售与站外去水分分析 / 口碑调研卡（analysis -> product-analysis.html）
 - [1][2] 引用资料与核验出处盒（render_citations_md / render_citations_html）
 
-所有展示卡统一遵守：
-    renderer(model, fmt, host_profile=None, budget=None) -> tuple[str, int, str, str]
-    返回 (status, count, markdown_text, html_text)
 零外部依赖、零业务 JS、零 -webkit-line-clamp、375px 单列无横滚。
 """
 import html
@@ -30,10 +27,10 @@ ANALYSIS_SCHEMAS = ('filtmall.product-analysis/v1',)
 RESEARCH_SCHEMAS = ('filtmall.product-research/v1',)
 
 DEFAULT_CATEGORIES = (
-    ('休闲肉食与每日零食', '内蒙古原切风干牛肉干、川派冷吃牛肉、原味坚果、高蛋白肉脯'),
-    ('功效护肤与日常个护', '药监局备案舒缓修护面膜、含氟/不含氟牙膏、洗发护发'),
-    ('通勤电脑包与差旅箱包', '12 / 14 / 16 英寸防泼水通勤斜挎包与大容量双肩包'),
-    ('时令年礼与养生茶饮', '草原奶茶牛肉礼盒、药企背景草本茶礼'),
+    ('1. 休闲肉食与每日零食', '内蒙古原切风干牛肉干、川味冷吃、无添加坚果（¥19.9–¥79）'),
+    ('2. 功效护肤与个护日耗', '备案舒缓修护面膜、含氟/不含氟牙膏、控油洗护（¥18.6–¥69）'),
+    ('3. 通勤电脑包与差旅收纳', '12/14/16 英寸防泼水斜挎包与轻量双肩包（¥118–¥368）'),
+    ('4. 站外全网口碑调研与分析', '筛电未上架商品也可查成分真伪、拆解营销词与全网优缺点'),
 )
 
 DEFAULT_TEMPLATES = (
@@ -43,40 +40,84 @@ DEFAULT_TEMPLATES = (
     '帮我查一下某款热门护肤品的成分与口碑靠不靠谱',
 )
 
+FCARD_P3_CSS = (
+    '<style>'
+    '.fcard-root{--fcard-fg:#111111;--fcard-muted:#6b6b66;--fcard-line:rgba(0,0,0,.14);'
+    '--fcard-surface:#ffffff;--fcard-surface2:#f6f6f3;--fcard-price:#A32D2D;--fcard-price-bg:#FCEBEB;'
+    '--fcard-ok:#1d6b43;--fcard-ok-bg:#eaf5ee;--commerce-card-radius:12px;'
+    'font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;'
+    'color:var(--fcard-fg);display:flex;flex-direction:column;gap:11px;max-width:100%;box-sizing:border-box}'
+    '.fcard-root *{box-sizing:border-box}'
+    '.fcard-root a{text-decoration:none;color:inherit}'
+    '.fcard-top-row{display:flex;align-items:center;gap:5px;margin-bottom:5px;flex-wrap:wrap}'
+    '.fcard-rank{font-size:11px;line-height:1;padding:4px 6px;border-radius:4px;background:var(--fcard-price-bg);color:var(--fcard-price);font-weight:600}'
+    '.fcard-match{font-size:11px;line-height:1;padding:4px 6px;border-radius:4px;background:#edf4ff;color:#1f5599;font-weight:600}'
+    '.fcard-hit{font-size:11px;line-height:1;padding:3.5px 6px;border-radius:4px;background:var(--fcard-ok-bg);color:var(--fcard-ok);font-weight:600}'
+    '.fcard-chip{font-size:11px;line-height:1;padding:4px 6px;border-radius:4px;background:var(--fcard-surface2);color:var(--fcard-muted)}'
+    '.fcard-t{font-size:14px;line-height:1.42;font-weight:650;margin:0;word-break:break-word}'
+    '.fcard-price-row{display:flex;align-items:baseline;gap:6px;margin-top:5px;flex-wrap:wrap}'
+    '.fcard-price{font-size:18px;font-weight:700;color:var(--fcard-price);font-variant-numeric:tabular-nums}'
+    '.fcard-origin{font-size:12px;color:var(--fcard-muted);text-decoration:line-through}'
+    '.fcard-unit{font-size:11.5px;color:var(--fcard-muted)}'
+    '.fcard-reason-box{margin-top:2px;padding:7px 9px;border-radius:6px;background:var(--fcard-surface2)}'
+    '.fcard-reason-label{font-size:11px;color:var(--fcard-price);margin-right:6px;white-space:nowrap;font-weight:600}'
+    '.fcard-r{font-size:12px;line-height:1.55;color:var(--fcard-fg)}'
+    '.fcard-save{font-size:11px;line-height:1;padding:3px 5.5px;border-radius:4px;background:var(--fcard-price-bg);color:var(--fcard-price);font-weight:650}'
+    '.fcard-unit-cmp-tag{font-size:11px;line-height:1;padding:3px 5.5px;border-radius:4px;background:#efefea;color:#5b5a52;font-weight:600}'
+    '.fcard-cmp-txt{font-size:11.5px;color:var(--fcard-muted)}'
+    '.fcard-src-link{font-size:11.8px;color:var(--fcard-price);text-decoration:none;font-weight:500;white-space:nowrap}'
+    '.fcard-src-link:hover{text-decoration:underline}'
+    '.fcard-go{display:inline-flex;align-items:center;padding:4.5px 10px;border-radius:6px;background:var(--fcard-price);color:#ffffff !important;font-size:12px;font-weight:600;white-space:nowrap}'
+    '.fcard-footer-note{font-size:11.5px;color:var(--fcard-muted);padding:0 2px}'
+    '.fcard-welcome{background:var(--fcard-surface);border:.5px solid var(--fcard-line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px}'
+    '.fcard-cat-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}'
+    '.fcard-cat-box{background:#f8f7f3;border:.5px solid rgba(0,0,0,.09);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:3px;font-size:12px}'
+    '.fcard-compare-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:9px}'
+    '.fcard-cmp-col{background:var(--fcard-surface);border:.5px solid var(--fcard-line);border-radius:11px;padding:11px;display:flex;flex-direction:column;gap:7px}'
+    '.fcard-cmp-col.is-primary-static{border:1.2px solid rgba(163,45,45,.55)}'
+    '.fcard-cmp-kv{font-size:11.5px;line-height:1.45;padding-top:5px;border-top:1px dashed rgba(0,0,0,.08)}'
+    '.fcard-cmp-kv b{color:#55544e;display:block;font-size:11px}'
+    '.fcard-detail-card{display:flex;flex-direction:column;gap:11px;padding:14px;border-radius:var(--commerce-card-radius);border:.5px solid var(--fcard-line);background:var(--fcard-surface)}'
+    '.fcard-detail-head-row{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}'
+    '.fcard-detail-title{margin:0;font-size:15.5px;line-height:1.4;font-weight:700;color:var(--fcard-fg)}'
+    '.fcard-detail-cta{display:inline-flex;align-items:center;padding:6.5px 13px;border-radius:7px;background:var(--fcard-price);color:#ffffff !important;font-size:12px;font-weight:600;white-space:nowrap}'
+    '.fcard-sec{border:.5px solid var(--fcard-line);border-radius:9px;padding:10px 11px;background:#fafaf8;display:flex;flex-direction:column;gap:7px}'
+    '.fcard-sec.is-trust-sec{background:#f6faf7;border-color:rgba(29,107,67,.28)}'
+    '.fcard-sec.is-cite-sec{background:#f5f8fd;border-color:#d5e2f5}'
+    '.fcard-sec.is-depuff-sec{background:#fffdf8;border-color:#ead9b4}'
+    '.fcard-sec-hd{display:flex;align-items:baseline;justify-content:space-between;gap:6px;flex-wrap:wrap}'
+    '.fcard-sec-hd h4{margin:0;font-size:12.5px;font-weight:700;color:#1b1b18}'
+    '.fcard-sec-hd span{font-size:11.5px;color:var(--fcard-muted)}'
+    '.fcard-cmp-row{background:#ffffff;border:.5px solid rgba(0,0,0,.1);border-radius:7px;padding:7px 9px;display:flex;align-items:center;justify-content:space-between;gap:6px 8px;flex-wrap:wrap;font-size:12px}'
+    '.fcard-brand-tags{display:flex;flex-wrap:wrap;gap:5px}'
+    '.fcard-brand-tag{font-size:11px;padding:2px 7px;border-radius:4px;background:#ffffff;border:.5px solid rgba(31,85,153,.28);color:#1f5599}'
+    '.fcard-trust-tag{font-size:11px;padding:2.5px 7px;border-radius:4px;background:#ffffff;border:.5px solid rgba(29,107,67,.32);color:#1d6b43;font-weight:600}'
+    '.fcard-param-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 10px;font-size:11.8px}'
+    '.fcard-param-grid span{color:var(--fcard-muted)}'
+    '.fcard-analysis-card{display:flex;flex-direction:column;gap:10px;padding:14px;border-radius:var(--commerce-card-radius);border:.5px solid var(--fcard-line);background:var(--fcard-surface)}'
+    '.fcard-bridge-banner{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 10px;border-radius:8px;font-size:12px;line-height:1.45}'
+    '.fcard-bridge-banner.is-instock{background:#eef7f1;border:1px solid #bfe0cb;color:#195837}'
+    '.fcard-bridge-banner.is-offsite{background:#eef4ff;border:1px solid #c6dafc;color:#1d4987}'
+    '.fcard-pros-cons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}'
+    '.fcard-pc-box{background:#ffffff;border:.5px solid rgba(0,0,0,.09);border-radius:7px;padding:7px 9px;font-size:12px;line-height:1.5}'
+    '.fcard-pc-box.pro{border-top:2.5px solid #1d6b43}'
+    '.fcard-pc-box.con{border-top:2.5px solid #b45309}'
+    '.fcard-ref-list{margin:0;padding-left:17px;display:flex;flex-direction:column;gap:5px;font-size:11.5px;line-height:1.5;color:#3a3a35}'
+    'details{font-size:12px;line-height:1.55}'
+    'details summary{cursor:pointer;font-weight:600;color:var(--fcard-fg)}'
+    '@media(max-width:560px){.fcard-cat-grid,.fcard-compare-grid,.fcard-param-grid,.fcard-pros-cons{grid-template-columns:1fr}}'
+    '@media(prefers-color-scheme:dark){.fcard-root{--fcard-fg:#ECEBE6;--fcard-muted:#A9A79F;--fcard-line:rgba(255,255,255,.16);--fcard-surface:#1E1E1C;--fcard-surface2:#2A2A27;--fcard-price:#F09595;--fcard-price-bg:#501313}}'
+    '</style>'
+)
+
 
 def _safe_https(url):
     return cards.comparison_source(url or '')
 
 
-def _base_css(root_cls):
-    return (
-        '<style>'
-        + commerce_ui.theme_css('.' + root_cls, 'fm')
-        + '.%s{max-width:720px;margin:0 auto;box-sizing:border-box}' % root_cls
-        + '.%s *{box-sizing:border-box}' % root_cls
-        + commerce_ui.card_rule('.%s .fm-card' % root_cls, 'fm')
-        + '.%s .fm-h2{margin:0 0 6px;font-size:16px;font-weight:600;line-height:1.4;word-break:break-word}' % root_cls
-        + '.%s .fm-sub{margin:0 0 10px;font-size:13px;color:var(--fm-muted);line-height:1.5}' % root_cls
-        + '.%s .fm-sec{margin:12px 0 6px;font-size:13px;font-weight:600}' % root_cls
-        + '.%s .fm-list{margin:0;padding-left:18px;font-size:13px;line-height:1.6}' % root_cls
-        + '.%s .fm-box{margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--fm-surface2);font-size:12px;line-height:1.55}' % root_cls
-        + '.%s .fm-badge{display:inline-block;font-size:11px;padding:2px 7px;border-radius:4px;background:var(--fm-surface2);color:var(--fm-muted);margin-right:6px}' % root_cls
-        + '.%s .fm-warn{display:inline-block;font-size:11px;padding:2px 7px;border-radius:4px;background:var(--fm-accent-bg);color:var(--fm-accent);font-weight:600}' % root_cls
-        + '.%s .fm-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}' % root_cls
-        + '.%s .fm-chip{padding:6px 10px;border-radius:8px;font-size:12px;background:var(--fm-surface2);border:.5px solid var(--fm-line)}' % root_cls
-        + '.%s details{margin-top:8px;font-size:12px;line-height:1.55}' % root_cls
-        + '.%s details summary{cursor:pointer;font-weight:600;color:var(--fm-fg)}' % root_cls
-        + '.%s .fm-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}' % root_cls
-        + '.%s a{color:var(--fm-accent);text-decoration:none}' % root_cls
-        + '@media(max-width:400px){.%s .fm-grid{grid-template-columns:1fr}}' % root_cls
-        + '</style>'
-    )
-
-
 # ==================== 引用资料与核验出处盒 ====================
 
 def render_citations_md(citations):
-    """渲染 [1][2] 引用资料与核验出处 Markdown 块。"""
     normalized = cards._normalize_citations(citations)
     if not normalized:
         return ''
@@ -92,7 +133,6 @@ def render_citations_md(citations):
 
 
 def render_citations_html(citations):
-    """渲染零 JS 静态 HTML 出处核验盒。"""
     normalized = cards._normalize_citations(citations)
     if not normalized:
         return ''
@@ -100,19 +140,20 @@ def render_citations_html(citations):
     rows = []
     for item in normalized:
         label = CITE_KIND_LABELS.get(item['kind'], '公开资料')
-        note = ('（%s）' % html.escape(item['note'])) if item.get('note') else ''
+        note = ('<br><span style="color:#66655e">%s</span>' % html.escape(item['note'])) if item.get('note') else ''
         url = _safe_https(item.get('url'))
         link = (
-            ' · <a href="%s" target="_blank" rel="noopener noreferrer">查看公开原文</a>'
+            ' · <a class="fcard-src-link" href="%s" target="_blank" rel="noopener noreferrer">查看公开原文 ↗</a>'
             % html.escape(url, quote=True)
         ) if url else ''
         rows.append(
-            '<li value="%d"><strong>【%s】</strong>%s%s%s</li>'
+            '<li value="%d"><strong>【%s】%s</strong>%s%s</li>'
             % (item['index'], html.escape(label), html.escape(item['title']), note, link)
         )
     return (
-        '<div class="fm-box"><div class="fm-sec" style="margin-top:0">引用资料与核验出处</div>'
-        '<ol class="fm-list">%s</ol></div>' % ''.join(rows)
+        '<section class="fcard-sec is-cite-sec">'
+        '<div class="fcard-sec-hd"><h4>引用资料与核验出处清单</h4><span>按编号核查事实来源</span></div>'
+        '<ol class="fcard-ref-list">%s</ol></section>' % ''.join(rows)
     )
 
 
@@ -120,8 +161,7 @@ def render_citations_html(citations):
 
 def build_welcome_model():
     return {
-        'title': '筛电通用 Skill · 买前核验与源头好价直购',
-        'subtitle': '把预算和硬条件告诉 AI：同规格货比三家、查备案成分与售后保障、源头好价直购',
+        'title': '把预算和硬条件告诉 AI：同规格货比三家、查成分口碑、直买好价现货',
         'capabilities': (
             ('买前省时核验', '多平台同货源同规格比价、查药监备案/品牌资质/售后保障、拆解夸大宣传与口碑总结（未上架商品也能查）'),
             ('源头好价直购', '无竞价广告抽成，按需求客观匹配排序，支持对话内加购与下单'),
@@ -149,21 +189,22 @@ def render_welcome_markdown(model=None):
 
 def render_welcome_html(model=None, fmt='html'):
     data = model or build_welcome_model()
-    caps = ''.join('<li><strong>%s</strong>：%s</li>' % (html.escape(n), html.escape(d)) for n, d in (data.get('capabilities') or ()))
-    cats = ''.join('<li><strong>%s</strong>：%s</li>' % (html.escape(n), html.escape(d)) for n, d in (data.get('categories') or ()))
-    chips = ''.join('<span class="fm-chip">%s</span>' % html.escape(t) for t in (data.get('templates') or ()))
-    fragment = (
-        '<section class="fm-welcome">'
-        + _base_css('fm-welcome')
-        + '<div class="fm-card">'
-        + '<h2 class="fm-h2">%s</h2>' % html.escape(data.get('title') or '筛电上手指南')
-        + '<p class="fm-sub">%s</p>' % html.escape(data.get('subtitle') or '')
-        + '<div class="fm-sec">核心能力</div><ol class="fm-list">%s</ol>' % caps
-        + '<div class="fm-sec">在售核心品类</div><ul class="fm-list">%s</ul>' % cats
-        + '<div class="fm-sec">试试这样问我</div><div class="fm-chips">%s</div>' % chips
-        + '</div></section>'
+    cat_boxes = ''.join(
+        '<div class="fcard-cat-box"><strong>%s</strong><span class="fcard-cmp-txt">%s</span></div>'
+        % (html.escape(n), html.escape(d))
+        for n, d in (data.get('categories') or ())
     )
-    return commerce_ui.html_page(fragment, '筛电通用 Skill · 上手指南') if fmt == 'html' else fragment
+    fragment = (
+        FCARD_P3_CSS
+        + '<div class="fcard-root"><article class="fcard-welcome">'
+        + '<div class="fcard-top-row"><span class="fcard-rank">筛电开箱指南</span>'
+        + '<span class="fcard-match">无竞价广告 · 源头比价筛选</span></div>'
+        + '<h3 class="fcard-t" style="font-size:15px">%s</h3>' % html.escape(data.get('title') or '')
+        + '<div class="fcard-cat-grid">%s</div>' % cat_boxes
+        + '<div class="fcard-footer-note">提示：直接发送任意场景示例（即便带“只查询”也会正常输出商品卡片）。</div>'
+        + '</article></div>'
+    )
+    return commerce_ui.html_page(fragment, '筛电开箱指南') if fmt == 'html' else fragment
 
 
 def render_welcome(model=None, fmt='md', host_profile=None, budget=None):
@@ -185,7 +226,6 @@ def _return_status_text(status):
 
 
 def render_detail(model, fmt='md', host_profile=None, budget=None):
-    """A3 五分区单品详情卡（前置店铺资质与服务保障，零 JS，诚实缺省收敛）。"""
     if not isinstance(model, dict) or not cards.clean(model.get('title')):
         return 'completed', 0, '', ''
     title = cards.clean(model.get('title'))
@@ -201,42 +241,35 @@ def render_detail(model, fmt='md', host_profile=None, budget=None):
         if isinstance(p, dict) and cards.clean(p.get('label')) and cards.clean(p.get('value'))
     ][:100]
 
-    # Markdown 单列底座
-    md_lines = ['### 单品详情 · %s' % title, '']
-    # 1. 前置店铺资质与服务保障
-    md_lines.append('**一、店铺资质与服务保障**')
     store_name = trust.get('store_name') or '暂未公示'
     lic_text = (
-        '已核验（%s）' % trust['license_number_masked']
+        '营业执照已核验（%s）' % trust['license_number_masked']
         if trust.get('license_verified') and trust.get('license_number_masked')
-        else ('已核验' if trust.get('license_verified') else '暂未公示')
+        else ('营业执照已核验' if trust.get('license_verified') else '营业执照暂未公示')
     )
     ret_text = _return_status_text(sg.get('return_status'))
     ship_text = sg.get('shipping_promise') or '暂未公示'
-    md_lines.append('- 店铺：%s ｜ 营业执照：%s' % (store_name, lic_text))
     auths = [a['brand_name'] for a in (trust.get('brand_authorizations') or []) if a.get('status') == 'APPROVED']
+
+    md_lines = ['### 单品详情 · %s' % title, '']
+    md_lines.append('**一、店铺资质与服务保障**')
+    md_lines.append('- 店铺：%s ｜ %s' % (store_name, lic_text))
     if auths:
         md_lines.append('- 店铺生效品牌授权：%s' % '、'.join(auths[:6]))
     md_lines.append('- 售后退换：**%s** ｜ 发货承诺：%s' % (ret_text, ship_text))
     if sg.get('freight_responsibility'):
         md_lines.append('- 运费规则：%s' % sg['freight_responsibility'])
     md_lines.append('')
-
-    # 2. 多平台比价
     if samples:
         md_lines.append('**二、多平台比价参考**')
         for s in samples:
             md_lines.append('- ' + cards._format_price_sample_p3(s))
         md_lines.append('')
-
-    # 3. 完整参数
     if full_params:
-        md_lines.append('**三、商品参数**')
+        md_lines.append('**三、完整商品参数**')
         for label, value in full_params[:20]:
             md_lines.append('- %s：%s' % (label, value))
         md_lines.append('')
-
-    # 4. 品牌背书
     if brand:
         md_lines.append('**四、品牌背景与资质（%s）**' % (brand.get('brand_name') or '品牌'))
         if brand.get('summary'):
@@ -244,8 +277,6 @@ def render_detail(model, fmt='md', host_profile=None, budget=None):
         for q in brand.get('qualifications') or []:
             md_lines.append('- %s' % q)
         md_lines.append('')
-
-    # 5. 监管证据
     if evidences:
         md_lines.append('**五、监管与官方证据**')
         for ev in evidences:
@@ -254,7 +285,6 @@ def render_detail(model, fmt='md', host_profile=None, budget=None):
             link = (' · [公开查询](%s)' % url.replace('(', '%28').replace(')', '%29')) if url else ''
             md_lines.append('- %s：%s%s%s' % (ev['publisher'], ev['summary'], rec, link))
         md_lines.append('')
-
     cite_md = render_citations_md(citations)
     if cite_md:
         md_lines.append(cite_md.strip())
@@ -263,72 +293,86 @@ def render_detail(model, fmt='md', host_profile=None, budget=None):
     if (host_profile or {}).get('cards') == 'none' or fmt == 'md':
         return 'completed', 1, md_out, ''
 
-    # 静态 HTML 五分区卡片
-    ret_badge_cls = 'fm-warn' if sg.get('return_status') == 'NOT_APPLICABLE' else 'fm-badge'
-    trust_html = (
-        '<div class="fm-box">'
-        '<div class="fm-sec" style="margin-top:0">一、店铺资质与服务保障</div>'
-        '<div>店铺：<strong>%s</strong> ｜ 营业执照：%s</div>'
-        '<div style="margin-top:4px"><span class="%s">%s</span><span class="fm-badge">发货：%s</span></div>'
-        '%s%s</div>'
-        % (
-            html.escape(store_name),
-            html.escape(lic_text),
-            ret_badge_cls,
-            html.escape(ret_text),
-            html.escape(ship_text),
-            ('<div style="margin-top:4px">生效品牌授权：%s</div>' % html.escape('、'.join(auths[:6]))) if auths else '',
-            ('<div style="margin-top:4px">运费说明：%s</div>' % html.escape(sg['freight_responsibility'])) if sg.get('freight_responsibility') else '',
-        )
+    # 静态 HTML：对齐 P3.0 .fcard-detail-card
+    trust_tags = []
+    if trust.get('license_verified'):
+        trust_tags.append('<span class="fcard-trust-tag">✓ %s</span>' % html.escape(lic_text))
+    else:
+        trust_tags.append('<span class="fcard-chip">%s</span>' % html.escape(lic_text))
+    if sg.get('return_status') == 'NOT_APPLICABLE':
+        trust_tags.append('<span class="fcard-save">%s</span>' % html.escape(ret_text))
+    else:
+        trust_tags.append('<span class="fcard-trust-tag">✓ %s</span>' % html.escape(ret_text))
+    if auths:
+        trust_tags.append('<span class="fcard-trust-tag">✓ 品牌授权：%s</span>' % html.escape('、'.join(auths[:3])))
+
+    sg_cells = [
+        '<div><span>售后退换：</span><strong>%s</strong></div>' % html.escape(ret_text),
+        '<div><span>发货承诺：</span>%s</div>' % html.escape(ship_text),
+    ]
+    if sg.get('freight_responsibility'):
+        sg_cells.append('<div><span>运费规则：</span>%s</div>' % html.escape(sg['freight_responsibility']))
+    trust_sec = (
+        '<section class="fcard-sec is-trust-sec">'
+        '<div class="fcard-sec-hd"><h4>店铺资质与服务保障 · %s</h4><span>前置透明核验</span></div>'
+        '<div class="fcard-brand-tags">%s</div>'
+        '<div class="fcard-param-grid">%s</div></section>'
+        % (html.escape(store_name), ''.join(trust_tags), ''.join(sg_cells))
     )
-    cmp_html = ''
+
+    cmp_sec = ''
     if samples:
         rows = []
         for s in samples:
             src = _safe_https(s.get('source_url'))
-            src_a = (' <a href="%s" target="_blank" rel="noopener noreferrer">来源</a>' % html.escape(src, quote=True)) if src else ''
+            src_a = ('<a class="fcard-src-link" href="%s" target="_blank" rel="noopener noreferrer">查看比价来源 ↗</a>' % html.escape(src, quote=True)) if src else ''
             if s.get('same_spec'):
-                save = ('<strong>省 ¥%s</strong>' % html.escape(s['saving_amount'])) if s.get('saving_amount') else ''
-                rows.append('<li>%s ¥%s %s%s</li>' % (html.escape(s['platform_name']), html.escape(s['comparison_price']), save, src_a))
+                save = (' · <span class="fcard-save">立省 ¥%s</span>' % html.escape(s['saving_amount'])) if s.get('saving_amount') else ''
+                rows.append('<div class="fcard-cmp-row"><div><strong>%s</strong> · 同规格 ¥%s%s</div>%s</div>' % (html.escape(s['platform_name']), html.escape(s['comparison_price']), save, src_a))
             else:
                 ext = html.escape(s.get('ext_spec_text') or '异规格')
-                rows.append('<li>%s %s（¥%s）%s</li>' % (html.escape(s['platform_name']), ext, html.escape(s['comparison_price']), src_a))
-        cmp_html = '<div class="fm-sec">二、多平台比价</div><ul class="fm-list">%s</ul>' % ''.join(rows)
+                rows.append('<div class="fcard-cmp-row"><div><strong>%s</strong> · %s ¥%s · <span class="fcard-unit-cmp-tag">规格不同不标立省</span></div>%s</div>' % (html.escape(s['platform_name']), ext, html.escape(s['comparison_price']), src_a))
+        cmp_sec = '<section class="fcard-sec"><div class="fcard-sec-hd"><h4>多平台同规格比价清单</h4><span>仅同规格标立省</span></div>%s</section>' % ''.join(rows)
 
-    params_html = ''
-    if full_params:
-        p_rows = ''.join('<li><strong>%s</strong>：%s</li>' % (html.escape(k), html.escape(v)) for k, v in full_params)
-        params_html = '<details open><summary>三、完整商品参数（共 %d 项）</summary><ul class="fm-list">%s</ul></details>' % (len(full_params), p_rows)
-
-    brand_html = ''
+    brand_sec = ''
     if brand:
-        q_rows = ''.join('<li>%s</li>' % html.escape(q) for q in (brand.get('qualifications') or []))
-        brand_html = (
-            '<div class="fm-sec">四、品牌背书 · %s</div>'
-            '%s%s'
+        btags = ''.join('<span class="fcard-brand-tag">✓ %s</span>' % html.escape(q) for q in (brand.get('qualifications') or []))
+        brand_sec = (
+            '<section class="fcard-sec"><div class="fcard-sec-hd"><h4>品牌背景与资质 · %s</h4><span>已核实品牌资料</span></div>'
+            '%s%s<div class="fcard-footer-note">说明：品牌资质仅代表品牌实力，不等同于单款商品功效。</div></section>'
             % (
                 html.escape(brand.get('brand_name') or '品牌'),
-                ('<p class="fm-sub">%s</p>' % html.escape(brand['summary'])) if brand.get('summary') else '',
-                ('<ul class="fm-list">%s</ul>' % q_rows) if q_rows else '',
+                ('<div style="font-size:12px">%s</div>' % html.escape(brand['summary'])) if brand.get('summary') else '',
+                ('<div class="fcard-brand-tags">%s</div>' % btags) if btags else '',
             )
         )
 
-    ev_html = ''
+    param_sec = ''
+    if full_params:
+        p_cells = ''.join('<div><span>%s：</span>%s</div>' % (html.escape(k), html.escape(v)) for k, v in full_params)
+        param_sec = (
+            '<section class="fcard-sec"><details open>'
+            '<summary>完整商品参数（共 %d 项）</summary>'
+            '<div class="fcard-param-grid" style="margin-top:6px">%s</div></details></section>'
+            % (len(full_params), p_cells)
+        )
+
+    ev_sec = ''
     if evidences:
         e_rows = []
         for ev in evidences:
             url = _safe_https(ev.get('public_url'))
-            link = (' · <a href="%s" target="_blank" rel="noopener noreferrer">官方查询</a>' % html.escape(url, quote=True)) if url else ''
+            link = (' · <a class="fcard-src-link" href="%s" target="_blank" rel="noopener noreferrer">公开原文 ↗</a>' % html.escape(url, quote=True)) if url else ''
             e_rows.append('<li><strong>%s</strong>：%s%s</li>' % (html.escape(ev['publisher']), html.escape(ev['summary']), link))
-        ev_html = '<div class="fm-sec">五、监管与官方证据</div><ul class="fm-list">%s</ul>' % ''.join(e_rows)
+        ev_sec = '<section class="fcard-sec"><div class="fcard-sec-hd"><h4>监管与官方证据</h4><span>官方备案核验</span></div><ol class="fcard-ref-list">%s</ol></section>' % ''.join(e_rows)
 
     fragment = (
-        '<section class="fm-detail">'
-        + _base_css('fm-detail')
-        + '<div class="fm-card">'
-        + '<h2 class="fm-h2">%s</h2>' % html.escape(title)
-        + trust_html + cmp_html + params_html + brand_html + ev_html + render_citations_html(citations)
-        + '</div></section>'
+        FCARD_P3_CSS
+        + '<div class="fcard-root"><article class="fcard-detail-card">'
+        + '<div class="fcard-top-row"><span class="fcard-rank">单品详情（静态 HTML）</span></div>'
+        + '<div class="fcard-detail-head-row"><h3 class="fcard-detail-title">%s</h3></div>' % html.escape(title)
+        + trust_sec + cmp_sec + brand_sec + param_sec + ev_sec + render_citations_html(citations)
+        + '</article></div>'
     )
     html_out = commerce_ui.html_page(fragment, '单品详情 · ' + title) if fmt == 'html' else fragment
     return 'completed', 1, md_out, html_out
@@ -337,7 +381,6 @@ def render_detail(model, fmt='md', host_profile=None, budget=None):
 # ==================== A2 并排对比卡 ====================
 
 def render_compare(model, fmt='md', host_profile=None, budget=None):
-    """A2 并排对比卡（Markdown 单列对比，HTML 2-3 列自适应并排网格）。"""
     items = (model.get('items') if isinstance(model, dict) else model) or []
     valid = [it for it in items if isinstance(it, dict) and cards.clean(it.get('title'))][:3]
     if len(valid) < 2:
@@ -346,6 +389,7 @@ def render_compare(model, fmt='md', host_profile=None, budget=None):
     md_lines = ['### 候选商品并排对比（共 %d 款）' % len(valid), '']
     cols_html = []
     for idx, it in enumerate(valid, 1):
+        is_primary = (idx == 1)
         title = cards.clean(it.get('title'))
         price = cards.money(it.get('price_amount'))
         price_str = ('¥' + price) if price else '价格未提供'
@@ -360,34 +404,34 @@ def render_compare(model, fmt='md', host_profile=None, budget=None):
         for k, v in dims:
             md_lines.append('- %s：%s' % (k, v))
         md_lines.append('')
-        dim_lis = ''.join('<li><strong>%s</strong>：%s</li>' % (html.escape(k), html.escape(v)) for k, v in dims)
+        kv_html = ''.join('<div class="fcard-cmp-kv"><b>%s</b>%s</div>' % (html.escape(k), html.escape(v)) for k, v in dims)
+        col_cls = 'fcard-cmp-col is-primary-static' if is_primary else 'fcard-cmp-col'
+        rank_txt = '#%d 首选' % idx if is_primary else '#%d 备选' % idx
         cols_html.append(
-            '<div class="fm-card">'
-            '<div class="fm-badge">候选 %d</div>'
-            '<h3 class="fm-h2" style="font-size:14px;margin-top:4px">%s</h3>'
-            '<div style="font-size:15px;font-weight:600;color:var(--fm-accent);margin-bottom:6px">%s</div>'
-            '<ul class="fm-list">%s</ul></div>'
-            % (idx, html.escape(title), html.escape(price_str), dim_lis)
+            '<article class="%s">'
+            '<div class="fcard-top-row"><span class="fcard-rank">%s</span></div>'
+            '<p class="fcard-t" style="font-size:13px">%s</p>'
+            '<div class="fcard-price-row"><span class="fcard-price">%s</span></div>'
+            '%s</article>'
+            % (col_cls, html.escape(rank_txt), html.escape(title), html.escape(price_str), kv_html)
         )
     md_out = '\n'.join(md_lines).rstrip() + '\n'
     if (host_profile or {}).get('cards') == 'none' or fmt == 'md':
         return 'completed', len(valid), md_out, ''
     fragment = (
-        '<section class="fm-compare">'
-        + _base_css('fm-compare')
-        + '<div class="fm-grid">%s</div></section>' % ''.join(cols_html)
+        FCARD_P3_CSS
+        + ('<div class="fcard-root"><div class="fcard-compare-grid">%s</div>' % ''.join(cols_html))
+        + '<div class="fcard-footer-note">分载体横向对比：宽屏静态 HTML 并排对照，手机窄屏自动折为单列纵向。</div></div>'
     )
-    html_out = commerce_ui.html_page(fragment, '商品并排对比') if fmt == 'html' else fragment
+    html_out = commerce_ui.html_page(fragment, '候选商品并排对比') if fmt == 'html' else fragment
     return 'completed', len(valid), md_out, html_out
 
 
 # ==================== A4/A5 在售与站外去水分分析 / 口碑调研卡 ====================
 
 def render_analysis(model, fmt='md', host_profile=None, budget=None):
-    """A4/A5 在售/站外商品分析与口碑调研卡（含 [1][2] 出处盒，不外显外部评论条数或原话）。"""
     if not isinstance(model, dict):
         return 'completed', 0, '', ''
-    # 兼容 filtmall.product-research/v1（CollectResponseVO 透传）
     if 'summary' not in model and any(k in model for k in ('product', 'feedback', 'knowledge')):
         prod = model.get('product') if isinstance(model.get('product'), dict) else {}
         title = cards.clean(prod.get('title') or prod.get('goodsName')) or '商品深度调研'
@@ -407,7 +451,8 @@ def render_analysis(model, fmt='md', host_profile=None, budget=None):
     summary = cards.clean(model.get('summary'))
     if not title or not summary:
         return 'completed', 0, '', ''
-    mode = '在售商品分析' if model.get('mode') == 'in_stock' else '站外商品调研'
+    in_stock = model.get('mode') == 'in_stock'
+    mode = '在售商品深度分析' if in_stock else '站外未上架口碑调研'
     pros = [cards.clean(x) for x in (model.get('pros') or []) if cards.clean(x)][:10]
     cons = [cards.clean(x) for x in (model.get('cons') or []) if cards.clean(x)][:10]
     caveat = cards.clean(model.get('caveat'))
@@ -415,12 +460,12 @@ def render_analysis(model, fmt='md', host_profile=None, budget=None):
 
     md_lines = ['### %s · %s' % (mode, title), '', summary, '']
     if pros:
-        md_lines.append('**核实优势：**')
+        md_lines.append('**高频正向核实：**')
         for p in pros:
             md_lines.append('- %s' % p)
         md_lines.append('')
     if cons:
-        md_lines.append('**局限与避坑：**')
+        md_lines.append('**局限与槽点提醒：**')
         for c in cons:
             md_lines.append('- %s' % c)
         md_lines.append('')
@@ -435,18 +480,36 @@ def render_analysis(model, fmt='md', host_profile=None, budget=None):
     if (host_profile or {}).get('cards') == 'none' or fmt == 'md':
         return 'completed', 1, md_out, ''
 
-    pros_html = ('<div class="fm-sec">核实优势</div><ul class="fm-list">%s</ul>' % ''.join('<li>%s</li>' % html.escape(p) for p in pros)) if pros else ''
-    cons_html = ('<div class="fm-sec">局限与避坑</div><ul class="fm-list">%s</ul>' % ''.join('<li>%s</li>' % html.escape(c) for c in cons)) if cons else ''
-    caveat_html = ('<div class="fm-box"><strong>注意：</strong>%s</div>' % html.escape(caveat)) if caveat else ''
+    banner = (
+        '<div class="fcard-bridge-banner is-instock"><div><strong>✓ 筛电在售现货 · 已双向衔接比价与直购</strong></div></div>'
+        if in_stock else
+        '<div class="fcard-bridge-banner is-offsite"><div><strong>站外/未上架商品 · 已启用「商品分析 + 全网口碑调研」</strong></div></div>'
+    )
+    pc_html = ''
+    if pros or cons:
+        pro_lis = '<br>'.join('• ' + html.escape(p) for p in pros) if pros else '暂无'
+        con_lis = '<br>'.join('• ' + html.escape(c) for c in cons) if cons else '暂无'
+        pc_html = (
+            '<section class="fcard-sec"><div class="fcard-sec-hd"><h4>核心优点与局限对照</h4><span>正负向集中点兼顾</span></div>'
+            '<div class="fcard-pros-cons">'
+            '<div class="fcard-pc-box pro"><strong style="color:#1d6b43">✓ 核实优势：</strong><br>%s</div>'
+            '<div class="fcard-pc-box con"><strong style="color:#8a5610">! 局限与慎用：</strong><br>%s</div>'
+            '</div></section>' % (pro_lis, con_lis)
+        )
+    caveat_html = (
+        '<section class="fcard-sec is-depuff-sec"><div class="fcard-sec-hd"><h4>重要提醒与边界</h4></div>'
+        '<div style="font-size:12px;line-height:1.55">%s</div></section>' % html.escape(caveat)
+    ) if caveat else ''
     fragment = (
-        '<section class="fm-analysis">'
-        + _base_css('fm-analysis')
-        + '<div class="fm-card">'
-        + '<span class="fm-badge">%s</span>' % html.escape(mode)
-        + '<h2 class="fm-h2" style="margin-top:6px">%s</h2>' % html.escape(title)
-        + '<p class="fm-sub" style="color:var(--fm-fg)">%s</p>' % html.escape(summary)
-        + pros_html + cons_html + caveat_html + render_citations_html(citations)
-        + '</div></section>'
+        FCARD_P3_CSS
+        + '<div class="fcard-root"><article class="fcard-analysis-card">'
+        + banner
+        + '<div class="fcard-top-row"><span class="fcard-rank">%s</span><span class="fcard-match">事实 · 口碑 · 去水分三分离</span></div>' % html.escape(mode)
+        + '<h3 class="fcard-detail-title">%s</h3>' % html.escape(title)
+        + '<div class="fcard-reason-box"><span class="fcard-reason-label">核验结论</span><span class="fcard-r">%s</span></div>' % html.escape(summary)
+        + pc_html + caveat_html + render_citations_html(citations)
+        + '<div class="fcard-footer-note">纯静态 HTML 分析卡：换版本重算、继续追问或切回在售比价请在对话输入指令。</div>'
+        + '</article></div>'
     )
     html_out = commerce_ui.html_page(fragment, '%s · %s' % (mode, title)) if fmt == 'html' else fragment
     return 'completed', 1, md_out, html_out
@@ -455,10 +518,8 @@ def render_analysis(model, fmt='md', host_profile=None, budget=None):
 # ==================== 块采集与统一注册表 ====================
 
 def collect_p3_blocks(result):
-    """从 context_documents 采集已固化的三期展示块（detail / compare / analysis）。"""
     blocks = {'detail': [], 'compare': [], 'analysis': []}
-    docs = result.get('context_documents') or []
-    for doc in docs:
+    for doc in (result.get('context_documents') or []):
         if not isinstance(doc, dict):
             continue
         val = doc.get('value') if isinstance(doc.get('value'), dict) else {}
@@ -518,7 +579,6 @@ def get(kind):
 
 
 def render_card(kind, model, fmt='md', host_profile=None, budget=None):
-    """按注册表渲染单类卡片，内置异常隔离与 lingguang(cards=none) 禁出 HTML 守卫。"""
     renderer = CARD_RENDERERS.get(kind)
     if renderer is None:
         return 'failed', 0, '', '', 'unknown_card_kind:' + str(kind)

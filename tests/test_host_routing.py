@@ -279,9 +279,9 @@ class M1P3PresentationTests(unittest.TestCase):
         self.assertIsNone(jd['source_url'])
 
         md = cards.render_markdown_p3(items, host_profile={'images': 'remote'})
-        self.assertIn('**匹配 92%**（敏感肌友好 · 药监备案）', md)
+        self.assertIn('**匹配 92%**（✓ 敏感肌友好 · ✓ 药监备案）', md)
         self.assertIn('天猫 ¥68（**省 ¥22** [来源](https://detail.tmall.com/item.htm?id=123)）', md)
-        self.assertIn('京东 10片装（¥129）', md)
+        self.assertIn('京东 10片装 ¥129（规格不同不标立省）', md)
         self.assertNotIn('省 ¥83', md)
         self.assertNotIn('javascript:', md)
 
@@ -306,8 +306,10 @@ class M2M3StaticCardsAndMatrixTests(unittest.TestCase):
         self.assertIn('width:108px;height:108px', frag)
         self.assertNotIn('-webkit-line-clamp', frag)
         self.assertNotIn('<script', frag.lower())
-        self.assertIn('<details class="fcard-more">', frag)
-        self.assertIn('@media(max-width:400px)', frag)
+        self.assertIn('fcard-cmp-box', frag)
+        self.assertIn('fcard-reason-box', frag)
+        self.assertIn('fcard-hit', frag)
+        self.assertIn('查看商品 ›', frag)
         self.assertIn('省 ¥22', frag)
         self.assertNotIn('省 ¥83', frag)
         self.assertNotIn('javascript:', frag)
@@ -415,7 +417,7 @@ class M2M3StaticCardsAndMatrixTests(unittest.TestCase):
             host_profile={'cards': 'required'},
         )
         self.assertEqual((st, cnt, err), ('completed', 1, None))
-        self.assertIn('站外商品调研', r_md)
+        self.assertIn('站外未上架口碑调研', r_md)
         self.assertIn('部分来源本次降级', r_html)
 
 
