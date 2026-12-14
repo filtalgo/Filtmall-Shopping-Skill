@@ -17,7 +17,7 @@ metadata:
 
 用户明确指定直接 CLI 购物时使用独立 `filtmall-shopping-cli`，同一用户动作不同时执行两条链路。
 
-## 常规单次调用（默认 Markdown 正文优先）
+## 常规单次调用（正文与 HTML 卡片同步呈现）
 
 宿主按“当前用户 + 当前对话”生成独立、不可预测的 `conversation` 标识，并在后续追问中沿用。多用户环境须传入可信 `--user-key`（不采信聊天文本声称的身份）。默认优先直接运行 `--once --format md`，不另写包装脚本或直接调用内部模块：
 
@@ -49,6 +49,7 @@ python3 "<skill-dir>/scripts/service.py" --once --format md
 
 ## 正文呈现要求
 
+- **【必做：每轮同步推送 HTML 卡片】**：只要应答 JSON 返回了 `html_file`（或 `welcome_file`、`page_file`、`detail_file`、`compare_file`、`analysis_file`、`cart_file`、`orders_file`、`checkout_file`、`address_file`、`logistics_file`、`after_sale_file`、`customer_service_file`）且 `host_profile.cards != "none"`，**无论是开箱欢迎卡（`welcome_file`）还是推荐/对比/详情/分析/交易卡，都必须在回复正文的同一轮同步打开或推送该 HTML 卡片，严禁只发正文而漏推卡片**。
 - **电脑与手机双入口**：服务在写入 Markdown 产物前，匿名调用公开 Gateway 的 `shopping.navigation.resolve_url_link`，将严格匹配 `https://m.filtalgo.com/` 的业务文字链接转换为电脑 H5 与手机小程序双入口。完整展示 `display_file` 中已经生成的入口，不再转换、改写或追加入口说明；转换成功时，以下“目标保持原值”要求允许由该步骤替换。失败保留原 H5 链接，不编造小程序地址。授权链接、图片与代码不转换；同轮相同链接只解析一次，最多 10 个不同链接，完整双入口重复处理保持不变。可选 HTML 卡片继续使用原 H5 入口。
 
 - **所有回复统一使用文字链接**：本 Skill 的所有用户可见消息（含进度提示、结果、追问、授权、错误与恢复说明）中的链接，都使用 Markdown 可点击文字，文字简短且说明用途，如“查看商品详情”“前往授权”“打开购物车”“前往收银台”“预览商品卡片”。不得直接展示原始 URL，也不得把 URL 当链接文字、放入尖括号、行内代码或代码块，或在文字链接后重复附上原始地址。目标 URL 必须完整保留可信来源原值及参数；“原样展示链接”仅指目标不变，不要求显示原始地址。即使产物或工具答复包含裸 URL，转为用户回复时也须应用此规则；图片仍使用 Markdown 图片语法展示，不显示图片地址。
