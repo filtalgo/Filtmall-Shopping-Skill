@@ -603,7 +603,7 @@ def render_compare(model, fmt='md', host_profile=None, budget=None):
                     '%s ¥%s%s' % (
                         html.escape(s['platform_name']),
                         html.escape(s['comparison_price']),
-                        ('（省%s%%）' % html.escape(s['saving_rate'])) if s.get('saving_rate') else (
+                        ('（省%s%%）' % html.escape(str(s['saving_rate']).rstrip('%'))) if s.get('saving_rate') else (
                             ('（省¥%s）' % html.escape(s['saving_amount'])) if s.get('saving_amount') else ''
                         ),
                     )
@@ -613,8 +613,8 @@ def render_compare(model, fmt='md', host_profile=None, budget=None):
                 cmp_lines_h = '暂无同规格样本'
             kv_blocks.append('<div class="fcard-cmp-kv"><b>多平台同规格比价</b>%s</div>' % cmp_lines_h)
         if reason or caveat:
-            rc = reason + (('；注意：' + caveat) if caveat else '')
-            kv_blocks.append('<div class="fcard-cmp-kv"><b>综合推荐与注意</b>%s</div>' % html.escape(rc.lstrip('；')))
+            rc = (reason.rstrip('。；;') + '；注意：' + caveat) if (reason and caveat) else (reason or ('注意：' + caveat))
+            kv_blocks.append('<div class="fcard-cmp-kv"><b>综合推荐与注意</b>%s</div>' % html.escape(rc))
 
         cta_div = (
             '<div style="margin-top:auto;padding-top:6px"><a class="fcard-go" style="width:100%%;justify-content:center" href="%s" target="_blank" rel="noopener noreferrer">查看商品 ›</a></div>'
