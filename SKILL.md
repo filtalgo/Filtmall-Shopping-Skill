@@ -40,7 +40,10 @@ python3 "<skill-dir>/scripts/service.py" --once --format md
 | 豆包工作 | `doubao` |
 | 千问办公 | `qianwen` |
 | 灵光 | `lingguang` |
+| Qoder | `qoder` |
 | 不确定 / 其他 | `default` |
+
+- **开箱/能力询问**：当用户询问「筛电都能做什么」「有哪些在售品类」「怎么用」时，可直接发送 `{"op":"welcome","conversation":"<当前对话标识>","host":"<宿主>"}`（秒出开箱指引与 `welcome_file`）；若走普通 `send`，服务也会自动附带 `welcome_file`。
 
 `host` 决定本轮展示格式（见 [references/presentation.md](references/presentation.md)），**不再由本文件或模型逐轮挑 `format`**：识别到宿主时格式以路由表为准，`default` 才沿用旧的 `--format` 行为。同一 `conversation` 首次确定后即锁定，后续轮次不必重复传；若前后不一致，以首次为准。
 
@@ -49,7 +52,7 @@ python3 "<skill-dir>/scripts/service.py" --once --format md
 - **电脑与手机双入口**：服务在写入 Markdown 产物前，匿名调用公开 Gateway 的 `shopping.navigation.resolve_url_link`，将严格匹配 `https://m.filtalgo.com/` 的业务文字链接转换为电脑 H5 与手机小程序双入口。完整展示 `display_file` 中已经生成的入口，不再转换、改写或追加入口说明；转换成功时，以下“目标保持原值”要求允许由该步骤替换。失败保留原 H5 链接，不编造小程序地址。授权链接、图片与代码不转换；同轮相同链接只解析一次，最多 10 个不同链接，完整双入口重复处理保持不变。可选 HTML 卡片继续使用原 H5 入口。
 
 - **所有回复统一使用文字链接**：本 Skill 的所有用户可见消息（含进度提示、结果、追问、授权、错误与恢复说明）中的链接，都使用 Markdown 可点击文字，文字简短且说明用途，如“查看商品详情”“前往授权”“打开购物车”“前往收银台”“预览商品卡片”。不得直接展示原始 URL，也不得把 URL 当链接文字、放入尖括号、行内代码或代码块，或在文字链接后重复附上原始地址。目标 URL 必须完整保留可信来源原值及参数；“原样展示链接”仅指目标不变，不要求显示原始地址。即使产物或工具答复包含裸 URL，转为用户回复时也须应用此规则；图片仍使用 Markdown 图片语法展示，不显示图片地址。
-- **统一读取 `display_file` 并在聊天正文呈现**：请求返回 `status="completed"` 后，完整读取本轮 `display_file`（UTF-8 Markdown，已合并本轮公开答复、单列商品信息、商城快照与真实入口），直接在聊天回复正文中呈现必要结果，无需猜测拼接多个产物文件。
+- **统一读取 `display_file` 并打开本轮 HTML 卡片**：请求返回 `status="completed"` 后，完整读取本轮 `display_file` 在聊天正文呈现；只要应答中返回了 `welcome_file`、`page_file`、`detail_file`、`compare_file`、`analysis_file`、`cart_file`、`orders_file`、`checkout_file`、`address_file`、`logistics_file`、`after_sale_file`、`customer_service_file` 或 `html_file`（且 `host_profile.cards != "none"`），**必须立即在宿主预览面板打开该 HTML 卡片**（包括开箱欢迎卡 `welcome_file`）。
 - **禁止只发附件或空泛摘要**：不要只抛出文件附件、内部路径或一句“已生成”；可以带简短导语，但不得用摘要删掉商品价格、规格、真实入口、状态提示或必要确认信息。
 - **搜索结果四项必备**：搜索、推荐和后续筛选/比较时，每款展示的商品必须在同一段包含**商品标题、价格、商品图片、H5 详情文字链接**，并保留本轮已有规格与必要推荐理由。图片是必需展示项，用 Markdown 图片语法嵌入正文（示例见展示参考），不能用“有图”、图片地址文本或单独附件代替。确无可信图片或加载失败时明确标注“商品图片暂不可用”，保留其他信息，不编造图、不把缺图当作搜索无结果。
 - **商品单列分段，禁用横向表格**：按“标题与价格 → 商品图 → 规格/理由 → 详情入口”逐款展示；比较也用单列段落，不改成多列表格，不把所有图片与商品说明分开堆放。
