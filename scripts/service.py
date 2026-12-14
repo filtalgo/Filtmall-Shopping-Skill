@@ -721,6 +721,9 @@ def write_outputs(payload, request, default_out_dir):
             if save(target, welcome_html):
                 payload['welcome_file'] = str(target)
                 payload['html_file'] = str(target)
+                if fmt == 'html':
+                    payload.setdefault('page_file', str(target))
+                payload['card_count'] = max(payload.get('card_count', 0), 1)
     if 'widget_cards' in payload:
         items = payload.pop('widget_cards')
         try:
