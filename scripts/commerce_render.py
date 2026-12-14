@@ -283,8 +283,11 @@ ORDER_STATUS_LABELS = {
 }
 
 
-def render_orders(documents, fmt='md', budget=None):
-    """渲染静态 HTML 订单列表卡（orders.html，复用 .fm-commerce 对齐 P3.0 原型）。"""
+DEFAULT_ORDER_LIMIT = 3
+
+
+def render_orders(documents, fmt='md', budget=None, limit=DEFAULT_ORDER_LIMIT):
+    """渲染静态 HTML 订单列表卡（orders.html，复用 .fm-commerce 对齐 P3.0 原型，默认最多展示 3 笔）。"""
     budget = budget or cards.ImageBudget()
     orders = []
     for doc in (documents or []):
@@ -296,8 +299,16 @@ def render_orders(documents, fmt='md', budget=None):
                 orders.append(val)
     if not orders:
         return 0, '', ''
-    bodies, md_lines = [], ['## 我的订单（共 %d 笔）' % len(orders), '']
-    for order in orders[:20]:
+    total_count = len(orders)
+    max_items = max(1, int(limit)) if isinstance(limit, int) else DEFAULT_ORDER_LIMIT
+    # 优先展示进行中（非已取消）订单，再按原顺序补足到最多 max_items 笔
+    active = [o for o in orders if clean(o.get('status') or o.get('order_status')).upper() != 'CANCELLED']
+    cancelled = [o for o in orders if clean(o.get('status') or o.get('order_status')).upper() == 'CANCELLED']
+    visible_orders = (active + cancelled)[:max_items]
+    buyer_origin = cards.BUYER_MOBILE_ORIGIN.rstrip('/')
+    title_suffix = ('（展示 %d / 共 %d 笔）' % (len(visible_orders), total_count)) if total_count > len(visible_orders) else ('（共 %d 笔）' % total_count)
+    bodies, md_lines = [], ['## 我的订单' + title_suffix, '']
+    for order in visible_orders:
         sn = clean(order.get('order_sn') or order.get('sn'))
         if not sn:
             continue
@@ -316,8 +327,8 @@ def render_orders(documents, fmt='md', budget=None):
         amount = money(order.get('payable_amount') or order.get('payable') or order.get('total_amount'), major=True)
         amt_label = '应付金额' if raw_status == 'UNPAID' else '订单金额'
         fee_html = ('<div class="fees"><div class="line sum"><b>%s</b><b>%s</b></div></div>' % (amt_label, escape(amount))) if amount else ''
-        order_url = mobile_navigation_url(order.get('order_url') or ('https://m.filtalgo.com/pages/mine/order/detail?sn=' + quote(sn, safe='')))
-        pay_url = mobile_navigation_url(order.get('payment_url') or ('https://m.filtalgo.com/pages/mine/payment/payOrder?order_sn=' + quote(sn, safe=''))) if raw_status == 'UNPAID' else None
+        order_url = mobile_navigation_url(order.get('order_url') or (buyer_origin + '/pages/mine/order/detail?sn=' + quote(sn, safe='')))
+        pay_url = mobile_navigation_url(order.get('payment_url') or (buyer_origin + '/pages/mine/payment/payOrder?order_sn=' + quote(sn, safe=''))) if raw_status == 'UNPAID' else None
         btns = []
         if pay_url:
             btns.append('<a class="button primary" href="%s" target="_blank" rel="noopener noreferrer">打开收银台 ↗</a>' % escape(pay_url))
@@ -337,7 +348,16 @@ def render_orders(documents, fmt='md', budget=None):
             md_lines.append('  入口：' + ' ｜ '.join(link_bits))
     if not bodies:
         return 0, '', ''
+    if total_count > len(bodies):
+        list_url = mobile_navigation_url(buyer_origin + '/pages/mine/order/list')
+        md_lines.append('')
+        md_lines.append('仅展示最近 %d 笔（共 %d 笔，进行中订单优先） · [查看全部订单](%s)' % (len(bodies), total_count, list_url))
+        bodies.append(
+            '<div class="fm-commerce"><div class="body"><div class="sub">仅展示最近 %d 笔（共 %d 笔，进行中订单优先）</div></div>'
+            '<footer class="foot"><a class="button" href="%s" target="_blank" rel="noopener noreferrer">查看全部订单 ↗</a></footer></div>'
+            % (len(bodies), total_count, escape(list_url))
+        )
     md_out = '\n'.join(md_lines).rstrip() + '\n'
     fragment = STYLE + ''.join(bodies)
     html_out = '' if fmt == 'md' else (page(fragment, '我的订单') if fmt == 'html' else fragment)
-    return len(bodies), md_out, html_out
+    return len(visible_orders), md_out, html_out

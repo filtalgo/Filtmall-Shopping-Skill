@@ -75,17 +75,23 @@ def client_buyer_origin(client):
     return value if isinstance(value, str) and value else cards.BUYER_MOBILE_ORIGIN
 
 
-PRODUCTION_BUYER_PREFIX = 'https://m.filtalgo.com/pages/goods/'
+PRODUCTION_BUYER_ORIGIN = 'https://m.filtalgo.com/'
 
 
 def normalize_test_buyer_links(payload, buyer_origin):
-    """非生产环境把生产商品链接归一到当前买家域，避免测试正文跳到生产商品页。"""
-    prefix = buyer_origin.rstrip('/') + '/pages/goods/'
-    for key in ('display_content', 'answer', 'cards_markdown', 'cart_content', 'checkout_content',
-                'after_sale_content', 'logistics_content', 'address_content', 'customer_service_content'):
+    """非生产环境把生产买家域链接（含商品/订单/购物车/收银台及所有 HTML 卡片）归一到当前买家域。"""
+    prefix = buyer_origin.rstrip('/') + '/'
+    if prefix == PRODUCTION_BUYER_ORIGIN:
+        return
+    for key in (
+        'display_content', 'answer', 'cards_markdown', 'html',
+        'cart_content', 'orders_content', 'checkout_content', 'after_sale_content',
+        'logistics_content', 'address_content', 'customer_service_content',
+        'detail_content', 'compare_content', 'analysis_content', 'welcome_content',
+    ):
         value = payload.get(key)
-        if isinstance(value, str) and PRODUCTION_BUYER_PREFIX in value:
-            payload[key] = value.replace(PRODUCTION_BUYER_PREFIX, prefix)
+        if isinstance(value, str) and PRODUCTION_BUYER_ORIGIN in value:
+            payload[key] = value.replace(PRODUCTION_BUYER_ORIGIN, prefix)
 
 
 PROTOCOL = 1
