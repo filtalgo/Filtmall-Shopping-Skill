@@ -319,7 +319,7 @@ def pick(doc, payload, product, schema, index):
         'currency': currency,
         'origin_price': money(product.get('original_price_amount')),
         'spec': spec_text,
-        'unit_price': clean(product.get('unit_price')) or _infer_unit_price(price_str, spec_text),
+        'unit_price': clean(product.get('unit_price')) or _infer_unit_price(price_str, spec_text) or _infer_unit_price(price_str, clean(product.get('title'))),
         'dimensions': normalize_dimensions(payload.get('dimensions')),
         'thumbnail': clean(product.get('thumbnail')),
         'availability': product.get('availability'),
@@ -820,7 +820,7 @@ def render_widget(cards, meta, theme, images=True):
         score_badge = ('<span class="fcard-chip">评分 %s</span>' % html.escape(card['score'])) if (card.get('score') and card.get('match_percent') is None) else ''
 
         title_full = card['title']
-        if card.get('spec') and card['spec'] != '默认':
+        if card.get('spec') and card['spec'] != '默认' and card['spec'] not in title_full:
             title_full = '%s · %s' % (title_full, card['spec'])
         title_p = '<p class="fcard-t">%s</p>' % html.escape(title_full)
         if url:
@@ -1261,7 +1261,7 @@ def render_markdown_p3(items, meta=None, host_profile=None):
             lines.append('')
         rank = card.get('rank') or index
         title_text = card['title']
-        if card.get('spec') and card['spec'] != '默认':
+        if card.get('spec') and card['spec'] != '默认' and card['spec'] not in title_text:
             title_text += '（%s）' % card['spec']
         price_text = ('**¥%s**' % card['price']) if card.get('price') else '价格未提供'
         origin_text = (' ~~¥%s~~' % card['origin_price']) if card.get('origin_price') else ''
