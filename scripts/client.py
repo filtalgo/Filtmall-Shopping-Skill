@@ -742,7 +742,7 @@ class Client:
                         texts.append(public['content'])
             if texts:
                 answer = {'kind': 'filtalgo.shopping.text', 'schema_version': 1, 'source': 'current-turn-public-text', 'value': {'content': '\n\n'.join(texts)}}
-        context = [d for d in docs if str(d.get('kind', '')).startswith('filtalgo.shopping.block:') or d.get('kind') == OAUTH_CHALLENGE_KIND]
+        context = [d for d in docs if str(d.get('kind', '')).startswith(('filtalgo.shopping.block:', 'filtalgo.product-analysis.block:')) or d.get('kind') == OAUTH_CHALLENGE_KIND]
         baseline = value['pending'].get('start_revision')
         challenges = [d for d in context if d.get('kind') == OAUTH_CHALLENGE_KIND and d.get('schema_version') == 1 and d.get('request_id') in (None, request_id) and isinstance(baseline, int) and isinstance(d.get('revision'), int) and d['revision'] > baseline]
         challenges.sort(key=lambda d: d['revision'])
