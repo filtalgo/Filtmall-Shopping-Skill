@@ -169,6 +169,10 @@ def answer_text(result):
 
 URL_PATTERN = re.compile(r'https://[^\s<>"\'）)】\]，。；、]+')
 PAYMENT_URL_HINT = re.compile(r'cashier|payment|pay|收银台|支付', re.IGNORECASE)
+ONBOARDING_TEXT_RE = re.compile(
+    r'(?:筛电|你).{0,10}(?:能做什么|可以做什么|能干嘛|有什么品类|在售品类|有哪些品类|怎么用|开箱指南)',
+    re.IGNORECASE,
+)
 
 
 
@@ -451,7 +455,7 @@ def merge_checkout_documents(ordered):
     return merged
 
 
-def render(result, fmt, max_cards, all_cards=False, host_profile=None):
+def render(result, fmt, max_cards, all_cards=False, host_profile=None, cached_cards=None):
     budget = cards.ImageBudget()
     cards_none = (host_profile or {}).get('cards') == 'none'
     effective_fmt = 'md' if cards_none else fmt
@@ -584,20 +588,31 @@ def render(result, fmt, max_cards, all_cards=False, host_profile=None):
     p3_md_sections = []
     try:
         p3_blocks = p3_cards.collect_p3_blocks(result)
-        same_turn_by_gid = {it.get('goods_id'): it for it in (locals().get('items') or []) if it.get('goods_id')}
-        same_turn_by_title = {it.get('title'): it for it in (locals().get('items') or []) if it.get('title')}
+        pool = list(cached_cards or []) + list(locals().get('items') or [])
+        by_gid = {it.get('goods_id'): it for it in pool if isinstance(it, dict) and it.get('goods_id')}
+        by_title = {it.get('title'): it for it in pool if isinstance(it, dict) and it.get('title')}
+        def _enrich_from_pool(obj):
+            if not isinstance(obj, dict):
+                return obj
+            src = by_gid.get(obj.get('goods_id')) or by_title.get(obj.get('title'))
+            if not src and obj.get('title'):
+                t_norm = str(obj['title']).strip()
+                src = next((it for t, it in by_title.items() if t and (t in t_norm or t_norm in t)), None)
+            if not src:
+                return obj
+            merged = dict(obj)
+            for k in ('thumbnail', 'url', 'sku_id', 'spec', 'unit_price', 'price', 'price_samples'):
+                if not merged.get(k) and src.get(k):
+                    merged[k] = src[k]
+            return merged
         for kind in ('detail', 'compare', 'analysis'):
             if not p3_blocks[kind]:
                 continue
             block_model = p3_blocks[kind][-1]
-            if kind == 'compare' and isinstance(block_model, dict) and isinstance(block_model.get('items'), list) and (same_turn_by_gid or same_turn_by_title):
-                merged_items = []
-                for raw_it in block_model['items']:
-                    if not isinstance(raw_it, dict):
-                        continue
-                    src = same_turn_by_gid.get(raw_it.get('goods_id')) or same_turn_by_title.get(raw_it.get('title'))
-                    merged_items.append({**src, **{k: v for k, v in raw_it.items() if v is not None}} if src else raw_it)
-                block_model = {**block_model, 'items': merged_items}
+            if kind == 'compare' and isinstance(block_model, dict) and isinstance(block_model.get('items'), list) and pool:
+                block_model = {**block_model, 'items': [_enrich_from_pool(x) for x in block_model['items'] if isinstance(x, dict)]}
+            elif kind in ('detail', 'analysis') and isinstance(block_model, dict) and pool:
+                block_model = _enrich_from_pool(block_model)
             status, count, md_part, html_part, err = p3_cards.render_card(
                 kind, block_model, effective_fmt, host_profile=host_profile, budget=budget
             )
@@ -893,9 +908,24 @@ def _handle(client, request, default_format, default_out_dir, update_checker, co
     for key in ('authorization_url', 'authorization_error', 'message', 'error', 'presentation_status'):
         if result.get(key):
             payload[key] = result[key]
-    if (result.get('ok', True) and (result.get('answer') is not None or result.get('context_documents') or result.get('region_selector'))) or any(k in result for k in ('cart', 'address_snapshots', 'logistics_snapshots', 'customer_service_snapshots')) or any(result.get(k) for k in ('checkouts', 'after_sales', 'after_sale_lists')):
-        rendered = render(result, fmt, request.get('max') or 0, bool(request.get('all')), host_profile=host_profile)
+    if (result.get('ok', True) and (result.get('answer') is not None or result.get('context_documents') or result.get('region_selector'))) or any(k in result for k in ('cart', 'orders', 'address_snapshots', 'logistics_snapshots', 'customer_service_snapshots')) or any(result.get(k) for k in ('checkouts', 'after_sales', 'after_sale_lists')):
+        cached_prev = (load_card_cache(client, conversation) or {}).get('cards') or []
+        rendered = render(result, fmt, request.get('max') or 0, bool(request.get('all')), host_profile=host_profile, cached_cards=cached_prev)
         payload.update(rendered)
+        has_any_card = any(
+            payload.get(k)
+            for k in (
+                'widget_cards', 'cards_html', 'cards_markdown',
+                'cart_content', 'orders_content', 'checkout_content', 'after_sale_content',
+                'address_content', 'logistics_content', 'customer_service_content',
+                'detail_content', 'compare_content', 'analysis_content', 'welcome_content',
+            )
+        )
+        if not has_any_card and ONBOARDING_TEXT_RE.search(request.get('text') or ''):
+            _st, _cnt, _w_md, w_html, _err = p3_cards.render_card('welcome', None, fmt, host_profile=host_profile)
+            if w_html and host_profile.get('cards') != 'none':
+                payload['welcome_content'] = w_html
+                has_any_card = True
         if result.get('region_selector'):
             payload['region_selector'] = result['region_selector']
         payment_links = payload.get('payment_links', []) if result.get('checkouts') else extract_payment_links(payload.get('answer'))
@@ -914,7 +944,7 @@ def _handle(client, request, default_format, default_out_dir, update_checker, co
         try:
             if current_items:
                 save_card_cache(client, conversation, current_items)
-            elif payload.get('display_content'):
+            elif payload.get('display_content') and not has_any_card:
                 # 第二级：会话库里已有的商品块（真实文档，优先于本地快照）
                 carried = []
                 carry = result.get('carry') if isinstance(result.get('carry'), dict) else None

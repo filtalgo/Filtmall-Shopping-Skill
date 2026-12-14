@@ -10,8 +10,10 @@
 
 零外部依赖、零业务 JS、零 -webkit-line-clamp、375px 单列无横滚。
 """
+import base64
 import html
 import re
+import time
 import cards
 import commerce_ui
 
@@ -133,6 +135,25 @@ FCARD_P3_CSS = (
 
 def _safe_https(url):
     return cards.comparison_source(url or '')
+
+
+def _inline_img_src(url, budget=None):
+    """优先将 OSS 商品图压缩内联为 data URI（对齐 page.html/cart.html），失败时回退原 HTTPS URL。"""
+    clean_url = _safe_https(url)
+    if not clean_url:
+        return ''
+    if clean_url.startswith('data:'):
+        return clean_url
+    rem = max(0.0, budget.deadline - time.monotonic()) if budget is not None else 3.0
+    if rem > 0.2:
+        try:
+            got = cards.thumbnail_data(clean_url, min(2.5, rem))
+            if got:
+                data, mime = got
+                return 'data:%s;base64,%s' % (mime, base64.b64encode(data).decode('ascii'))
+        except Exception:
+            pass
+    return clean_url
 
 
 def _escape_with_cite_html(text):
@@ -358,12 +379,12 @@ def render_detail(model, fmt='md', host_profile=None, budget=None):
         top_badges.append('<span class="fcard-chip">%s</span>' % html.escape(stock_lbl))
 
     hero_html = ''
-    if thumb or not images_allowed:
-        if images_allowed and thumb:
-            hero_inner = '<img src="%s" alt="%s">' % (html.escape(thumb, quote=True), html.escape(title, quote=True))
-        else:
-            hero_inner = '<span class="fcard-thumb-na" style="font-size:13px">商品图片暂不可用</span>'
-        hero_html = '<div class="fcard-detail-hero">%s</div>' % hero_inner
+    if images_allowed and thumb:
+        hero_src = _inline_img_src(thumb, budget)
+        if hero_src:
+            hero_html = '<div class="fcard-detail-hero"><img src="%s" alt="%s"></div>' % (
+                html.escape(hero_src, quote=True), html.escape(title, quote=True)
+            )
 
     title_full = (title + ' · ' + spec_val) if (spec_val and spec_val != '默认') else title
     price_row_html = ''
@@ -579,12 +600,12 @@ def render_compare(model, fmt='md', host_profile=None, budget=None):
             '<span class="fcard-match">匹配 %d%%</span>' % max(0, min(100, int(round(match_pct))))
         ) if isinstance(match_pct, (int, float)) and not isinstance(match_pct, bool) else ''
         img_box = ''
-        if thumb or any(it.get(k) for k in ('hit_tags', 'reason', 'price_samples', 'url')):
-            img_inner = (
-                '<img src="%s" alt="%s">' % (html.escape(thumb, quote=True), html.escape(title, quote=True))
-                if (images_allowed and thumb) else '<span class="fcard-thumb-na">商品图片暂不可用</span>'
-            )
-            img_box = '<div class="fcard-cmp-col-img">%s</div>' % img_inner
+        if images_allowed and thumb:
+            img_src = _inline_img_src(thumb, budget)
+            if img_src:
+                img_box = '<div class="fcard-cmp-col-img"><img src="%s" alt="%s"></div>' % (
+                    html.escape(img_src, quote=True), html.escape(title, quote=True)
+                )
 
         unit_span = ('<span class="fcard-unit">%s</span>' % html.escape(unit_price)) if unit_price else ''
         kv_blocks = []
@@ -727,23 +748,20 @@ def render_analysis(model, fmt='md', host_profile=None, budget=None):
         '<div class="fcard-bridge-banner is-offsite"><div><strong>站外/未上架商品 · 已启用「商品分析 + 全网口碑调研」</strong>%s</div></div>' % ps_span
     )
     ver_pill = ('<span class="fcard-ver-pill">%s</span>' % html.escape(confirmed_ver)) if confirmed_ver else ''
-    if thumb or confirmed_ver:
-        thumb_inner = (
-            '<img src="%s" alt="%s">' % (html.escape(thumb, quote=True), html.escape(title, quote=True))
-            if (images_allowed and thumb) else '<span class="fcard-thumb-na">暂无图片</span>'
-        )
+    ana_img_src = _inline_img_src(thumb, budget) if (images_allowed and thumb) else ''
+    if ana_img_src:
         head_html = (
             '<div class="fcard-ana-head">'
-            '<div class="fcard-ana-thumb">%s</div>'
+            '<div class="fcard-ana-thumb"><img src="%s" alt="%s"></div>'
             '<div style="min-width:0;flex:1">'
             '<div class="fcard-top-row"><span class="fcard-rank">%s</span><span class="fcard-match">事实 · 口碑 · 去水分三分离</span></div>'
             '<h3 class="fcard-detail-title">%s</h3>%s</div></div>'
-            % (thumb_inner, html.escape(mode), html.escape(title), ver_pill)
+            % (html.escape(ana_img_src, quote=True), html.escape(title, quote=True), html.escape(mode), html.escape(title), ver_pill)
         )
     else:
         head_html = (
             '<div class="fcard-top-row"><span class="fcard-rank">%s</span><span class="fcard-match">事实 · 口碑 · 去水分三分离</span></div>'
-            '<h3 class="fcard-detail-title">%s</h3>' % (html.escape(mode), html.escape(title))
+            '<h3 class="fcard-detail-title">%s</h3>%s' % (html.escape(mode), html.escape(title), ver_pill)
         )
     facts_html = ''
     if facts:
