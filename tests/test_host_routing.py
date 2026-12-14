@@ -510,8 +510,25 @@ class M2M3StaticCardsAndMatrixTests(unittest.TestCase):
         self.assertIn('fcard-detail-cta', d_html)
         self.assertIn('fcard-sku-static-list', d_html)
         self.assertIn('fcard-param-grp', d_html)
-        self.assertIn('联系客服 ↗', d_html)
+        self.assertNotIn('/pages/im/chat', d_html)
+        self.assertIn('前置透明核验', d_html)
         self.assertIn('<sup class="fcard-cite-sup">[1]</sup>', d_html)
+
+        _, _, _, d_html_cs, _ = p3_cards.render_card(
+            'detail',
+            {
+                'goods_id': '2097266617306644481',
+                'title': '金陵丝白麒麟竭面膜',
+                'trust': {
+                    'store_name': '金陵药业大健康专卖店',
+                    'customer_service_url': 'https://m.filtalgo.com/pages/im/index?userId=2112489275036680193',
+                },
+            },
+            'html',
+            host_profile={'cards': 'required', 'images': 'remote'},
+        )
+        self.assertIn('联系客服 ↗', d_html_cs)
+        self.assertIn('https://m.filtalgo.com/pages/im/index?userId=2112489275036680193', d_html_cs)
 
         # Rich analysis card with facts + depuffs + confirmed_version + [1] superscript
         st, cnt, a_md, a_html, err = p3_cards.render_card(

@@ -454,10 +454,15 @@ def render_detail(model, fmt='md', host_profile=None, budget=None):
     ]
     if sg.get('freight_responsibility'):
         sg_cells.append('<div><span>运费规则：</span>%s</div>' % html.escape(sg['freight_responsibility']))
+    raw_trust = model.get('trust') if isinstance(model.get('trust'), dict) else {}
+    cs_url = _safe_https(
+        model.get('customer_service_url') or model.get('im_url')
+        or raw_trust.get('customer_service_url') or raw_trust.get('im_url')
+    )
     cs_link = (
-        '<a class="fcard-src-link" href="https://m.filtalgo.com/pages/im/chat?goodsId=%s" target="_blank" rel="noopener noreferrer">联系客服 ↗</a>'
-        % html.escape(goods_id, quote=True)
-    ) if goods_id else '<span>前置透明核验</span>'
+        '<a class="fcard-src-link" href="%s" target="_blank" rel="noopener noreferrer">联系客服 ↗</a>'
+        % html.escape(cs_url, quote=True)
+    ) if cs_url else '<span>前置透明核验</span>'
     trust_sec = (
         '<section class="fcard-sec is-trust-sec">'
         '<div class="fcard-sec-hd"><h4>店铺资质与服务保障 · %s</h4>%s</div>'
