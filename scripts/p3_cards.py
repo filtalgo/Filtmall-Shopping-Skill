@@ -597,20 +597,17 @@ def render_compare(model, fmt='md', host_profile=None, budget=None):
         elif not has_rich:
             for k, v in dims:
                 kv_blocks.append('<div class="fcard-cmp-kv"><b>%s</b>%s</div>' % (html.escape(k or '参数'), html.escape(v)))
-        if same_cmps or has_rich:
-            if same_cmps:
-                cmp_lines_h = '<br>'.join(
-                    '%s ¥%s%s' % (
-                        html.escape(s['platform_name']),
-                        html.escape(s['comparison_price']),
-                        ('（省%s%%）' % html.escape(str(s['saving_rate']).rstrip('%'))) if s.get('saving_rate') else (
-                            ('（省¥%s）' % html.escape(s['saving_amount'])) if s.get('saving_amount') else ''
-                        ),
-                    )
-                    for s in same_cmps[:3]
+        if same_cmps:
+            cmp_lines_h = '<br>'.join(
+                '%s ¥%s%s' % (
+                    html.escape(s['platform_name']),
+                    html.escape(s['comparison_price']),
+                    ('（省%s%%）' % html.escape(str(s['saving_rate']).rstrip('%'))) if s.get('saving_rate') else (
+                        ('（省¥%s）' % html.escape(s['saving_amount'])) if s.get('saving_amount') else ''
+                    ),
                 )
-            else:
-                cmp_lines_h = '暂无同规格样本'
+                for s in same_cmps[:3]
+            )
             kv_blocks.append('<div class="fcard-cmp-kv"><b>多平台同规格比价</b>%s</div>' % cmp_lines_h)
         if reason or caveat:
             rc = (reason.rstrip('。；;') + '；注意：' + caveat) if (reason and caveat) else (reason or ('注意：' + caveat))
@@ -769,14 +766,18 @@ def render_analysis(model, fmt='md', host_profile=None, budget=None):
         )
     pc_html = ''
     if pros or cons:
-        pro_lis = '<br>'.join('• ' + _escape_with_cite_html(p) for p in pros) if pros else '暂无'
-        con_lis = '<br>'.join('• ' + _escape_with_cite_html(c) for c in cons) if cons else '暂无'
+        boxes = []
+        if pros:
+            pro_lis = '<br>'.join('• ' + _escape_with_cite_html(p) for p in pros)
+            boxes.append('<div class="fcard-pc-box pro"><strong style="color:#1d6b43">✓ 高频正向核实：</strong><br>%s</div>' % pro_lis)
+        if cons:
+            con_lis = '<br>'.join('• ' + _escape_with_cite_html(c) for c in cons)
+            boxes.append('<div class="fcard-pc-box con"><strong style="color:#8a5610">! 局限与慎用：</strong><br>%s</div>' % con_lis)
+        sec_title = '全网口碑调研汇总' if model.get('has_reviews') else '核心优势与局限对照'
+        grid_style = ' style="grid-template-columns:1fr"' if len(boxes) == 1 else ''
         pc_html = (
-            '<section class="fcard-sec"><div class="fcard-sec-hd"><h4>全网口碑调研汇总</h4><span>正负向集中点兼顾</span></div>'
-            '<div class="fcard-pros-cons">'
-            '<div class="fcard-pc-box pro"><strong style="color:#1d6b43">✓ 高频正向反馈：</strong><br>%s</div>'
-            '<div class="fcard-pc-box con"><strong style="color:#8a5610">! 高频槽点与慎用：</strong><br>%s</div>'
-            '</div></section>' % (pro_lis, con_lis)
+            '<section class="fcard-sec"><div class="fcard-sec-hd"><h4>%s</h4><span>正负向集中点兼顾</span></div>'
+            '<div class="fcard-pros-cons"%s>%s</div></section>' % (sec_title, grid_style, ''.join(boxes))
         )
     caveat_html = (
         '<section class="fcard-sec is-depuff-sec"><div class="fcard-sec-hd"><h4>重要提醒与边界</h4></div>'

@@ -270,3 +270,73 @@ def render_cart(value, fmt='md', budget=None):
     markdown += ''.join('\n[%s](%s)\n' % (label, quote(url, safe=':/?=&%#@+;,~')) for label, url, _ in links)
     fragment = STYLE + card('购物车', '' if valid else '待核实', body, footer)
     return status, markdown if fmt == 'md' else page(fragment, '购物车') if fmt == 'html' else fragment
+
+
+ORDER_STATUS_LABELS = {
+    'UNPAID': '待付款',
+    'UNDELIVERED': '待发货',
+    'DELIVERED': '待收货 · 运输中',
+    'COMPLETED': '已完成',
+    'CANCELLED': '已取消',
+    'AFTER_SALE': '售后处理中',
+}
+
+
+def render_orders(documents, fmt='md', budget=None):
+    """渲染静态 HTML 订单列表卡（orders.html，复用 .fm-commerce 对齐 P3.0 原型）。"""
+    budget = budget or cards.ImageBudget()
+    orders = []
+    for doc in (documents or []):
+        val = doc.get('value') if isinstance(doc, dict) and isinstance(doc.get('value'), dict) else doc
+        if isinstance(val, dict):
+            if isinstance(val.get('orders'), list):
+                orders.extend(o for o in val['orders'] if isinstance(o, dict))
+            elif val.get('order_sn') or val.get('sn'):
+                orders.append(val)
+    if not orders:
+        return 0, '', ''
+    bodies, md_lines = [], ['## 我的订单（共 %d 笔）' % len(orders), '']
+    for order in orders[:20]:
+        sn = clean(order.get('order_sn') or order.get('sn'))
+        if not sn:
+            continue
+        raw_status = clean(order.get('status') or order.get('order_status')).upper()
+        status_label = clean(order.get('status_label')) or ORDER_STATUS_LABELS.get(raw_status, raw_status or '状态未知')
+        created = clean(order.get('created_at') or order.get('create_time'))
+        store = clean(order.get('store_name') or order.get('shop_name'))
+        meta_bits = []
+        if created:
+            meta_bits.append('下单时间：%s' % created)
+        if store:
+            meta_bits.append('店铺：%s' % store)
+        meta_html = ('<div class="sub">%s</div>' % escape(' · '.join(meta_bits))) if meta_bits else ''
+        raw_items = order.get('items') if isinstance(order.get('items'), list) else []
+        rows_html, item_md = product_rows(raw_items, fmt, budget, cart=False)
+        amount = money(order.get('payable_amount') or order.get('payable') or order.get('total_amount'), major=True)
+        amt_label = '应付金额' if raw_status == 'UNPAID' else '订单金额'
+        fee_html = ('<div class="fees"><div class="line sum"><b>%s</b><b>%s</b></div></div>' % (amt_label, escape(amount))) if amount else ''
+        order_url = mobile_navigation_url(order.get('order_url') or ('https://m.filtalgo.com/pages/mine/order/detail?sn=' + quote(sn, safe='')))
+        pay_url = mobile_navigation_url(order.get('payment_url') or ('https://m.filtalgo.com/pages/mine/payment/payOrder?order_sn=' + quote(sn, safe=''))) if raw_status == 'UNPAID' else None
+        btns = []
+        if pay_url:
+            btns.append('<a class="button primary" href="%s" target="_blank" rel="noopener noreferrer">打开收银台 ↗</a>' % escape(pay_url))
+        if order_url:
+            btns.append('<a class="button" href="%s" target="_blank" rel="noopener noreferrer">打开订单详情 ↗</a>' % escape(order_url))
+        bodies.append(card('订单 ' + sn, status_label, meta_html + rows_html + fee_html, ''.join(btns)))
+        summary_bits = [status_label] + ([created] if created else []) + ([amount] if amount else [])
+        md_lines.append('- **订单 %s**（%s）' % (md(sn), ' · '.join(md(b) for b in summary_bits)))
+        for line in item_md[:3]:
+            md_lines.append('  ' + line)
+        link_bits = []
+        if order_url:
+            link_bits.append('[订单详情](%s)' % order_url)
+        if pay_url:
+            link_bits.append('[去付款](%s)' % pay_url)
+        if link_bits:
+            md_lines.append('  入口：' + ' ｜ '.join(link_bits))
+    if not bodies:
+        return 0, '', ''
+    md_out = '\n'.join(md_lines).rstrip() + '\n'
+    fragment = STYLE + ''.join(bodies)
+    html_out = '' if fmt == 'md' else (page(fragment, '我的订单') if fmt == 'html' else fragment)
+    return len(bodies), md_out, html_out

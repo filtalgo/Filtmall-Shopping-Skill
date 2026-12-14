@@ -537,6 +537,54 @@ class M2M3StaticCardsAndMatrixTests(unittest.TestCase):
         self.assertIn('fcard-depuff-item', a_html)
         self.assertIn('<sup class="fcard-cite-sup">[1]</sup>', a_html)
         self.assertIn('查看商品 ›', a_html)
+        self.assertIn('核心优势与局限对照', a_html)
+
+        # Missing-data degradation: empty cons/price_samples should be omitted, no 暂无 placeholders
+        st, cnt, _, a_deg, err = p3_cards.render_card(
+            'analysis',
+            {'mode': 'external', 'title': '缺项测试', 'summary': '仅核实基本事实', 'pros': ['配方简洁'], 'cons': []},
+            'html',
+            host_profile={'cards': 'required'},
+        )
+        self.assertEqual((st, cnt, err), ('completed', 1, None))
+        self.assertNotIn('暂无', a_deg)
+        self.assertNotIn('fcard-pc-box con', a_deg)
+
+        # Orders static HTML card (orders.html)
+        with tempfile.TemporaryDirectory() as directory:
+            out_ord = service.render(
+                {
+                    'ok': True,
+                    'status': 'completed',
+                    'answer': {'value': {'content': '已查到最近 2 笔订单。'}},
+                    'orders': [
+                        {
+                            'kind': 'filtalgo.commerce.orders',
+                            'value': {
+                                'orders': [
+                                    {
+                                        'order_sn': 'FT20261126095821',
+                                        'status': 'UNPAID',
+                                        'created_at': '2026-11-26 21:35',
+                                        'store_name': '草原牧歌官方旗舰店',
+                                        'payable': 88.9,
+                                        'items': [{'title': '草原牧歌牛肉干', 'spec': '250g/袋', 'quantity': 1, 'price': 39.9}],
+                                    }
+                                ]
+                            },
+                        }
+                    ],
+                },
+                'html',
+                0,
+                host_profile={'host': 'workbuddy', 'format': 'html', 'images': 'remote', 'cards': 'required'},
+            )
+            service.write_outputs(out_ord, {'conversation': 'ord-1'}, directory)
+            self.assertIn('orders_file', out_ord)
+            ord_html = Path(out_ord['orders_file']).read_text(encoding='utf8')
+            self.assertIn('FT20261126095821', ord_html)
+            self.assertIn('打开收银台 ↗', ord_html)
+            self.assertIn('打开订单详情 ↗', ord_html)
 
 
 if __name__ == '__main__':

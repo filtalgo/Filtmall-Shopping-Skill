@@ -480,6 +480,19 @@ def render(result, fmt, max_cards, all_cards=False, host_profile=None):
             address_md if fmt == 'md'
             else address_cards.render(result['address_snapshots'], fmt)[1]
         )
+    orders_md = ''
+    if result.get('orders'):
+        try:
+            o_cnt, orders_md, o_html = commerce_render.render_orders(result['orders'], effective_fmt, budget)
+            if o_cnt:
+                out['orders_count'] = o_cnt
+                if effective_fmt == 'md':
+                    out['orders_content'] = orders_md
+                elif not cards_none and o_html:
+                    out['orders_content'] = o_html
+        except Exception:
+            out['presentation_status'] = 'failed'
+            out.setdefault('presentation_errors', []).append('orders_render_failed')
     if 'cart' in result:
         try:
             out['cart_status'], cart_md = render_cart(result['cart'], 'md', budget)
@@ -603,6 +616,7 @@ def render(result, fmt, max_cards, all_cards=False, host_profile=None):
         products_md,
         *p3_md_sections,
         cart_md,
+        orders_md,
         address_md,
         md_sections_by_field.get('checkout', ''),
         logistics_md,
@@ -668,7 +682,7 @@ def write_outputs(payload, request, default_out_dir):
             payload['presentation_status'] = 'failed'
             payload.setdefault('presentation_errors', []).append('output_write_failed')
             return False
-    for field in ('cart', 'checkout', 'after_sale', 'address', 'logistics', 'customer_service'):
+    for field in ('cart', 'orders', 'checkout', 'after_sale', 'address', 'logistics', 'customer_service'):
         if field + '_content' not in payload:
             continue
         target = target_path(field + '_path', ('addresses' if field == 'address' else field.replace('_', '-')) + ('.html' if fmt in ('widget', 'html') else '.md'))
