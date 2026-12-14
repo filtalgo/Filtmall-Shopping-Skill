@@ -67,7 +67,7 @@ def normalize_dimensions(raw):
             if isinstance(item, dict):
                 name = clean(item.get('name') or item.get('label') or item.get('key'))
                 value = clean(item.get('value') or item.get('text'))
-                merged = (name + ' ' + value).strip()
+                merged = value if (name == '核心参数' and value) else (name + ' ' + value).strip()
                 if merged:
                     out.append(merged)
             elif isinstance(item, str) and item.strip():
@@ -1292,6 +1292,8 @@ def render_markdown_p3(items, meta=None, host_profile=None):
         elif body_text:
             line1_parts.append(body_text)
         if caveat_text:
+            if line1_parts:
+                line1_parts[-1] = line1_parts[-1].rstrip('。；;')
             line1_parts.append('*注意：%s*' % caveat_text)
         if line1_parts:
             lines.append('- ' + '；'.join(line1_parts))
