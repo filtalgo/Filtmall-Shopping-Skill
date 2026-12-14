@@ -267,6 +267,34 @@ def has_p3_fields(card):
     )
 
 
+def _infer_unit_price(price, spec):
+    """根据真实价格与规格文本确定性折算单位价（仅在可精确解析 g/ml/片 时返回，禁估算）。"""
+    if not price or not spec:
+        return ''
+    try:
+        amount = float(price)
+    except (TypeError, ValueError):
+        return ''
+    if amount <= 0:
+        return ''
+    m_piece = re.search(r'(\d+(?:\.\d+)?)\s*片', spec)
+    if m_piece:
+        cnt = float(m_piece.group(1))
+        if cnt > 0:
+            return '折合 ¥%.2f / 片' % (amount / cnt)
+    m_g = re.search(r'(\d+(?:\.\d+)?)\s*(?:g|G|克)(?![a-zA-Z])', spec)
+    if m_g:
+        grams = float(m_g.group(1))
+        if grams > 0:
+            return '折合 ¥%.2f / 100g' % (amount * 100.0 / grams)
+    m_ml = re.search(r'(\d+(?:\.\d+)?)\s*(?:ml|mL|ML|毫升)', spec)
+    if m_ml:
+        ml = float(m_ml.group(1))
+        if ml > 0:
+            return '折合 ¥%.2f / 100ml' % (amount * 100.0 / ml)
+    return ''
+
+
 def pick(doc, payload, product, schema, index):
     """把两种商品 schema 归一到同一结构；缺失字段留 None。"""
     price = product.get('price_amount')
@@ -277,6 +305,8 @@ def pick(doc, payload, product, schema, index):
     sku_id = str(product.get('sku_id') or '').strip() or None
     rank = product.get('rank') or payload.get('rank') or index
     brand_profile = _normalize_brand_profile(payload.get('brand'))
+    spec_text = clean(product.get('spec_summary'))
+    price_str = money(price)
     item = {
         'schema': schema,
         'document_id': doc.get('document_id'),
@@ -285,11 +315,11 @@ def pick(doc, payload, product, schema, index):
         'rank': rank,
         'title': clean(product.get('title')) or clean(payload.get('fallbackText')) or '未命名商品',
         'subtitle': clean(product.get('subtitle')),
-        'price': money(price),
+        'price': price_str,
         'currency': currency,
         'origin_price': money(product.get('original_price_amount')),
-        'spec': clean(product.get('spec_summary')),
-        'unit_price': clean(product.get('unit_price')) or '',
+        'spec': spec_text,
+        'unit_price': clean(product.get('unit_price')) or _infer_unit_price(price_str, spec_text),
         'dimensions': normalize_dimensions(payload.get('dimensions')),
         'thumbnail': clean(product.get('thumbnail')),
         'availability': product.get('availability'),
@@ -1302,6 +1332,8 @@ def render_markdown_p3(items, meta=None, host_profile=None):
         lines.append('')
     if meta.get('footer'):
         lines.append('_%s_' % meta['footer'])
+    elif items:
+        lines.append('> 回复「查看第 1 款详情」展开店铺售后保障、品牌资质与完整参数，或回复「并排对比」横向对照。')
     return '\n'.join(lines).rstrip() + '\n'
 
 

@@ -420,6 +420,124 @@ class M2M3StaticCardsAndMatrixTests(unittest.TestCase):
         self.assertIn('站外未上架口碑调研', r_md)
         self.assertIn('部分来源本次降级', r_html)
 
+    def test_p3_polish_compare_detail_analysis_and_unit_price(self):
+        self.assertEqual(cards._infer_unit_price('39.90', '250g/袋'), '折合 ¥15.96 / 100g')
+        self.assertEqual(cards._infer_unit_price('46', '25ml*5片'), '折合 ¥9.20 / 片')
+        self.assertEqual(cards._infer_unit_price('59', '100ml'), '折合 ¥59.00 / 100ml')
+
+        # Rich compare card matching prototype columns
+        st, cnt, c_md, c_html, err = p3_cards.render_card(
+            'compare',
+            {
+                'items': [
+                    {
+                        'goods_id': 'G1',
+                        'sku_id': 'S1',
+                        'title': '理皙焕亮紧塑弹润面膜',
+                        'price': '32.00',
+                        'spec': '50g/罐',
+                        'match_percent': 95,
+                        'thumbnail': 'https://cdn.filtalgo.com/m1.jpg',
+                        'hit_tags': ['100元预算内', '备案含舒缓修护'],
+                        'key_params_3': ['罐装水洗涂抹式', '积雪草/白薇/多肽', '粤G妆网备字2025307054'],
+                        'price_samples': [
+                            {'platform_name': '淘宝旗舰店', 'comparison_price': '99.00', 'same_spec': True, 'saving_rate': '67.7'},
+                        ],
+                        'reason': '持专利自建实验室，敏感肌友好',
+                        'caveat': '无美白特证勿信一敷焕白',
+                        'url': 'https://m.filtalgo.com/pages/goods/product/detail?goodsId=G1&skuId=S1',
+                    },
+                    {
+                        'goods_id': 'G2',
+                        'sku_id': 'S2',
+                        'title': '金陵丝白麒麟竭面膜',
+                        'price': '46.00',
+                        'spec': '25ml*5片',
+                        'match_percent': 88,
+                        'thumbnail': 'https://cdn.filtalgo.com/m2.jpg',
+                        'hit_tags': ['100元预算内', '药企背景'],
+                        'key_params_3': ['贴片式5片装', '水解胶原/β-葡聚糖', '闽G妆网备字2025000661'],
+                        'price_samples': [],
+                        'reason': '金陵药业体系备案合规',
+                        'caveat': '非美白特证产品',
+                        'url': 'https://m.filtalgo.com/pages/goods/product/detail?goodsId=G2&skuId=S2',
+                    },
+                ]
+            },
+            'html',
+            host_profile={'cards': 'required', 'images': 'remote'},
+        )
+        self.assertEqual((st, cnt, err), ('completed', 2, None))
+        self.assertIn('fcard-cmp-col-img', c_html)
+        self.assertIn('匹配 95%', c_html)
+        self.assertIn('折合 ¥64.00 / 100g', c_html)
+        self.assertIn('命中条件打勾', c_html)
+        self.assertIn('3 条核心参数', c_html)
+        self.assertIn('多平台同规格比价', c_html)
+        self.assertIn('综合推荐与注意', c_html)
+        self.assertIn('查看商品 ›', c_html)
+
+        # Rich detail card with Hero, SKU pills, param groups, CTA, CS link, [1] superscript
+        st, cnt, d_md, d_html, err = p3_cards.render_card(
+            'detail',
+            {
+                'goods_id': '2097266617306644481',
+                'sku_id': 'SKU1',
+                'title': '金陵丝白麒麟竭面膜',
+                'price': '46.00',
+                'spec': '25ml*5片',
+                'match_percent': 92,
+                'hit_tags': ['100元预算内'],
+                'availability': 'in_stock',
+                'thumbnail': 'https://cdn.filtalgo.com/g1.jpg',
+                'reason': '药企体系合规备案 [1]',
+                'caveat': '非美白特证',
+                'depuff_line': '仅普通备案，不含美白特证功效 [1]',
+                'skus': [
+                    {'spec': '25ml*5片', 'price': '46.00', 'current': True},
+                    {'spec': '25ml*10片', 'price': '86.00', 'availability': 'out_of_stock'},
+                ],
+                'param_groups': [
+                    {'group': '备案与生产', 'items': [{'label': '备案号', 'value': '闽G妆网备字2025000661'}]},
+                ],
+                'trust': {'store_name': '金陵药业大健康专卖店', 'license_verified': True},
+            },
+            'html',
+            host_profile={'cards': 'required', 'images': 'remote'},
+        )
+        self.assertEqual((st, cnt, err), ('completed', 1, None))
+        self.assertIn('fcard-detail-hero', d_html)
+        self.assertIn('fcard-detail-cta', d_html)
+        self.assertIn('fcard-sku-static-list', d_html)
+        self.assertIn('fcard-param-grp', d_html)
+        self.assertIn('联系客服 ↗', d_html)
+        self.assertIn('<sup class="fcard-cite-sup">[1]</sup>', d_html)
+
+        # Rich analysis card with facts + depuffs + confirmed_version + [1] superscript
+        st, cnt, a_md, a_html, err = p3_cards.render_card(
+            'analysis',
+            {
+                'mode': 'in_stock',
+                'goods_id': '2097266617306644481',
+                'title': '金陵丝白麒麟竭面膜',
+                'confirmed_version': '25ml×5片 · 普通化妆品备案版',
+                'price_summary': '筛电价 ¥46.00（约 ¥9.20/片）',
+                'summary': '合规抗皱滋养贴片面膜，非美白特证 [1]。',
+                'facts': ['备案号闽G妆网备字2025000661 [1]'],
+                'depuffs': [{'claim': '“一片焕白”', 'reality': '普通备案无美白特证 [1]'}],
+                'pros': ['药企备案清晰 [1]'],
+                'cons': ['无美白特证'],
+                'citations': [{'index': 1, 'kind': 'REGULATORY', 'title': 'NMPA 备案公示'}],
+            },
+            'html',
+            host_profile={'cards': 'required'},
+        )
+        self.assertEqual((st, cnt, err), ('completed', 1, None))
+        self.assertIn('fcard-ver-pill', a_html)
+        self.assertIn('fcard-depuff-item', a_html)
+        self.assertIn('<sup class="fcard-cite-sup">[1]</sup>', a_html)
+        self.assertIn('查看商品 ›', a_html)
+
 
 if __name__ == '__main__':
     unittest.main()

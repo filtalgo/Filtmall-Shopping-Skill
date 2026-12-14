@@ -202,8 +202,9 @@ def build_display_markdown(answer, sections):
 
 
 
-CARD_CACHE_FIELDS = ('title', 'price', 'spec', 'score', 'availability', 'thumbnail',
-                     'url', 'goods_id', 'sku_id', 'advantage',
+CARD_CACHE_FIELDS = ('title', 'price', 'spec', 'unit_price', 'score', 'availability', 'thumbnail',
+                     'url', 'goods_id', 'sku_id', 'advantage', 'match_percent', 'hit_tags',
+                     'caveat', 'dimensions', 'reason',
                      'price_samples', 'trust', 'certificate', 'brand_profile')
 ORDINAL = {'一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6,
            '1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6}
@@ -570,11 +571,22 @@ def render(result, fmt, max_cards, all_cards=False, host_profile=None):
     p3_md_sections = []
     try:
         p3_blocks = p3_cards.collect_p3_blocks(result)
+        same_turn_by_gid = {it.get('goods_id'): it for it in (locals().get('items') or []) if it.get('goods_id')}
+        same_turn_by_title = {it.get('title'): it for it in (locals().get('items') or []) if it.get('title')}
         for kind in ('detail', 'compare', 'analysis'):
             if not p3_blocks[kind]:
                 continue
+            block_model = p3_blocks[kind][-1]
+            if kind == 'compare' and isinstance(block_model, dict) and isinstance(block_model.get('items'), list) and (same_turn_by_gid or same_turn_by_title):
+                merged_items = []
+                for raw_it in block_model['items']:
+                    if not isinstance(raw_it, dict):
+                        continue
+                    src = same_turn_by_gid.get(raw_it.get('goods_id')) or same_turn_by_title.get(raw_it.get('title'))
+                    merged_items.append({**src, **{k: v for k, v in raw_it.items() if v is not None}} if src else raw_it)
+                block_model = {**block_model, 'items': merged_items}
             status, count, md_part, html_part, err = p3_cards.render_card(
-                kind, p3_blocks[kind][-1], effective_fmt, host_profile=host_profile, budget=budget
+                kind, block_model, effective_fmt, host_profile=host_profile, budget=budget
             )
             if err:
                 out['presentation_status'] = 'failed'
