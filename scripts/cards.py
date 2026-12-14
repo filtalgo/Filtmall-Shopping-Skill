@@ -137,7 +137,7 @@ def _normalize_trust(raw):
     if not isinstance(raw, dict):
         return None
     auths = []
-    for entry in raw.get('brand_authorizations') or []:
+    for entry in (raw.get('brand_auths') or raw.get('brand_authorizations') or []):
         if not isinstance(entry, dict):
             continue
         bname = clean(entry.get('brand_name'))
