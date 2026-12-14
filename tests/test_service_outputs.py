@@ -448,5 +448,68 @@ class OutputTests(unittest.TestCase):
         links = service.extract_payment_links(payload['answer'])
         self.assertEqual(links, ['https://a.test/cashier?x=1'])
 
+    def test_session_library_carry_only_prepends_on_explicit_reference(self):
+        carried_docs = [
+            {
+                'kind': 'filtalgo.shopping.block:filtmall.product-card/v1',
+                'schema_version': 1,
+                'value': {
+                    'block': {
+                        'schema': 'filtmall.product-card/v1',
+                        'payload': {'product': {'goods_id': 'g1', 'sku_id': 's1', 'title': '察罕苏力德风干牛肉干原味250g', 'price': '49.9'}},
+                    }
+                },
+            },
+            {
+                'kind': 'filtalgo.shopping.block:filtmall.product-card/v1',
+                'schema_version': 1,
+                'value': {
+                    'block': {
+                        'schema': 'filtmall.product-card/v1',
+                        'payload': {'product': {'goods_id': 'g2', 'sku_id': 's2', 'title': '科尔沁手撕风干牛肉干200g', 'price': '39.9'}},
+                    }
+                },
+            },
+        ]
+
+        class Stub:
+            def __init__(self, store_dir):
+                self.store = client.Store(store_dir)
+                self.base_url = 'https://pre-v3-control.filtalgo.com'
+
+            def send(self, *args):
+                return {
+                    'ok': True, 'status': 'completed',
+                    'answer': {'value': {'content': '该商品不支持七天无理由退货。'}},
+                    'carry': {'session_id': 's1', 'end_revision': 10},
+                }
+
+            def carried_product_documents(self, **kwargs):
+                return carried_docs
+
+        with tempfile.TemporaryDirectory() as d:
+            stub = Stub(str(Path(d) / 'state'))
+            out_qa = service.handle(
+                stub,
+                {'op': 'send', 'conversation': 'c1', 'text': '察罕苏力德牛肉干支持七天无理由退货吗？'},
+                'html',
+                str(Path(d) / 'out1'),
+            )
+            display_qa = Path(out_qa['display_file']).read_text(encoding='utf8')
+            self.assertNotIn('会话内已有商品信息', display_qa)
+            self.assertNotIn('card_source', out_qa)
+
+            out_ref = service.handle(
+                stub,
+                {'op': 'send', 'conversation': 'c1', 'text': '第1款支持七天无理由退货吗？'},
+                'html',
+                str(Path(d) / 'out2'),
+            )
+            display_ref = Path(out_ref['display_file']).read_text(encoding='utf8')
+            self.assertIn('会话内已有商品信息', display_ref)
+            self.assertIn('察罕苏力德风干牛肉干原味250g', display_ref)
+            self.assertNotIn('科尔沁手撕风干牛肉干200g', display_ref)
+            self.assertEqual(out_ref.get('card_source'), 'session-library')
+
 
 if __name__ == '__main__': unittest.main()

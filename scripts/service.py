@@ -963,9 +963,11 @@ def _handle(client, request, default_format, default_out_dir, update_checker, co
                     except Exception:
                         carried_items = []
                     if carried_items:
-                        reused = cards.render_reused(carried_items, '本会话前几轮', title='会话内已有商品信息')
-                        payload['card_source'] = 'session-library'
                         save_card_cache(client, conversation, carried_items)
+                        selected = select_reused({'cards': carried_items}, request.get('text') or '')
+                        if selected:
+                            reused = cards.render_reused(selected, '本会话前几轮', title='会话内已有商品信息')
+                            payload['card_source'] = 'session-library'
                 # 第三级：本地快照缓存
                 if not reused:
                     cached = load_card_cache(client, conversation)
