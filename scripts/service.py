@@ -461,7 +461,28 @@ def merge_checkout_documents(ordered):
     return merged
 
 
-def render(result, fmt, max_cards, all_cards=False, host_profile=None, cached_cards=None):
+_ORDER_MORE_RE = re.compile(r'(?:全部|所有|更多|完整|展开|全量|多看|都列|全列|列出所有|看全)')
+_ORDER_NUM_RE = re.compile(r'(?:最近|前|看|查|列|返回|展示)?\s*(\d{1,2})\s*(?:笔|条|个|单)')
+
+
+def _resolve_order_limit(request_text='', max_cards=0, all_cards=False):
+    if all_cards:
+        return 20
+    if isinstance(max_cards, int) and max_cards > 0:
+        return min(max_cards, 20)
+    text = str(request_text or '').strip()
+    if text:
+        m = _ORDER_NUM_RE.search(text)
+        if m:
+            n = int(m.group(1))
+            if n > 0:
+                return min(n, 20)
+        if _ORDER_MORE_RE.search(text):
+            return 20
+    return commerce_render.DEFAULT_ORDER_LIMIT
+
+
+def render(result, fmt, max_cards, all_cards=False, host_profile=None, cached_cards=None, request_text=''):
     budget = cards.ImageBudget()
     cards_none = (host_profile or {}).get('cards') == 'none'
     effective_fmt = 'md' if cards_none else fmt
@@ -493,7 +514,8 @@ def render(result, fmt, max_cards, all_cards=False, host_profile=None, cached_ca
     orders_md = ''
     if result.get('orders'):
         try:
-            o_cnt, orders_md, o_html = commerce_render.render_orders(result['orders'], effective_fmt, budget)
+            order_limit = _resolve_order_limit(request_text, max_cards=max_cards, all_cards=all_cards)
+            o_cnt, orders_md, o_html = commerce_render.render_orders(result['orders'], effective_fmt, budget, limit=order_limit)
             if o_cnt:
                 out['orders_count'] = o_cnt
                 if effective_fmt == 'md':
@@ -919,7 +941,7 @@ def _handle(client, request, default_format, default_out_dir, update_checker, co
             payload[key] = result[key]
     if (result.get('ok', True) and (result.get('answer') is not None or result.get('context_documents') or result.get('region_selector'))) or any(k in result for k in ('cart', 'orders', 'address_snapshots', 'logistics_snapshots', 'customer_service_snapshots')) or any(result.get(k) for k in ('checkouts', 'after_sales', 'after_sale_lists')):
         cached_prev = (load_card_cache(client, conversation) or {}).get('cards') or []
-        rendered = render(result, fmt, request.get('max') or 0, bool(request.get('all')), host_profile=host_profile, cached_cards=cached_prev)
+        rendered = render(result, fmt, request.get('max') or 0, bool(request.get('all')), host_profile=host_profile, cached_cards=cached_prev, request_text=request.get('text') or '')
         payload.update(rendered)
         has_any_card = any(
             payload.get(k)
