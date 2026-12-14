@@ -223,6 +223,15 @@ def _normalize_regulatory_evidence(raw):
     return out
 
 
+def _strip_ref_tokens(text):
+    cleaned = clean(text)
+    if not cleaned:
+        return ''
+    cleaned = re.sub(r'[（(]\s*\{[a-zA-Z]\d{1,3}\}\s*[）)]', '', cleaned)
+    cleaned = re.sub(r'\{[a-zA-Z]\d{1,3}\}', '', cleaned)
+    return re.sub(r'\s{2,}', ' ', cleaned).strip()
+
+
 def _normalize_citations(raw):
     if not isinstance(raw, list):
         return []
@@ -230,7 +239,7 @@ def _normalize_citations(raw):
     for item in raw:
         if not isinstance(item, dict):
             continue
-        title = clean(item.get('title'))
+        title = _strip_ref_tokens(item.get('title'))
         if not title:
             continue
         try:
@@ -242,7 +251,7 @@ def _normalize_citations(raw):
             'index': max(1, idx),
             'kind': kind if kind in ('REGULATORY', 'PLATFORM_INTERNAL', 'PUBLIC_WEB', 'PUBLIC_REVIEW') else 'PUBLIC_WEB',
             'title': title,
-            'note': clean(item.get('note')) or None,
+            'note': _strip_ref_tokens(item.get('note')) or None,
             'url': _https_url(item.get('url')),
         })
         if len(out) >= 20:
