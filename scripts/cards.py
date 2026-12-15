@@ -914,14 +914,8 @@ def render_widget(cards, meta, theme, images=True):
         else:
             cmp_html = '<div class="fcard-cmp-txt">当前规格暂无已核实的同货源外部比价</div>'
 
-        # 折叠补充信息（品牌背景）
+        # PRD 3.3.5：完整品牌长介绍下沉至单品详情卡，首屏推荐卡不再渲染折叠品牌背景块
         details_html = ''
-        if card.get('brand_note'):
-            details_html = (
-                '<details class="fcard-more"><summary>品牌背景（点击展开）</summary>'
-                '<div style="margin-top:4px;line-height:1.5">%s</div></details>'
-                % html.escape(card['brand_note'])
-            )
 
         # 底部信任脚注 + 红色实体「查看商品 ›」按钮
         trust = card.get('trust') or {}
