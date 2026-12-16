@@ -475,7 +475,7 @@ class OutputTests(unittest.TestCase):
         class Stub:
             def __init__(self, store_dir):
                 self.store = client.Store(store_dir)
-                self.base_url = 'https://pre-v3-control.filtalgo.com'
+                self.base_url = 'https://control.example.test'
 
             def send(self, *args):
                 return {
