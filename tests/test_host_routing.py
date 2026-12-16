@@ -396,6 +396,7 @@ class M2M3StaticCardsAndMatrixTests(unittest.TestCase):
             detail_html = Path(out_wb['detail_file']).read_text(encoding='utf8')
             self.assertIn('不支持七天无理由退货', detail_html)
             self.assertIn('暂未公示', detail_html)
+            self.assertNotIn('营业执照', detail_html)
             self.assertNotIn('<script', detail_html.lower())
             self.assertNotIn('javascript:', detail_html)
             analysis_html = Path(out_wb['analysis_file']).read_text(encoding='utf8')
@@ -512,6 +513,7 @@ class M2M3StaticCardsAndMatrixTests(unittest.TestCase):
         self.assertIn('fcard-param-grp', d_html)
         self.assertNotIn('/pages/im/chat', d_html)
         self.assertIn('前置透明核验', d_html)
+        self.assertIn('营业执照已核验', d_html)
         self.assertIn('<sup class="fcard-cite-sup">[1]</sup>', d_html)
 
         _, _, _, d_html_cs, _ = p3_cards.render_card(
@@ -602,6 +604,38 @@ class M2M3StaticCardsAndMatrixTests(unittest.TestCase):
             self.assertIn('FT20261126095821', ord_html)
             self.assertIn('打开收银台 ↗', ord_html)
             self.assertIn('打开订单详情 ↗', ord_html)
+
+    def test_detail_license_visibility_by_verification(self):
+        st, cnt, md_unverified, html_unverified = p3_cards.render_detail(
+            {
+                'goods_id': '2066035198387003393',
+                'title': '科薇嫚安肌舒润精华面膜',
+                'trust': {'store_name': '美漾名店', 'license_verified': False},
+            },
+            'html',
+            host_profile={'cards': 'required', 'images': 'remote'},
+        )
+        self.assertEqual((st, cnt), ('completed', 1))
+        self.assertIn('- 店铺：美漾名店', md_unverified)
+        self.assertNotIn('营业执照', md_unverified)
+        self.assertNotIn('营业执照', html_unverified)
+
+        st2, cnt2, md_verified, html_verified = p3_cards.render_detail(
+            {
+                'goods_id': '2092447350892433409',
+                'title': '理皙焕亮紧塑弹润面膜',
+                'trust': {
+                    'store_name': '涧妍官方店',
+                    'license_verified': True,
+                    'license_number_masked': '91330108**********',
+                },
+            },
+            'html',
+            host_profile={'cards': 'required', 'images': 'remote'},
+        )
+        self.assertEqual((st2, cnt2), ('completed', 1))
+        self.assertIn('营业执照已核验（91330108**********）', md_verified)
+        self.assertIn('营业执照已核验（91330108**********）', html_verified)
 
 
 if __name__ == '__main__':

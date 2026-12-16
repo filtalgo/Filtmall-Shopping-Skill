@@ -314,18 +314,20 @@ def render_detail(model, fmt='md', host_profile=None, budget=None):
     ][:100]
 
     store_name = trust.get('store_name') or '暂未公示'
-    lic_text = (
-        '营业执照已核验（%s）' % trust['license_number_masked']
-        if trust.get('license_verified') and trust.get('license_number_masked')
-        else ('营业执照已核验' if trust.get('license_verified') else '营业执照暂未公示')
-    )
+    if trust.get('license_verified'):
+        lic_text = (
+            '营业执照已核验（%s）' % trust['license_number_masked']
+            if trust.get('license_number_masked') else '营业执照已核验'
+        )
+    else:
+        lic_text = ''  # 未核验到执照：按 TDD 2.2 静默隐藏，不输出“暂未公示”
     ret_text = _return_status_text(sg.get('return_status'))
     ship_text = sg.get('shipping_promise') or '暂未公示'
     auths = [a['brand_name'] for a in (trust.get('brand_authorizations') or []) if a.get('status') == 'APPROVED']
 
     md_lines = ['### 单品详情 · %s' % title, '']
     md_lines.append('**一、店铺资质与服务保障**')
-    md_lines.append('- 店铺：%s ｜ %s' % (store_name, lic_text))
+    md_lines.append('- 店铺：%s ｜ %s' % (store_name, lic_text) if lic_text else '- 店铺：%s' % store_name)
     if auths:
         md_lines.append('- 店铺生效品牌授权：%s' % '、'.join(auths[:6]))
     md_lines.append('- 售后退换：**%s** ｜ 发货承诺：%s' % (ret_text, ship_text))
@@ -449,10 +451,8 @@ def render_detail(model, fmt='md', host_profile=None, budget=None):
             )
 
     trust_tags = []
-    if trust.get('license_verified'):
+    if lic_text:
         trust_tags.append('<span class="fcard-trust-tag">✓ %s</span>' % html.escape(lic_text))
-    else:
-        trust_tags.append('<span class="fcard-chip">%s</span>' % html.escape(lic_text))
     if sg.get('return_status') == 'NOT_APPLICABLE':
         trust_tags.append('<span class="fcard-save">%s</span>' % html.escape(ret_text))
     else:
