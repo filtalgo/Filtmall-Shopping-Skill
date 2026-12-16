@@ -742,7 +742,7 @@ class Client:
                         texts.append(public['content'])
             if texts:
                 answer = {'kind': 'filtalgo.shopping.text', 'schema_version': 1, 'source': 'current-turn-public-text', 'value': {'content': '\n\n'.join(texts)}}
-        context = [d for d in docs if str(d.get('kind', '')).startswith('filtalgo.shopping.block:') or d.get('kind') == OAUTH_CHALLENGE_KIND]
+        context = [d for d in docs if str(d.get('kind', '')).startswith(('filtalgo.shopping.block:', 'filtalgo.product-analysis.block:')) or d.get('kind') == OAUTH_CHALLENGE_KIND]
         baseline = value['pending'].get('start_revision')
         challenges = [d for d in context if d.get('kind') == OAUTH_CHALLENGE_KIND and d.get('schema_version') == 1 and d.get('request_id') in (None, request_id) and isinstance(baseline, int) and isinstance(d.get('revision'), int) and d['revision'] > baseline]
         challenges.sort(key=lambda d: d['revision'])
@@ -755,6 +755,13 @@ class Client:
             result['carry'] = {'session_id': value['id'], 'request_id': request_id, 'baseline': baseline}
         # The cart is a stable, conversation-scoped document. Only its newest
         # revision from this turn is safe to present, including invalidations.
+        orders_docs = [d for d in docs if d.get('kind') == 'filtalgo.commerce.orders'
+                       and d.get('request_id') in (None, request_id)
+                       and type(baseline) is int and type(d.get('revision')) is int
+                       and d['revision'] > baseline]
+        if orders_docs:
+            orders_docs.sort(key=lambda d: (d.get('display_order', 0), d['revision']))
+            result['orders'] = orders_docs
         carts = [d for d in docs if d.get('kind') == 'filtalgo.commerce.cart'
                  and d.get('request_id') in (None, request_id)
                  and type(baseline) is int and type(d.get('revision')) is int

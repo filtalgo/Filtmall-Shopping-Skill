@@ -2,7 +2,7 @@
 
 宿主只能从固定枚举中选择；未知值一律降级 default，行为与 2.3.x 一致。
 """
-HOSTS = ('today', 'workbuddy', 'doubao', 'qianwen', 'lingguang')
+HOSTS = ('today', 'workbuddy', 'doubao', 'qoder', 'qianwen', 'lingguang')
 
 ALIASES = {
     'today': 'today',
@@ -12,6 +12,7 @@ ALIASES = {
     'doubao work': 'doubao',
     '豆包': 'doubao',
     '豆包工作': 'doubao',
+    'qoder': 'qoder',
     'qianwen': 'qianwen',
     '千问': 'qianwen',
     '千问办公': 'qianwen',
@@ -27,6 +28,7 @@ ALIASES = {
 PROFILES = {
     'workbuddy': {'format': 'html', 'images': 'remote', 'cards': 'required'},
     'doubao': {'format': 'md', 'images': 'local_first', 'cards': 'required'},
+    'qoder': {'format': 'widget', 'images': 'remote_data', 'cards': 'required'},
     'lingguang': {'format': 'md', 'images': 'local_first', 'cards': 'none'},
     'today': {'format': 'md', 'images': 'none', 'cards': 'optional'},
     'qianwen': {'format': 'md', 'images': 'remote', 'cards': 'optional'},

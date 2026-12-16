@@ -40,6 +40,7 @@ except runtime_env.ConfigurationError as exc:
     raise SystemExit(1)
 
 import cards  # noqa: E402
+import p3_cards  # noqa: E402
 import hosts  # noqa: E402
 import client  # noqa: E402
 import address_cards  # noqa: E402
@@ -74,24 +75,30 @@ def client_buyer_origin(client):
     return value if isinstance(value, str) and value else cards.BUYER_MOBILE_ORIGIN
 
 
-PRODUCTION_BUYER_PREFIX = 'https://m.filtalgo.com/pages/goods/'
+PRODUCTION_BUYER_ORIGIN = 'https://m.filtalgo.com/'
 
 
 def normalize_test_buyer_links(payload, buyer_origin):
-    """非生产环境把生产商品链接归一到当前买家域，避免测试正文跳到生产商品页。"""
-    prefix = buyer_origin.rstrip('/') + '/pages/goods/'
-    for key in ('display_content', 'answer', 'cards_markdown', 'cart_content', 'checkout_content',
-                'after_sale_content', 'logistics_content', 'address_content', 'customer_service_content'):
+    """非生产环境把生产买家域链接（含商品/订单/购物车/收银台及所有 HTML 卡片）归一到当前买家域。"""
+    prefix = buyer_origin.rstrip('/') + '/'
+    if prefix == PRODUCTION_BUYER_ORIGIN:
+        return
+    for key in (
+        'display_content', 'answer', 'cards_markdown', 'html',
+        'cart_content', 'orders_content', 'checkout_content', 'after_sale_content',
+        'logistics_content', 'address_content', 'customer_service_content',
+        'detail_content', 'compare_content', 'analysis_content', 'welcome_content',
+    ):
         value = payload.get(key)
-        if isinstance(value, str) and PRODUCTION_BUYER_PREFIX in value:
-            payload[key] = value.replace(PRODUCTION_BUYER_PREFIX, prefix)
+        if isinstance(value, str) and PRODUCTION_BUYER_ORIGIN in value:
+            payload[key] = value.replace(PRODUCTION_BUYER_ORIGIN, prefix)
 
 
 PROTOCOL = 1
 FORMATS = ('widget', 'html', 'md')
-OPS = ('send', 'resume', 'cancel', 'clear', 'auth-reset', 'revoke-authorization', 'logout', 'status', 'ping')
+OPS = ('send', 'resume', 'welcome', 'cancel', 'clear', 'auth-reset', 'revoke-authorization', 'logout', 'status', 'ping')
 # 请求里可对单个产物指定完整文件路径，覆盖默认目录命名。
-OUTPUT_PATH_KEYS = ('display_path', 'fragment_path', 'page_path', 'answer_path', 'cart_path', 'checkout_path', 'after_sale_path', 'address_path', 'logistics_path', 'customer_service_path')
+OUTPUT_PATH_KEYS = ('display_path', 'fragment_path', 'page_path', 'answer_path', 'welcome_path', 'detail_path', 'compare_path', 'analysis_path', 'cart_path', 'checkout_path', 'after_sale_path', 'address_path', 'logistics_path', 'customer_service_path')
 
 
 def state_directory(args):
@@ -168,6 +175,10 @@ def answer_text(result):
 
 URL_PATTERN = re.compile(r'https://[^\s<>"\'）)】\]，。；、]+')
 PAYMENT_URL_HINT = re.compile(r'cashier|payment|pay|收银台|支付', re.IGNORECASE)
+ONBOARDING_TEXT_RE = re.compile(
+    r'(?:筛电|你).{0,10}(?:能做什么|可以做什么|能干嘛|有什么品类|在售品类|有哪些品类|怎么用|开箱指南)',
+    re.IGNORECASE,
+)
 
 
 
@@ -201,8 +212,10 @@ def build_display_markdown(answer, sections):
 
 
 
-CARD_CACHE_FIELDS = ('title', 'price', 'spec', 'score', 'availability', 'thumbnail',
-                     'url', 'goods_id', 'sku_id', 'advantage')
+CARD_CACHE_FIELDS = ('title', 'price', 'spec', 'unit_price', 'score', 'availability', 'thumbnail',
+                     'url', 'goods_id', 'sku_id', 'advantage', 'match_percent', 'hit_tags',
+                     'caveat', 'dimensions', 'reason',
+                     'price_samples', 'trust', 'certificate', 'brand_profile')
 ORDINAL = {'一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6,
            '1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6}
 
@@ -288,6 +301,7 @@ def record_call(client, payload, host, host_source, fmt):
         'environment': client_environment(client),
         'host': host,
         'host_source': host_source,
+        'host_profile': payload.get('host_profile'),
         'format': fmt,
         'card_count': card_count,
         'card_source': payload.get('card_source') or ('new' if card_count else 'none'),
@@ -447,9 +461,32 @@ def merge_checkout_documents(ordered):
     return merged
 
 
-def render(result, fmt, max_cards, all_cards=False):
+_ORDER_MORE_RE = re.compile(r'(?:全部|所有|更多|完整|展开|全量|多看|都列|全列|列出所有|看全)')
+_ORDER_NUM_RE = re.compile(r'(?:最近|前|看|查|列|返回|展示)?\s*(\d{1,2})\s*(?:笔|条|个|单)')
+
+
+def _resolve_order_limit(request_text='', max_cards=0, all_cards=False):
+    if all_cards:
+        return 20
+    if isinstance(max_cards, int) and max_cards > 0:
+        return min(max_cards, 20)
+    text = str(request_text or '').strip()
+    if text:
+        m = _ORDER_NUM_RE.search(text)
+        if m:
+            n = int(m.group(1))
+            if n > 0:
+                return min(n, 20)
+        if _ORDER_MORE_RE.search(text):
+            return 20
+    return commerce_render.DEFAULT_ORDER_LIMIT
+
+
+def render(result, fmt, max_cards, all_cards=False, host_profile=None, cached_cards=None, request_text=''):
     budget = cards.ImageBudget()
-    out = {'answer': answer_text(result), '_format': fmt, '_image_budget': budget}
+    cards_none = (host_profile or {}).get('cards') == 'none'
+    effective_fmt = 'md' if cards_none else fmt
+    out = {'answer': answer_text(result), '_format': effective_fmt, '_image_budget': budget}
     customer_service_md = ''
     logistics_md = ''
     address_md = ''
@@ -474,6 +511,20 @@ def render(result, fmt, max_cards, all_cards=False):
             address_md if fmt == 'md'
             else address_cards.render(result['address_snapshots'], fmt)[1]
         )
+    orders_md = ''
+    if result.get('orders'):
+        try:
+            order_limit = _resolve_order_limit(request_text, max_cards=max_cards, all_cards=all_cards)
+            o_cnt, orders_md, o_html = commerce_render.render_orders(result['orders'], effective_fmt, budget, limit=order_limit)
+            if o_cnt:
+                out['orders_count'] = o_cnt
+                if effective_fmt == 'md':
+                    out['orders_content'] = orders_md
+                elif not cards_none and o_html:
+                    out['orders_content'] = o_html
+        except Exception:
+            out['presentation_status'] = 'failed'
+            out.setdefault('presentation_errors', []).append('orders_render_failed')
     if 'cart' in result:
         try:
             out['cart_status'], cart_md = render_cart(result['cart'], 'md', budget)
@@ -525,28 +576,90 @@ def render(result, fmt, max_cards, all_cards=False):
             items = items[:max_cards]
         out['card_count'] = len(items)
         if items:
+            use_p3 = any(cards.has_p3_fields(item) for item in items) or (host_profile or {}).get('images') == 'none'
+            if use_p3:
+                out['answer'] = cards.strip_redundant_product_text(out['answer'], items)
             has_answer = bool(out['answer'].strip())
-            if not (has_answer and all(cards.answer_covers_card(item, out['answer']) for item in items)):
+            if use_p3:
+                _st, _cnt, products_md, _html, err = p3_cards.render_card(
+                    'product',
+                    {'items': items, 'meta': {'title': '', 'footer': ''}},
+                    'md',
+                    host_profile=host_profile,
+                )
+                if err:
+                    out['presentation_status'] = 'failed'
+                    out.setdefault('presentation_errors', []).append(err)
+            elif not (has_answer and all(cards.answer_covers_card(item, out['answer']) for item in items)):
                 products_md = cards.render_markdown(
                     items,
                     {'title': '商品信息与入口' if has_answer else '', 'footer': ''},
                     omit_answer_extracts=has_answer,
                 )
             product_links = [{'title': item['title'], 'url': item['url']} for item in items if item.get('url')]
-            if fmt in ('widget', 'html'):
+            if not cards_none and effective_fmt in ('widget', 'html'):
                 out['widget_cards'] = items
                 out['product_links'] = product_links
-            elif fmt == 'md':
-                out['cards_markdown'] = cards.render_markdown(items, {'title': '', 'footer': ''})
+            elif not cards_none and effective_fmt == 'md':
+                out['cards_markdown'] = (
+                    cards.render_markdown_p3(items, {'title': '', 'footer': ''}, host_profile=host_profile)
+                    if use_p3 else cards.render_markdown(items, {'title': '', 'footer': ''})
+                )
                 if product_links:
                     out['product_links'] = product_links
+            elif cards_none and product_links:
+                out['product_links'] = product_links
     except Exception:
         out['card_count'] = 0
         out['presentation_status'] = 'failed'
         out.setdefault('presentation_errors', []).append('product_render_failed')
+    p3_md_sections = []
+    try:
+        p3_blocks = p3_cards.collect_p3_blocks(result)
+        pool = list(cached_cards or []) + list(locals().get('items') or [])
+        by_gid = {it.get('goods_id'): it for it in pool if isinstance(it, dict) and it.get('goods_id')}
+        by_title = {it.get('title'): it for it in pool if isinstance(it, dict) and it.get('title')}
+        def _enrich_from_pool(obj):
+            if not isinstance(obj, dict):
+                return obj
+            src = by_gid.get(obj.get('goods_id')) or by_title.get(obj.get('title'))
+            if not src and obj.get('title'):
+                t_norm = str(obj['title']).strip()
+                src = next((it for t, it in by_title.items() if t and (t in t_norm or t_norm in t)), None)
+            if not src:
+                return obj
+            merged = dict(obj)
+            for k in ('thumbnail', 'url', 'sku_id', 'spec', 'unit_price', 'price', 'price_samples'):
+                if not merged.get(k) and src.get(k):
+                    merged[k] = src[k]
+            return merged
+        for kind in ('detail', 'compare', 'analysis'):
+            if not p3_blocks[kind]:
+                continue
+            block_model = p3_blocks[kind][-1]
+            if kind == 'compare' and isinstance(block_model, dict) and isinstance(block_model.get('items'), list) and pool:
+                block_model = {**block_model, 'items': [_enrich_from_pool(x) for x in block_model['items'] if isinstance(x, dict)]}
+            elif kind in ('detail', 'analysis') and isinstance(block_model, dict) and pool:
+                block_model = _enrich_from_pool(block_model)
+            status, count, md_part, html_part, err = p3_cards.render_card(
+                kind, block_model, effective_fmt, host_profile=host_profile, budget=budget
+            )
+            if err:
+                out['presentation_status'] = 'failed'
+                out.setdefault('presentation_errors', []).append(err)
+                continue
+            if md_part:
+                p3_md_sections.append(md_part)
+            if html_part and not cards_none:
+                out[kind + '_content'] = html_part
+    except Exception:
+        out['presentation_status'] = 'failed'
+        out.setdefault('presentation_errors', []).append('p3_block_render_failed')
     display_content = build_display_markdown(out['answer'], [
         products_md,
+        *p3_md_sections,
         cart_md,
+        orders_md,
         address_md,
         md_sections_by_field.get('checkout', ''),
         logistics_md,
@@ -612,7 +725,7 @@ def write_outputs(payload, request, default_out_dir):
             payload['presentation_status'] = 'failed'
             payload.setdefault('presentation_errors', []).append('output_write_failed')
             return False
-    for field in ('cart', 'checkout', 'after_sale', 'address', 'logistics', 'customer_service'):
+    for field in ('cart', 'orders', 'checkout', 'after_sale', 'address', 'logistics', 'customer_service'):
         if field + '_content' not in payload:
             continue
         target = target_path(field + '_path', ('addresses' if field == 'address' else field.replace('_', '-')) + ('.html' if fmt in ('widget', 'html') else '.md'))
@@ -620,6 +733,25 @@ def write_outputs(payload, request, default_out_dir):
             payload[field + '_file'] = str(target)
             if fmt == 'widget': payload[field + '_fragment_file'] = str(target)
             if fmt == 'html': payload[field + '_page_file'] = str(target)
+    for p3_kind, suffix in (('detail', 'product-detail.html'), ('compare', 'products-compare.html'), ('analysis', 'product-analysis.html')):
+        if p3_kind + '_content' not in payload:
+            continue
+        p3_html = payload.pop(p3_kind + '_content')
+        if p3_html and (payload.get('host_profile') or {}).get('cards') != 'none' and fmt in ('widget', 'html'):
+            target = target_path(p3_kind + '_path', suffix)
+            if save(target, p3_html):
+                payload[p3_kind + '_file'] = str(target)
+                payload.setdefault('html_file', str(target))
+    if 'welcome_content' in payload:
+        welcome_html = payload.pop('welcome_content')
+        if welcome_html and (payload.get('host_profile') or {}).get('cards') != 'none' and fmt in ('widget', 'html'):
+            target = target_path('welcome_path', 'welcome.html')
+            if save(target, welcome_html):
+                payload['welcome_file'] = str(target)
+                payload['html_file'] = str(target)
+                if fmt == 'html':
+                    payload.setdefault('page_file', str(target))
+                payload['card_count'] = max(payload.get('card_count', 0), 1)
     if 'widget_cards' in payload:
         items = payload.pop('widget_cards')
         try:
@@ -706,6 +838,36 @@ def _handle(client, request, default_format, default_out_dir, update_checker, co
             fmt = request['format']
     if fmt not in FORMATS:
         raise ClientError('INVALID_FORMAT', 'format 只能是 ' + '/'.join(FORMATS))
+    raw_profile = hosts.profile(host)
+    host_profile = {
+        'host': host,
+        'format': fmt,
+        'images': raw_profile['images'],
+        'cards': raw_profile['cards'],
+    }
+    if op == 'welcome':
+        status, count, md, html_out, err = p3_cards.render_card('welcome', None, fmt, host_profile=host_profile)
+        payload = {
+            'ok': True,
+            'status': 'completed',
+            'conversation': conversation,
+            'host': host,
+            'host_source': host_source,
+            'host_profile': host_profile,
+            'card_count': count,
+            'display_content': md,
+            'answer': '',
+            '_format': 'md' if host_profile['cards'] == 'none' else fmt,
+            '_image_budget': None,
+        }
+        if html_out:
+            payload['welcome_content'] = html_out
+        if err:
+            payload['presentation_status'] = status
+            payload['presentation_errors'] = [err]
+        write_outputs(payload, request, default_out_dir)
+        record_call(client, payload, host, host_source, fmt)
+        return payload
     if op in ('send', 'resume'):
         timeout = request.get('timeout', 120)
         limit = request.get('max', 0)
@@ -773,13 +935,28 @@ def _handle(client, request, default_format, default_out_dir, update_checker, co
             }
         return out
     payload = {'ok': result.get('ok', True), 'status': result.get('status'), 'conversation': conversation,
-               'host': host, 'host_source': host_source}
+               'host': host, 'host_source': host_source, 'host_profile': host_profile}
     for key in ('authorization_url', 'authorization_error', 'message', 'error', 'presentation_status'):
         if result.get(key):
             payload[key] = result[key]
-    if (result.get('ok', True) and (result.get('answer') is not None or result.get('context_documents') or result.get('region_selector'))) or any(k in result for k in ('cart', 'address_snapshots', 'logistics_snapshots', 'customer_service_snapshots')) or any(result.get(k) for k in ('checkouts', 'after_sales', 'after_sale_lists')):
-        rendered = render(result, fmt, request.get('max') or 0, bool(request.get('all')))
+    if (result.get('ok', True) and (result.get('answer') is not None or result.get('context_documents') or result.get('region_selector'))) or any(k in result for k in ('cart', 'orders', 'address_snapshots', 'logistics_snapshots', 'customer_service_snapshots')) or any(result.get(k) for k in ('checkouts', 'after_sales', 'after_sale_lists')):
+        cached_prev = (load_card_cache(client, conversation) or {}).get('cards') or []
+        rendered = render(result, fmt, request.get('max') or 0, bool(request.get('all')), host_profile=host_profile, cached_cards=cached_prev, request_text=request.get('text') or '')
         payload.update(rendered)
+        has_any_card = any(
+            payload.get(k)
+            for k in (
+                'widget_cards', 'cards_html', 'cards_markdown',
+                'cart_content', 'orders_content', 'checkout_content', 'after_sale_content',
+                'address_content', 'logistics_content', 'customer_service_content',
+                'detail_content', 'compare_content', 'analysis_content', 'welcome_content',
+            )
+        )
+        if not has_any_card and ONBOARDING_TEXT_RE.search(request.get('text') or ''):
+            _st, _cnt, _w_md, w_html, _err = p3_cards.render_card('welcome', None, fmt, host_profile=host_profile)
+            if w_html and host_profile.get('cards') != 'none':
+                payload['welcome_content'] = w_html
+                has_any_card = True
         if result.get('region_selector'):
             payload['region_selector'] = result['region_selector']
         payment_links = payload.get('payment_links', []) if result.get('checkouts') else extract_payment_links(payload.get('answer'))
@@ -798,7 +975,7 @@ def _handle(client, request, default_format, default_out_dir, update_checker, co
         try:
             if current_items:
                 save_card_cache(client, conversation, current_items)
-            elif payload.get('display_content'):
+            elif payload.get('display_content') and not has_any_card:
                 # 第二级：会话库里已有的商品块（真实文档，优先于本地快照）
                 carried = []
                 carry = result.get('carry') if isinstance(result.get('carry'), dict) else None
@@ -814,9 +991,11 @@ def _handle(client, request, default_format, default_out_dir, update_checker, co
                     except Exception:
                         carried_items = []
                     if carried_items:
-                        reused = cards.render_reused(carried_items, '本会话前几轮', title='会话内已有商品信息')
-                        payload['card_source'] = 'session-library'
                         save_card_cache(client, conversation, carried_items)
+                        selected = select_reused({'cards': carried_items}, request.get('text') or '')
+                        if selected:
+                            reused = cards.render_reused(selected, '本会话前几轮', title='会话内已有商品信息')
+                            payload['card_source'] = 'session-library'
                 # 第三级：本地快照缓存
                 if not reused:
                     cached = load_card_cache(client, conversation)

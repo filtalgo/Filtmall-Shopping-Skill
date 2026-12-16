@@ -4,6 +4,7 @@ import html
 import re
 from urllib.parse import urlsplit, urlunsplit, quote, parse_qsl, urlencode
 import cards
+import commerce_ui
 
 STYLE = '''<style>
 .fm-commerce{--fg:var(--color-text-primary,#2a2724);--fg-2:var(--color-text-secondary,#6f6a63);--fg-3:var(--color-text-secondary,#8f897f);--line:var(--color-border-tertiary,#e4dfd7);--line-soft:var(--color-border-tertiary,#f0ebe4);--fill:var(--color-background-secondary,#f8f5f1);--skin:var(--color-background-secondary,#f4f0ec);--surface:var(--color-background-primary,#fff);--accent:#3c6470;--accent-bg:#edf3f4;--accent-line:#cfdde0;--warn:#7d5c2c;--warn-bg:#fbf6ea;--warn-line:#ebe0c4;display:block;max-width:560px;margin:0 0 12px;color:var(--fg);background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow:hidden;font:14px/1.6 var(--font-sans,system-ui,-apple-system,"Segoe UI",sans-serif);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
@@ -47,7 +48,7 @@ def money(value, major=False):
 
 
 def page(fragment, title):
-    return '<!doctype html>\n<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s</title></head><body>%s</body></html>\n' % (escape(title), fragment)
+    return commerce_ui.html_page(fragment, clean(title))
 
 
 def card(title, state, body, footer=''):
@@ -270,3 +271,93 @@ def render_cart(value, fmt='md', budget=None):
     markdown += ''.join('\n[%s](%s)\n' % (label, quote(url, safe=':/?=&%#@+;,~')) for label, url, _ in links)
     fragment = STYLE + card('购物车', '' if valid else '待核实', body, footer)
     return status, markdown if fmt == 'md' else page(fragment, '购物车') if fmt == 'html' else fragment
+
+
+ORDER_STATUS_LABELS = {
+    'UNPAID': '待付款',
+    'UNDELIVERED': '待发货',
+    'DELIVERED': '待收货 · 运输中',
+    'COMPLETED': '已完成',
+    'CANCELLED': '已取消',
+    'AFTER_SALE': '售后处理中',
+}
+
+
+DEFAULT_ORDER_LIMIT = 3
+
+
+def render_orders(documents, fmt='md', budget=None, limit=DEFAULT_ORDER_LIMIT):
+    """渲染静态 HTML 订单列表卡（orders.html，复用 .fm-commerce 对齐 P3.0 原型，默认最多展示 3 笔）。"""
+    budget = budget or cards.ImageBudget()
+    orders = []
+    for doc in (documents or []):
+        val = doc.get('value') if isinstance(doc, dict) and isinstance(doc.get('value'), dict) else doc
+        if isinstance(val, dict):
+            if isinstance(val.get('orders'), list):
+                orders.extend(o for o in val['orders'] if isinstance(o, dict))
+            elif val.get('order_sn') or val.get('sn'):
+                orders.append(val)
+    if not orders:
+        return 0, '', ''
+    total_count = len(orders)
+    max_items = max(1, int(limit)) if isinstance(limit, int) else DEFAULT_ORDER_LIMIT
+    # 优先展示进行中（非已取消）订单，再按原顺序补足到最多 max_items 笔
+    active = [o for o in orders if clean(o.get('status') or o.get('order_status')).upper() != 'CANCELLED']
+    cancelled = [o for o in orders if clean(o.get('status') or o.get('order_status')).upper() == 'CANCELLED']
+    visible_orders = (active + cancelled)[:max_items]
+    buyer_origin = cards.BUYER_MOBILE_ORIGIN.rstrip('/')
+    title_suffix = ('（展示 %d / 共 %d 笔）' % (len(visible_orders), total_count)) if total_count > len(visible_orders) else ('（共 %d 笔）' % total_count)
+    bodies, md_lines = [], ['## 我的订单' + title_suffix, '']
+    for order in visible_orders:
+        sn = clean(order.get('order_sn') or order.get('sn'))
+        if not sn:
+            continue
+        raw_status = clean(order.get('status') or order.get('order_status')).upper()
+        status_label = clean(order.get('status_label')) or ORDER_STATUS_LABELS.get(raw_status, raw_status or '状态未知')
+        created = clean(order.get('created_at') or order.get('create_time'))
+        store = clean(order.get('store_name') or order.get('shop_name'))
+        meta_bits = []
+        if created:
+            meta_bits.append('下单时间：%s' % created)
+        if store:
+            meta_bits.append('店铺：%s' % store)
+        meta_html = ('<div class="sub">%s</div>' % escape(' · '.join(meta_bits))) if meta_bits else ''
+        raw_items = order.get('items') if isinstance(order.get('items'), list) else []
+        rows_html, item_md = product_rows(raw_items, fmt, budget, cart=False)
+        amount = money(order.get('payable_amount') or order.get('payable') or order.get('total_amount'), major=True)
+        amt_label = '应付金额' if raw_status == 'UNPAID' else '订单金额'
+        fee_html = ('<div class="fees"><div class="line sum"><b>%s</b><b>%s</b></div></div>' % (amt_label, escape(amount))) if amount else ''
+        order_url = mobile_navigation_url(order.get('order_url') or (buyer_origin + '/pages/mine/order/detail?sn=' + quote(sn, safe='')))
+        pay_url = mobile_navigation_url(order.get('payment_url') or (buyer_origin + '/pages/mine/payment/payOrder?order_sn=' + quote(sn, safe=''))) if raw_status == 'UNPAID' else None
+        btns = []
+        if pay_url:
+            btns.append('<a class="button primary" href="%s" target="_blank" rel="noopener noreferrer">打开收银台 ↗</a>' % escape(pay_url))
+        if order_url:
+            btns.append('<a class="button" href="%s" target="_blank" rel="noopener noreferrer">打开订单详情 ↗</a>' % escape(order_url))
+        bodies.append(card('订单 ' + sn, status_label, meta_html + rows_html + fee_html, ''.join(btns)))
+        summary_bits = [status_label] + ([created] if created else []) + ([amount] if amount else [])
+        md_lines.append('- **订单 %s**（%s）' % (md(sn), ' · '.join(md(b) for b in summary_bits)))
+        for line in item_md[:3]:
+            md_lines.append('  ' + line)
+        link_bits = []
+        if order_url:
+            link_bits.append('[订单详情](%s)' % order_url)
+        if pay_url:
+            link_bits.append('[去付款](%s)' % pay_url)
+        if link_bits:
+            md_lines.append('  入口：' + ' ｜ '.join(link_bits))
+    if not bodies:
+        return 0, '', ''
+    if total_count > len(bodies):
+        list_url = mobile_navigation_url(buyer_origin + '/pages/mine/order/list')
+        md_lines.append('')
+        md_lines.append('仅展示最近 %d 笔（共 %d 笔，进行中订单优先） · [查看全部订单](%s)' % (len(bodies), total_count, list_url))
+        bodies.append(
+            '<div class="fm-commerce"><div class="body"><div class="sub">仅展示最近 %d 笔（共 %d 笔，进行中订单优先）</div></div>'
+            '<footer class="foot"><a class="button" href="%s" target="_blank" rel="noopener noreferrer">查看全部订单 ↗</a></footer></div>'
+            % (len(bodies), total_count, escape(list_url))
+        )
+    md_out = '\n'.join(md_lines).rstrip() + '\n'
+    fragment = STYLE + ''.join(bodies)
+    html_out = '' if fmt == 'md' else (page(fragment, '我的订单') if fmt == 'html' else fragment)
+    return len(visible_orders), md_out, html_out
