@@ -129,6 +129,14 @@ FCARD_P3_CSS = (
     '.fcard-pc-box.pro{border-top:2.5px solid var(--fcard-ok)}'
     '.fcard-pc-box.con{border-top:2.5px solid var(--fcard-amber-accent)}'
     '.fcard-ref-list{margin:0;padding-left:17px;display:flex;flex-direction:column;gap:5px;font-size:11.5px;line-height:1.5;color:var(--fcard-fg-2)}'
+    '.fcard-rev-summary{background:var(--fcard-amber-bg);border:.5px solid var(--fcard-amber-line);border-radius:7px;padding:8px 10px;font-size:12px;line-height:1.55;color:var(--fcard-fg-2)}'
+    '.fcard-rev-item{background:var(--fcard-inner-bg);border:.5px solid var(--fcard-line-soft);border-radius:7px;padding:8px 10px;display:flex;flex-direction:column;gap:4px}'
+    '.fcard-rev-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--fcard-fg)}'
+    '.fcard-rev-meta{font-size:11.5px;color:var(--fcard-muted)}'
+    '.fcard-rev-body{font-size:12px;line-height:1.55;color:var(--fcard-fg-2);word-break:break-word}'
+    '.fcard-rev-disc{font-size:11px;color:var(--fcard-muted)}'
+    '.fcard-rev-badge{font-size:10.5px;font-weight:600;padding:1.5px 6px;border-radius:4px;background:var(--fcard-blue-bg);color:var(--fcard-blue);border:.5px solid var(--fcard-blue-line)}'
+    '.fcard-rev-badge.is-buyer{background:var(--fcard-ok-bg);color:var(--fcard-ok);border-color:var(--fcard-ok-line)}'
     'details{font-size:12px;line-height:1.55;color:var(--fcard-fg)}'
     'details summary{cursor:pointer;font-weight:600;color:var(--fcard-fg)}'
     '@media(max-width:560px){.fcard-cat-grid,.fcard-compare-grid,.fcard-param-grid,.fcard-pros-cons{grid-template-columns:1fr}}'
@@ -297,6 +305,56 @@ def _return_status_text(status):
     return '退换规则暂未公示'
 
 
+_RATING_LABELS = {
+    'GOOD': '好评',
+    'MODERATE': '中评',
+    'WORSE': '差评',
+    '好评': '好评',
+    '中评': '中评',
+    '差评': '差评',
+}
+
+
+def _normalize_detail_reviews(raw):
+    if not isinstance(raw, dict):
+        return None
+    summary = cards.clean(raw.get('summary'))
+    queried_at = cards.clean(raw.get('queried_at'))
+    raw_buyer_count = raw.get('buyer_count')
+    items = []
+    buyer_seen = 0
+    for it in (raw.get('items') or [])[:5]:
+        if not isinstance(it, dict):
+            continue
+        st = cards.clean(it.get('source_type')).upper()
+        if st not in ('BUYER_REVIEW', 'TESTER_FEEDBACK'):
+            continue
+        content = cards.clean(it.get('content'))
+        if not content:
+            continue
+        if st == 'BUYER_REVIEW':
+            buyer_seen += 1
+        r_raw = cards.clean(it.get('rating')).upper()
+        items.append({
+            'source_type': st,
+            'rating': _RATING_LABELS.get(r_raw) or _RATING_LABELS.get(cards.clean(it.get('rating'))) or '',
+            'sku_spec': cards.clean(it.get('sku_spec')),
+            'published_at': cards.clean(it.get('published_at'))[:10],
+            'content': content,
+            'organizer': cards.clean(it.get('organizer')),
+            'benefit_disclosure': cards.clean(it.get('benefit_disclosure')),
+        })
+    buyer_count = raw_buyer_count if isinstance(raw_buyer_count, int) and not isinstance(raw_buyer_count, bool) and raw_buyer_count > 0 else buyer_seen
+    if not summary and not items:
+        return None
+    return {
+        'summary': summary,
+        'queried_at': queried_at,
+        'buyer_count': buyer_count,
+        'items': items,
+    }
+
+
 def render_detail(model, fmt='md', host_profile=None, budget=None):
     if not isinstance(model, dict) or not cards.clean(model.get('title')):
         return 'completed', 0, '', ''
@@ -306,6 +364,7 @@ def render_detail(model, fmt='md', host_profile=None, budget=None):
     samples = cards._normalize_price_samples(model.get('price_samples'))
     brand = cards._normalize_brand_profile(model.get('brand'))
     evidences = cards._normalize_regulatory_evidence(model.get('regulatory_evidence'))
+    reviews = _normalize_detail_reviews(model.get('reviews'))
     citations = cards._normalize_citations(model.get('citations'))
     full_params = [
         (cards.clean(p.get('label')), cards.clean(p.get('value')))
@@ -358,6 +417,23 @@ def render_detail(model, fmt='md', host_profile=None, budget=None):
             url = _safe_https(ev.get('public_url'))
             link = (' · [公开查询](%s)' % url.replace('(', '%28').replace(')', '%29')) if url else ''
             md_lines.append('- %s：%s%s%s' % (ev['publisher'], ev['summary'], rec, link))
+        md_lines.append('')
+    if reviews:
+        hdr_cnt = ('（站内已购评价 %d 条）' % reviews['buyer_count']) if reviews.get('buyer_count') else ''
+        md_lines.append('**六、全网口碑调研与精选评价%s**' % hdr_cnt)
+        if reviews.get('summary'):
+            q_dt = ('（%s 查询）' % reviews['queried_at']) if reviews.get('queried_at') else ''
+            md_lines.append('> **口碑调研总结%s**：%s' % (q_dt, reviews['summary']))
+        for rv in reviews.get('items') or []:
+            role = '受邀体验反馈' if rv['source_type'] == 'TESTER_FEEDBACK' else '已购用户'
+            meta_parts = [p for p in (rv.get('rating'), ('已购：' + rv['sku_spec']) if rv.get('sku_spec') else '', rv.get('published_at')) if p]
+            meta_str = ('（%s）' % ' · '.join(meta_parts)) if meta_parts else ''
+            disc = ''
+            if rv['source_type'] == 'TESTER_FEEDBACK':
+                d_parts = [p for p in (('组织方：' + rv['organizer']) if rv.get('organizer') else '', rv.get('benefit_disclosure')) if p]
+                if d_parts:
+                    disc = ' *[%s]*' % '，'.join(d_parts)
+            md_lines.append('- **%s**%s：%s%s' % (role, meta_str, rv['content'], disc))
         md_lines.append('')
     cite_md = render_citations_md(citations)
     if cite_md:
@@ -547,12 +623,58 @@ def render_detail(model, fmt='md', host_profile=None, budget=None):
             e_rows.append('<li><strong>%s</strong>：%s%s</li>' % (html.escape(ev['publisher']), _escape_with_cite_html(ev['summary']), link))
         ev_sec = '<section class="fcard-sec"><div class="fcard-sec-hd"><h4>监管与官方证据</h4><span>官方备案核验</span></div><ol class="fcard-ref-list">%s</ol></section>' % ''.join(e_rows)
 
+    rev_sec = ''
+    if reviews:
+        rev_blocks = []
+        if reviews.get('summary'):
+            q_note = ('（%s 查询）' % html.escape(reviews['queried_at'])) if reviews.get('queried_at') else ''
+            rev_blocks.append(
+                '<div class="fcard-rev-summary"><strong>全网口碑调研总结%s：</strong>%s</div>'
+                % (q_note, _escape_with_cite_html(reviews['summary']))
+            )
+        for rv in reviews.get('items') or []:
+            is_tester = (rv['source_type'] == 'TESTER_FEEDBACK')
+            badge_cls = 'fcard-rev-badge' if is_tester else 'fcard-rev-badge is-buyer'
+            role_txt = '受邀体验反馈' if is_tester else '已购用户'
+            left_parts = ['<span class="%s">%s</span>' % (badge_cls, role_txt)]
+            if rv.get('rating'):
+                left_parts.append('<strong>%s</strong>' % html.escape(rv['rating']))
+            right_parts = []
+            if rv.get('sku_spec'):
+                right_parts.append('已购：%s' % html.escape(rv['sku_spec']))
+            if rv.get('published_at'):
+                right_parts.append(html.escape(rv['published_at']))
+            disc_html = ''
+            if is_tester:
+                d_parts = []
+                if rv.get('organizer'):
+                    d_parts.append('组织方：' + html.escape(rv['organizer']))
+                if rv.get('benefit_disclosure'):
+                    d_parts.append('披露：' + html.escape(rv['benefit_disclosure']))
+                if d_parts:
+                    disc_html = '<div class="fcard-rev-disc">%s</div>' % ' · '.join(d_parts)
+            rev_blocks.append(
+                '<div class="fcard-rev-item">'
+                '<div class="fcard-rev-head">'
+                '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">%s</div>'
+                '<span class="fcard-rev-meta">%s</span>'
+                '</div>'
+                '<div class="fcard-rev-body">%s</div>%s</div>'
+                % (''.join(left_parts), ' · '.join(right_parts), _escape_with_cite_html(rv['content']), disc_html)
+            )
+        hd_right = ('站内已购评价 %d 条' % reviews['buyer_count']) if reviews.get('buyer_count') else '真实核验与综合总结'
+        rev_sec = (
+            '<section class="fcard-sec">'
+            '<div class="fcard-sec-hd"><h4>全网口碑调研与精选评价</h4><span>%s</span></div>'
+            '%s</section>' % (hd_right, ''.join(rev_blocks))
+        )
+
     fragment = (
         FCARD_P3_CSS
         + '<div class="fcard-root"><article class="fcard-detail-card">'
         + ('<div class="fcard-top-row">%s</div>' % ''.join(top_badges))
         + hero_html + head_row_html + reason_box_html + depuff_html + sku_html
-        + trust_sec + cmp_sec + brand_sec + param_sec + ev_sec + render_citations_html(citations)
+        + trust_sec + cmp_sec + brand_sec + param_sec + rev_sec + ev_sec + render_citations_html(citations)
         + '</article></div>'
     )
     html_out = commerce_ui.html_page(fragment, '单品详情 · ' + title) if fmt == 'html' else fragment

@@ -637,6 +637,60 @@ class M2M3StaticCardsAndMatrixTests(unittest.TestCase):
         self.assertIn('营业执照已核验（91330108**********）', md_verified)
         self.assertIn('营业执照已核验（91330108**********）', html_verified)
 
+    def test_detail_reviews_section_and_empty_hide(self):
+        st, cnt, md_with_rev, html_with_rev = p3_cards.render_detail(
+            {
+                'goods_id': '2092447350892433409',
+                'title': '理皙焕亮紧塑弹润面膜',
+                'reviews': {
+                    'summary': '干敏皮厚敷温和，混油皮需先擦洗再冲水 [1]。',
+                    'queried_at': '2026-12-17',
+                    'buyer_count': 1,
+                    'items': [
+                        {
+                            'source_type': 'BUYER_REVIEW',
+                            'rating': 'GOOD',
+                            'sku_spec': '110g/盒',
+                            'published_at': '2026-12-10',
+                            'content': '换季起皮厚敷十五分钟很舒服，不刺激。',
+                        },
+                        {
+                            'source_type': 'TESTER_FEEDBACK',
+                            'sku_spec': '100g',
+                            'published_at': '2026-11-10',
+                            'content': '乳霜质地延展性好，干皮更合适。',
+                            'organizer': '筛选算法（北京）科技有限公司',
+                            'benefit_disclosure': '无现金报酬',
+                        },
+                    ],
+                },
+            },
+            'html',
+            host_profile={'cards': 'required', 'images': 'remote'},
+        )
+        self.assertEqual((st, cnt), ('completed', 1))
+        for out in (md_with_rev, html_with_rev):
+            self.assertIn('全网口碑调研与精选评价', out)
+            self.assertIn('干敏皮厚敷温和', out)
+            self.assertIn('已购用户', out)
+            self.assertIn('换季起皮厚敷十五分钟很舒服', out)
+            self.assertIn('受邀体验反馈', out)
+            self.assertIn('筛选算法（北京）科技有限公司', out)
+            self.assertIn('无现金报酬', out)
+            self.assertNotIn('好评率', out)
+
+        _, _, md_empty, html_empty = p3_cards.render_detail(
+            {
+                'goods_id': '2066035198387003393',
+                'title': '科薇嫚安肌舒润精华面膜',
+                'reviews': {},
+            },
+            'html',
+            host_profile={'cards': 'required', 'images': 'remote'},
+        )
+        self.assertNotIn('全网口碑调研与精选评价', md_empty)
+        self.assertNotIn('全网口碑调研与精选评价', html_empty)
+
 
 if __name__ == '__main__':
     unittest.main()
