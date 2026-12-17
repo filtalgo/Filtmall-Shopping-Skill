@@ -337,6 +337,7 @@ def _normalize_detail_reviews(raw):
         r_raw = cards.clean(it.get('rating')).upper()
         items.append({
             'source_type': st,
+            'author_masked': cards.clean(it.get('author_masked') or it.get('author')),
             'rating': _RATING_LABELS.get(r_raw) or _RATING_LABELS.get(cards.clean(it.get('rating'))) or '',
             'sku_spec': cards.clean(it.get('sku_spec')),
             'published_at': cards.clean(it.get('published_at'))[:10],
@@ -384,8 +385,18 @@ def render_detail(model, fmt='md', host_profile=None, budget=None):
     ship_text = sg.get('shipping_promise') or '暂未公示'
     auths = [a['brand_name'] for a in (trust.get('brand_authorizations') or []) if a.get('status') == 'APPROVED']
 
+    _CN_NUMS = ('一', '二', '三', '四', '五', '六')
+    sec_idx = 0
+
+    def _next_sec_heading(heading_text):
+        nonlocal sec_idx
+        num = _CN_NUMS[sec_idx] if sec_idx < len(_CN_NUMS) else str(sec_idx + 1)
+        sec_idx += 1
+        return '#### %s、%s' % (num, heading_text)
+
     md_lines = ['### 单品详情 · %s' % title, '']
-    md_lines.append('**一、店铺资质与服务保障**')
+    md_lines.append(_next_sec_heading('店铺资质与服务保障'))
+    md_lines.append('')
     md_lines.append('- 店铺：%s ｜ %s' % (store_name, lic_text) if lic_text else '- 店铺：%s' % store_name)
     if auths:
         md_lines.append('- 店铺生效品牌授权：%s' % '、'.join(auths[:6]))
@@ -394,24 +405,28 @@ def render_detail(model, fmt='md', host_profile=None, budget=None):
         md_lines.append('- 运费规则：%s' % sg['freight_responsibility'])
     md_lines.append('')
     if samples:
-        md_lines.append('**二、多平台比价参考**')
+        md_lines.append(_next_sec_heading('多平台比价参考'))
+        md_lines.append('')
         for s in samples:
             md_lines.append('- ' + cards._format_price_sample_p3(s))
         md_lines.append('')
     if full_params:
-        md_lines.append('**三、完整商品参数**')
+        md_lines.append(_next_sec_heading('完整商品参数'))
+        md_lines.append('')
         for label, value in full_params[:20]:
             md_lines.append('- %s：%s' % (label, value))
         md_lines.append('')
     if brand:
-        md_lines.append('**四、品牌背景与资质（%s）**' % (brand.get('brand_name') or '品牌'))
+        md_lines.append(_next_sec_heading('品牌背景与资质（%s）' % (brand.get('brand_name') or '品牌')))
+        md_lines.append('')
         if brand.get('summary'):
             md_lines.append(brand['summary'])
         for q in brand.get('qualifications') or []:
             md_lines.append('- %s' % q)
         md_lines.append('')
     if evidences:
-        md_lines.append('**五、监管与官方证据**')
+        md_lines.append(_next_sec_heading('监管与官方证据'))
+        md_lines.append('')
         for ev in evidences:
             rec = ('（编号：%s）' % ev['record_id']) if ev.get('record_id') else ''
             url = _safe_https(ev.get('public_url'))
@@ -420,16 +435,27 @@ def render_detail(model, fmt='md', host_profile=None, budget=None):
         md_lines.append('')
     if reviews:
         hdr_cnt = ('（站内已购评价 %d 条）' % reviews['buyer_count']) if reviews.get('buyer_count') else ''
-        md_lines.append('**六、全网口碑调研与精选评价%s**' % hdr_cnt)
+        md_lines.append(_next_sec_heading('全网口碑调研与精选真实评价%s' % hdr_cnt))
+        md_lines.append('')
         if reviews.get('summary'):
-            q_dt = ('（%s 查询）' % reviews['queried_at']) if reviews.get('queried_at') else ''
-            md_lines.append('> **口碑调研总结%s**：%s' % (q_dt, reviews['summary']))
+            q_dt = (
+                '（%s 查询）' % reviews['queried_at']
+                if reviews.get('queried_at') and reviews['queried_at'] not in reviews['summary']
+                else ''
+            )
+            md_lines.append('> **口碑调研总结**：%s%s' % (reviews['summary'], q_dt))
+            md_lines.append('')
         for rv in reviews.get('items') or []:
-            role = '受邀体验反馈' if rv['source_type'] == 'TESTER_FEEDBACK' else '已购用户'
-            meta_parts = [p for p in (rv.get('rating'), ('已购：' + rv['sku_spec']) if rv.get('sku_spec') else '', rv.get('published_at')) if p]
+            is_tester = (rv['source_type'] == 'TESTER_FEEDBACK')
+            role = rv.get('author_masked') or ('受邀体验反馈' if is_tester else '已购用户')
+            spec_str = (
+                ('规格：' if is_tester else '已购：') + rv['sku_spec']
+                if rv.get('sku_spec') else ''
+            )
+            meta_parts = [p for p in (rv.get('rating'), spec_str, rv.get('published_at')) if p]
             meta_str = ('（%s）' % ' · '.join(meta_parts)) if meta_parts else ''
             disc = ''
-            if rv['source_type'] == 'TESTER_FEEDBACK':
+            if is_tester:
                 d_parts = [p for p in (('组织方：' + rv['organizer']) if rv.get('organizer') else '', rv.get('benefit_disclosure')) if p]
                 if d_parts:
                     disc = ' *[%s]*' % '，'.join(d_parts)
@@ -641,7 +667,7 @@ def render_detail(model, fmt='md', host_profile=None, budget=None):
                 left_parts.append('<strong>%s</strong>' % html.escape(rv['rating']))
             right_parts = []
             if rv.get('sku_spec'):
-                right_parts.append('已购：%s' % html.escape(rv['sku_spec']))
+                right_parts.append('%s：%s' % ('规格' if is_tester else '已购', html.escape(rv['sku_spec'])))
             if rv.get('published_at'):
                 right_parts.append(html.escape(rv['published_at']))
             disc_html = ''
@@ -665,7 +691,7 @@ def render_detail(model, fmt='md', host_profile=None, budget=None):
         hd_right = ('站内已购评价 %d 条' % reviews['buyer_count']) if reviews.get('buyer_count') else '真实核验与综合总结'
         rev_sec = (
             '<section class="fcard-sec">'
-            '<div class="fcard-sec-hd"><h4>全网口碑调研与精选评价</h4><span>%s</span></div>'
+            '<div class="fcard-sec-hd"><h4>全网口碑调研与精选真实评价</h4><span>%s</span></div>'
             '%s</section>' % (hd_right, ''.join(rev_blocks))
         )
 

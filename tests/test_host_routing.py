@@ -220,7 +220,7 @@ def _p3_product_result(same_spec_second=False, include_legacy_text=False):
 
 class M1P3PresentationTests(unittest.TestCase):
     def test_version_and_six_hosts_with_qoder(self):
-        self.assertEqual(service.skill_version(), '3.0.1')
+        self.assertEqual(service.skill_version(), '3.0.2')
         self.assertEqual(len(hosts.HOSTS), 6)
         self.assertEqual(hosts.normalize('Qoder'), 'qoder')
         self.assertEqual(
@@ -649,6 +649,7 @@ class M2M3StaticCardsAndMatrixTests(unittest.TestCase):
                     'items': [
                         {
                             'source_type': 'BUYER_REVIEW',
+                            'author_masked': '苏***4',
                             'rating': 'GOOD',
                             'sku_spec': '110g/盒',
                             'published_at': '2026-12-10',
@@ -669,10 +670,14 @@ class M2M3StaticCardsAndMatrixTests(unittest.TestCase):
             host_profile={'cards': 'required', 'images': 'remote'},
         )
         self.assertEqual((st, cnt), ('completed', 1))
+        self.assertIn('#### 二、全网口碑调研与精选真实评价（站内已购评价 1 条）\n\n> **口碑调研总结**：干敏皮厚敷温和', md_with_rev)
+        self.assertIn('- **苏***4**（好评 · 已购：110g/盒 · 2026-12-10）：换季起皮厚敷十五分钟很舒服，不刺激。', md_with_rev)
+        self.assertIn('- **受邀体验反馈**（规格：100g · 2026-11-10）：乳霜质地延展性好，干皮更合适。 *[组织方：筛选算法（北京）科技有限公司，无现金报酬]*', md_with_rev)
         for out in (md_with_rev, html_with_rev):
-            self.assertIn('全网口碑调研与精选评价', out)
+            self.assertIn('全网口碑调研与精选真实评价', out)
             self.assertIn('干敏皮厚敷温和', out)
-            self.assertIn('已购用户', out)
+            self.assertIn('已购：110g/盒', out)
+            self.assertIn('规格：100g', out)
             self.assertIn('换季起皮厚敷十五分钟很舒服', out)
             self.assertIn('受邀体验反馈', out)
             self.assertIn('筛选算法（北京）科技有限公司', out)
@@ -688,8 +693,8 @@ class M2M3StaticCardsAndMatrixTests(unittest.TestCase):
             'html',
             host_profile={'cards': 'required', 'images': 'remote'},
         )
-        self.assertNotIn('全网口碑调研与精选评价', md_empty)
-        self.assertNotIn('全网口碑调研与精选评价', html_empty)
+        self.assertNotIn('全网口碑调研与精选真实评价', md_empty)
+        self.assertNotIn('全网口碑调研与精选真实评价', html_empty)
 
 
 if __name__ == '__main__':
