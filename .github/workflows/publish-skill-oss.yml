@@ -1,0 +1,93 @@
+name: Publish Skill Package to OSS
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "指定版本号（如 v2.5.5 或 3.0.2）"
+        required: true
+        type: string
+      verify_public:
+        description: "上传后立即核对 www.filtalgo.com/downloads/latest.json（首次补传旧包先取消勾选）"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-skill-oss
+  cancel-in-progress: false
+
+jobs:
+  publish-oss:
+    if: ${{ github.event_name == 'workflow_dispatch' || (!github.event.release.draft && !github.event.release.prerelease) }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve release tag and version
+        id: meta
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          raw="${RELEASE_TAG:-${INPUT_VERSION:-$REF_NAME}}"
+          clean="${raw#v}"
+          if [[ ! "$clean" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid semantic version: '$raw' (expected X.Y.Z or vX.Y.Z)"
+            exit 1
+          fi
+          echo "version=$clean" >> "$GITHUB_OUTPUT"
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            echo "source_dir=release-src" >> "$GITHUB_OUTPUT"
+          else
+            echo "source_dir=." >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout release source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run unit tests
+        run: python3 -m unittest tests/test_publish_skill_oss.py tests/test_package_budget.py
+
+      - name: Checkout target tag for backfill
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v${{ steps.meta.outputs.version }}
+          path: release-src
+
+      - name: Package and publish skill archive to OSS
+        env:
+          SKILL_OSS_BUCKET: ${{ secrets.SKILL_OSS_BUCKET }}
+          SKILL_OSS_REGION: ${{ secrets.SKILL_OSS_REGION }}
+          SKILL_OSS_ENDPOINT: ${{ secrets.SKILL_OSS_ENDPOINT }}
+          SKILL_OSS_PREFIX: ${{ secrets.SKILL_OSS_PREFIX }}
+          SKILL_OSS_ACCESS_KEY_ID: ${{ secrets.SKILL_OSS_ACCESS_KEY_ID }}
+          SKILL_OSS_SECRET_ACCESS_KEY: ${{ secrets.SKILL_OSS_SECRET_ACCESS_KEY }}
+          SKILL_OSS_FORCE_PATH_STYLE: ${{ vars.SKILL_OSS_FORCE_PATH_STYLE || 'false' }}
+          SKILL_OSS_BUCKET_DOMAIN: ${{ vars.SKILL_OSS_BUCKET_DOMAIN || 'false' }}
+          SKILL_SOURCE_DIR: ${{ steps.meta.outputs.source_dir }}
+          SKILL_VERSION: ${{ steps.meta.outputs.version }}
+          EVENT_NAME: ${{ github.event_name }}
+          VERIFY_PUBLIC: ${{ inputs.verify_public }}
+        run: |
+          extra_args=()
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$VERIFY_PUBLIC" == "false" ]]; then
+            extra_args+=(--skip-verify-public)
+          fi
+          python3 tooling/publish_skill_oss.py \
+            --source-dir "$SKILL_SOURCE_DIR" \
+            --version "$SKILL_VERSION" \
+            --output-dir "$RUNNER_TEMP/skill-dist" \
+            "${extra_args[@]}"
