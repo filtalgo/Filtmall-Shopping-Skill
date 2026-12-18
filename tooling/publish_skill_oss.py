@@ -13,6 +13,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 import zipfile
@@ -39,6 +40,8 @@ EXCLUDED_FILE_NAMES = {".DS_Store"}
 EXCLUDED_SUFFIXES = (".pyc", ".pyo")
 FIXED_ZIP_DT = (2026, 1, 1, 0, 0, 0)
 DEFAULT_PUBLIC_BASE_URL = "https://www.filtalgo.com"
+REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+DEFAULT_GITHUB_API_BASE = "https://api.github.com"
 
 
 def normalize_version(raw: str) -> str:
@@ -155,6 +158,92 @@ def parse_http_origin(raw: str, label: str) -> tuple[str, str, int | None]:
     ):
         raise ValueError(f"{label} must be an HTTP(S) origin")
     return url.scheme, url.hostname, url.port
+
+
+def fetch_latest_github_release(
+    repo: str,
+    *,
+    token: str | None = None,
+    exclude_tag: str | None = None,
+    api_base: str = DEFAULT_GITHUB_API_BASE,
+    max_attempts: int = 3,
+    retry_delay: float = 2.0,
+) -> tuple[str, str]:
+    if not isinstance(repo, str) or not REPO_RE.fullmatch(repo.strip()):
+        raise ValueError(f"invalid GitHub repository: {repo!r}")
+    if max_attempts < 1:
+        raise ValueError("max_attempts must be >= 1")
+    clean_repo = repo.strip()
+    parse_http_origin(api_base, "GITHUB_API_URL")
+    url = f"{api_base.rstrip('/')}/repos/{clean_repo}/releases/latest"
+
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "Filtmall-Skill-Publish/1.0",
+    }
+    if token and token.strip():
+        headers["Authorization"] = f"Bearer {token.strip()}"
+
+    clean_exclude = exclude_tag.strip() if isinstance(exclude_tag, str) and exclude_tag.strip() else None
+
+    for attempt in range(1, max_attempts + 1):
+        req = urllib.request.Request(url, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                raise RuntimeError(
+                    "no published non-prerelease GitHub release found (HTTP 404); refusing to modify OSS"
+                ) from exc
+            raise RuntimeError(f"GET {url} failed with HTTP {exc.code}") from exc
+        except (urllib.error.URLError, json.JSONDecodeError, UnicodeDecodeError, OSError) as exc:
+            raise RuntimeError(f"failed to fetch {url}: {exc}") from exc
+
+        if not isinstance(data, dict):
+            raise RuntimeError(f"unexpected GitHub release payload type from {url}")
+        if data.get("draft") or data.get("prerelease"):
+            raise RuntimeError("GitHub releases/latest returned a draft or prerelease; refusing to modify OSS")
+
+        tag_name = str(data.get("tag_name") or "").strip()
+        if clean_exclude and tag_name == clean_exclude:
+            if attempt < max_attempts:
+                time.sleep(retry_delay)
+                continue
+            raise RuntimeError(
+                f"GitHub releases/latest still points to removed/excluded tag {tag_name!r} after {max_attempts} attempts"
+            )
+
+        version = normalize_version(tag_name)
+        return tag_name, version
+
+    raise RuntimeError("failed to resolve latest GitHub release")
+
+
+def read_remote_manifest(cfg: dict[str, object], manifest_key: str) -> dict[str, object] | None:
+    origin, req_path, headers = build_s3_request_plan(
+        method="GET",
+        bucket=str(cfg["bucket"]),
+        object_key=manifest_key,
+        endpoint=str(cfg["endpoint"]),
+        region=str(cfg["region"]),
+        access_key_id=str(cfg["access_key_id"]),
+        secret_access_key=str(cfg["secret_access_key"]),
+        force_path_style=bool(cfg["force_path_style"]),
+        bucket_domain=bool(cfg["bucket_domain"]),
+    )
+    status, _, body = send_s3_request(origin, "GET", req_path, headers)
+    if status == 404:
+        return None
+    if not 200 <= status < 300:
+        raise RuntimeError(f"GET {manifest_key} failed with HTTP {status}")
+    try:
+        parsed = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"GET {manifest_key} returned invalid JSON: {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise RuntimeError(f"GET {manifest_key} returned non-object JSON")
+    return parsed
 
 
 def build_s3_request_plan(
@@ -336,6 +425,7 @@ def publish(
     output_dir: Path,
     dry_run: bool = False,
     skip_verify_public: bool = False,
+    skip_if_current: bool = False,
     public_base_url: str = DEFAULT_PUBLIC_BASE_URL,
 ) -> dict[str, object]:
     norm_version = normalize_version(version)
@@ -417,6 +507,36 @@ def publish(
         if not existing_object_matches(head_headers, zip_sha, zip_md5_hex):
             raise RuntimeError(f"{zip_key} already exists with a different checksum; refusing to overwrite")
         result["archiveAction"] = "reused_idempotent"
+        if skip_if_current:
+            remote_manifest = read_remote_manifest(cfg, manifest_key)
+            manifest_matches = (
+                remote_manifest is not None
+                and remote_manifest.get("version") == norm_version
+                and remote_manifest.get("sha256") == zip_sha
+                and remote_manifest.get("filename") == zip_filename
+                and remote_manifest.get("url") == manifest["url"]
+                and remote_manifest.get("sizeBytes") == manifest["sizeBytes"]
+            )
+            if manifest_matches:
+                origin, req_path, headers = build_s3_request_plan(
+                    method="HEAD",
+                    bucket=bucket,
+                    object_key=latest_zip_key,
+                    endpoint=endpoint,
+                    region=region,
+                    access_key_id=access_key_id,
+                    secret_access_key=secret_access_key,
+                    force_path_style=force_path_style,
+                    bucket_domain=bucket_domain,
+                )
+                latest_status, latest_headers, _ = send_s3_request(origin, "HEAD", req_path, headers)
+                if 200 <= latest_status < 300 and existing_object_matches(latest_headers, zip_sha, zip_md5_hex):
+                    result["skipped"] = True
+                    result["reason"] = "already_current"
+                    result["uploaded"] = False
+                    return result
+                if latest_status != 404 and not (200 <= latest_status < 300):
+                    raise RuntimeError(f"HEAD {latest_zip_key} failed with HTTP {latest_status}")
     else:
         raise RuntimeError(f"HEAD {zip_key} failed with HTTP {head_status}")
 
@@ -469,6 +589,8 @@ def publish(
         raise RuntimeError(f"CopyObject {latest_zip_key} failed with HTTP {copy_status}")
 
     result["uploaded"] = True
+    if skip_if_current:
+        result["skipped"] = False
     if not skip_verify_public:
         verify_public_endpoint(public_base_url, norm_version, zip_sha)
         result["publicVerified"] = True
@@ -477,21 +599,50 @@ def publish(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--version", required=True, help="Release version (X.Y.Z or vX.Y.Z)")
+    parser.add_argument("--version", required=False, default=None, help="Release version (X.Y.Z or vX.Y.Z)")
     parser.add_argument("--source-dir", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--output-dir", type=Path, default=Path("."))
     parser.add_argument("--dry-run", action="store_true", help="Package locally without uploading to OSS")
     parser.add_argument("--skip-verify-public", action="store_true", help="Skip post-upload public website verification")
+    parser.add_argument(
+        "--skip-if-current",
+        action="store_true",
+        help="Skip updating latest.json and latest.zip when remote OSS already matches target version and checksum",
+    )
     parser.add_argument("--public-base-url", default=DEFAULT_PUBLIC_BASE_URL)
+    parser.add_argument(
+        "--resolve-github-latest",
+        default=None,
+        help="Resolve latest formal GitHub release (owner/repo) as JSON and exit",
+    )
+    parser.add_argument(
+        "--exclude-tag",
+        default=None,
+        help="Exclude tag when resolving latest GitHub release",
+    )
     args = parser.parse_args(argv)
 
     try:
+        if args.resolve_github_latest:
+            token = (os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "").strip() or None
+            tag, version = fetch_latest_github_release(
+                args.resolve_github_latest,
+                token=token,
+                exclude_tag=args.exclude_tag,
+            )
+            print(json.dumps({"tag": tag, "version": version}, ensure_ascii=False))
+            return 0
+
+        if not args.version:
+            parser.error("--version is required unless --resolve-github-latest is specified")
+
         output = publish(
             source_dir=args.source_dir,
             version=args.version,
             output_dir=args.output_dir,
             dry_run=args.dry_run,
             skip_verify_public=args.skip_verify_public,
+            skip_if_current=args.skip_if_current,
             public_base_url=args.public_base_url,
         )
         print(json.dumps(output, ensure_ascii=False, indent=2))
