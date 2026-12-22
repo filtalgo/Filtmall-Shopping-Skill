@@ -139,6 +139,19 @@ class DisplayMarkdownTests(unittest.TestCase):
             self.assertEqual(empty_out['card_count'], 0)
             self.assertNotIn('玻尿酸补水面膜', empty_out['display_content'])
 
+    def test_only_standalone_zero_counts_hide_published_cards(self):
+        for answer, count in [('找到10款商品', 10), ('找到 20 件商品', 20), ('找到0款商品', 0)]:
+            with self.subTest(answer=answer):
+                # 即使本轮带有商品卡，明确的零结果答复也应隐藏它。
+                docs = [
+                    card_doc(f'G{i}', f'补水面膜{i}', rank=i, sku_id=f'S{i}')
+                    for i in range(1, max(count, 1) + 1)
+                ]
+                result = {'answer': {'value': {'content': answer}}, 'context_documents': docs}
+                rendered = service.render(result, 'md', 0)
+                self.assertEqual(rendered['card_count'], count)
+                self.assertEqual(len(rendered.get('product_links', [])), count)
+
     def test_missing_price_spec_and_link_are_explicit_without_fabrication(self):
         result = {
             'context_documents': [
