@@ -2,6 +2,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
@@ -220,7 +221,7 @@ def _p3_product_result(same_spec_second=False, include_legacy_text=False):
 
 class M1P3PresentationTests(unittest.TestCase):
     def test_version_and_six_hosts_with_qoder(self):
-        self.assertEqual(service.skill_version(), '3.0.2')
+        self.assertEqual(service.skill_version(), '3.0.3')
         self.assertEqual(len(hosts.HOSTS), 6)
         self.assertEqual(hosts.normalize('Qoder'), 'qoder')
         self.assertEqual(
@@ -281,7 +282,7 @@ class M1P3PresentationTests(unittest.TestCase):
         md = cards.render_markdown_p3(items, host_profile={'images': 'remote'})
         self.assertIn('**匹配 92%**（✓ 敏感肌友好 · ✓ 药监备案）', md)
         self.assertIn('天猫 ¥68（**省 ¥22** [来源](https://detail.tmall.com/item.htm?id=123)）', md)
-        self.assertIn('京东 10片装 ¥129（规格不同不标立省）', md)
+        self.assertIn('京东 10片装 ¥129（折合 ¥12.90/片 · 规格不同按单位价对比）', md)
         self.assertNotIn('省 ¥83', md)
         self.assertNotIn('javascript:', md)
 
@@ -695,6 +696,112 @@ class M2M3StaticCardsAndMatrixTests(unittest.TestCase):
         )
         self.assertNotIn('全网口碑调研与精选真实评价', md_empty)
         self.assertNotIn('全网口碑调研与精选真实评价', html_empty)
+
+    def test_v302_skill_fixes_expired_unit_price_order_freight_fold_and_onboarding(self):
+        # TC15-01: expired comparison samples filtered out
+        expired_items = cards._normalize_price_samples([
+            {
+                'platform_name': '京东',
+                'comparison_price': '99.00',
+                'same_spec': True,
+                'saving_amount': '40.00',
+                'saving_rate': '40',
+                'compared_at': '2024-01-01',
+                'expired': True,
+                'status': 'expired',
+            }
+        ])
+        self.assertEqual(expired_items, [])
+
+        # TC72-02: cross-spec unit price computed without saving amount
+        cross = cards._normalize_price_samples([
+            {
+                'platform_name': '淘宝',
+                'comparison_price': '89.00',
+                'same_spec': False,
+                'ext_spec_text': '500g/袋',
+                'saving_amount': '49.10',
+                'saving_rate': '55',
+            }
+        ])
+        self.assertEqual(len(cross), 1)
+        self.assertIsNone(cross[0]['saving_amount'])
+        self.assertEqual(cross[0]['unit_price'], '折合 ¥17.80/100g')
+        md_cross = cards._format_price_sample_p3(cross[0])
+        self.assertIn('折合 ¥17.80/100g', md_cross)
+        self.assertIn('规格不同按单位价对比', md_cross)
+        self.assertNotIn('立省', md_cross)
+        self.assertNotIn('49.10', md_cross)
+
+        # TC74-01 & TC74-02: detail MD section order and freight_insurance == NONE
+        _, _, d_md, d_html = p3_cards.render_detail(
+            {
+                'goods_id': 'G-7402',
+                'title': '测试详情商品',
+                'price': '58.00',
+                'trust': {
+                    'store_name': '测试店',
+                    'license_verified': True,
+                    'service_guarantees': {
+                        'return_status': 'SUPPORTED',
+                        'freight_insurance': 'NONE',
+                        'freight_responsibility': '',
+                        'shipping_promise': '48小时内发货',
+                    },
+                },
+                'brand': {'brand_name': '测试品牌', 'summary': '品牌说明'},
+                'full_params': [{'label': '保质期', 'value': '24个月'}],
+            },
+            'html',
+            host_profile={'cards': 'required', 'images': 'remote'},
+        )
+        self.assertLess(d_md.index('品牌背景与资质'), d_md.index('完整商品参数'))
+        self.assertIn('无运费险（非质量问题退货运费自理）', d_md)
+        self.assertIn('无运费险（非质量问题退货运费自理）', d_html)
+
+        # TC75-01: 5 products collapse 4th-5th inside details.fcard-more
+        five_cards = [{'rank': i, 'title': f'商品{i}', 'price': '39.9'} for i in range(1, 6)]
+        w_html = cards.render_widget(five_cards, {'title': '', 'footer': ''}, 'auto', images=False)
+        self.assertIn('<details class="fcard-more">', w_html)
+        self.assertIn('展开其余 2 款商品', w_html)
+
+        # TC71-01: onboarding regex matches longer natural phrasing
+        self.assertRegex('筛电有什么？能帮我买什么、怎么用？', service.ONBOARDING_TEXT_RE)
+
+        # TC76-02: write_outputs appends user-facing notice when presentation_status == failed
+        with tempfile.TemporaryDirectory() as directory:
+            out = {
+                '_format': 'widget',
+                'presentation_status': 'failed',
+                'presentation_errors': ['product_render_failed'],
+                'display_content': '## 推荐结果\n\n商品信息正常保留。',
+                'answer': '正文',
+            }
+            service.write_outputs(out, {'conversation': 'c-fallback'}, directory)
+            saved_md = Path(out['display_file']).read_text(encoding='utf8')
+            self.assertIn('静态预览卡暂未展开，可直接用正文信息和链接操作。', saved_md)
+
+    def test_detail_render_starts_lazy_image_budget_for_https_thumbnail(self):
+        budget = cards.ImageBudget()
+        self.assertIsNone(budget.deadline)
+        with patch.object(cards, 'thumbnail_data', return_value=(b'imgbytes', 'image/png')) as mocked:
+            status, count, d_md, d_html = p3_cards.render_detail(
+                {
+                    'goods_id': 'G-7401-THUMB',
+                    'title': '含主图测试商品',
+                    'price': '49.00',
+                    'thumbnail': 'https://cdn.filtalgo.com/detail-hero.png',
+                },
+                'html',
+                host_profile={'cards': 'required', 'images': 'remote'},
+                budget=budget,
+            )
+        self.assertEqual(status, 'completed')
+        self.assertEqual(count, 1)
+        self.assertIsNotNone(budget.deadline)
+        mocked.assert_called_once()
+        self.assertIn('含主图测试商品', d_md)
+        self.assertIn('data:image/png;base64,', d_html)
 
 
 if __name__ == '__main__':

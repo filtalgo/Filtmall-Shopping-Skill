@@ -125,4 +125,25 @@ class CustomerService(unittest.TestCase):
             self.assertFalse(cards.validate(v))
         self.assertFalse(cards.safe_url('https://faß.de/chat', ['https://fass.de']))
 
+    def test_unavailable_dedup_and_fallback_detail_link(self):
+        q = dict(scene='product', store_id='S1', goods_id='G-999', sku_id='SKU-1', order_sn=None, after_sale_sn=None)
+        u1 = dict(status='unavailable', query=q, fetched_at=None, reason='query_failed', entry=None)
+        u2 = copy.deepcopy(u1)
+        status, count, html_out = cards.render([u1, u2], 'widget')
+        self.assertEqual((status, count), ('unavailable', 0))
+        self.assertEqual(html_out.count('客服入口暂不可用'), 1)
+        self.assertIn('前往商品详情页联系商家', html_out)
+        self.assertIn('/pages/goods/product/detail?goodsId=G-999&amp;skuId=SKU-1', html_out)
+
+    def test_order_and_after_sale_sn_masked_in_card(self):
+        v = fixture('order')
+        v['query']['order_sn'] = v['entry']['order_sn'] = 'O202612212135006421047128065'
+        v['query']['after_sale_sn'] = v['entry']['after_sale_sn'] = 'A202612222135305363932729344'
+        _, _, html_out = cards.render([v], 'widget')
+        self.assertNotIn('O202612212135006421047128065', html_out)
+        self.assertNotIn('A202612222135305363932729344', html_out)
+        self.assertIn('O202****8065', html_out)
+        self.assertIn('A202****9344', html_out)
+
+
 if __name__ == '__main__': unittest.main()

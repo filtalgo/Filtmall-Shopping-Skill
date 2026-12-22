@@ -132,12 +132,14 @@ class LogisticsOutputs(unittest.TestCase):
             self.assertEqual((status, count), ('current', 1))
             self.assertIn('完整节点11', content)
 
-    def test_order_and_tracking_identifiers_are_not_treated_as_phone_numbers(self):
+    def test_order_and_tracking_identifiers_are_masked_consistently(self):
         data = snapshot(); data['query']['order_sn'] = 'O13812345678'
         data['packages'][0]['logistics_no'] = '13812345678'
         content = logistics_cards.render([data], 'widget')[2]
-        self.assertIn('O13812345678', content)
-        self.assertIn('13812345678', content)
+        self.assertNotIn('O13812345678', content)
+        self.assertNotIn('13812345678', content)
+        self.assertIn('O138****5678', content)
+        self.assertIn('1381****5678', content)
 
     def test_all_nodes_three_formats_and_private_output_paths(self):
         for fmt in ('widget', 'html', 'md'):
@@ -185,6 +187,19 @@ class LogisticsOutputs(unittest.TestCase):
         data = snapshot(); data['query']['include_traces'] = False
         data['packages'][0].update(trace_status='not_requested', traces=[])
         self.assertIn('本次未查询物流轨迹', logistics_cards.render([data], 'md')[2])
+
+    def test_order_and_tracking_numbers_masked_by_default(self):
+        data = snapshot()
+        data['query']['order_sn'] = 'O202612042128709658525675521'
+        data['packages'][0]['logistics_no'] = 'YT9999000012345'
+        for fmt in ('widget', 'html', 'md'):
+            _, _, content = logistics_cards.render([data], fmt)
+            self.assertNotIn('O202612042128709658525675521', content)
+            self.assertNotIn('YT9999000012345', content)
+            self.assertIn('O202', content)
+            self.assertIn('5521', content)
+            self.assertIn('YT99', content)
+            self.assertIn('2345', content)
 
 
 if __name__ == '__main__': unittest.main()

@@ -164,7 +164,8 @@ def _inline_img_src(url, budget=None):
         return ''
     if clean_url.startswith('data:'):
         return clean_url
-    rem = max(0.0, budget.deadline - time.monotonic()) if budget is not None else 3.0
+    deadline = budget.start() if budget is not None else None
+    rem = max(0.0, deadline - time.monotonic()) if deadline is not None else 3.0
     if rem > 0.2:
         try:
             got = cards.thumbnail_data(clean_url, min(2.5, rem))
@@ -395,26 +396,28 @@ def render_detail(model, fmt='md', host_profile=None, budget=None):
         return '#### %s、%s' % (num, heading_text)
 
     md_lines = ['### 单品详情 · %s' % title, '']
+    freight_rule = sg.get('freight_responsibility') or ''
+    freight_ins = sg.get('freight_insurance')
+    if freight_ins == 'NONE' and '运费险' not in freight_rule:
+        freight_text = '无运费险（非质量问题退货运费自理）' + (('；' + freight_rule) if freight_rule else '')
+    elif freight_ins == 'INCLUDED' and '运费险' not in freight_rule:
+        freight_text = '赠送运费险' + (('；' + freight_rule) if freight_rule else '')
+    else:
+        freight_text = freight_rule
     md_lines.append(_next_sec_heading('店铺资质与服务保障'))
     md_lines.append('')
     md_lines.append('- 店铺：%s ｜ %s' % (store_name, lic_text) if lic_text else '- 店铺：%s' % store_name)
     if auths:
         md_lines.append('- 店铺生效品牌授权：%s' % '、'.join(auths[:6]))
     md_lines.append('- 售后退换：**%s** ｜ 发货承诺：%s' % (ret_text, ship_text))
-    if sg.get('freight_responsibility'):
-        md_lines.append('- 运费规则：%s' % sg['freight_responsibility'])
+    if freight_text:
+        md_lines.append('- 运费规则：%s' % freight_text)
     md_lines.append('')
     if samples:
         md_lines.append(_next_sec_heading('多平台比价参考'))
         md_lines.append('')
         for s in samples:
             md_lines.append('- ' + cards._format_price_sample_p3(s))
-        md_lines.append('')
-    if full_params:
-        md_lines.append(_next_sec_heading('完整商品参数'))
-        md_lines.append('')
-        for label, value in full_params[:20]:
-            md_lines.append('- %s：%s' % (label, value))
         md_lines.append('')
     if brand:
         md_lines.append(_next_sec_heading('品牌背景与资质（%s）' % (brand.get('brand_name') or '品牌')))
@@ -424,14 +427,11 @@ def render_detail(model, fmt='md', host_profile=None, budget=None):
         for q in brand.get('qualifications') or []:
             md_lines.append('- %s' % q)
         md_lines.append('')
-    if evidences:
-        md_lines.append(_next_sec_heading('监管与官方证据'))
+    if full_params:
+        md_lines.append(_next_sec_heading('完整商品参数'))
         md_lines.append('')
-        for ev in evidences:
-            rec = ('（编号：%s）' % ev['record_id']) if ev.get('record_id') else ''
-            url = _safe_https(ev.get('public_url'))
-            link = (' · [公开查询](%s)' % url.replace('(', '%28').replace(')', '%29')) if url else ''
-            md_lines.append('- %s：%s%s%s' % (ev['publisher'], ev['summary'], rec, link))
+        for label, value in full_params[:20]:
+            md_lines.append('- %s：%s' % (label, value))
         md_lines.append('')
     if reviews:
         hdr_cnt = ('（站内已购评价 %d 条）' % reviews['buyer_count']) if reviews.get('buyer_count') else ''
@@ -460,6 +460,15 @@ def render_detail(model, fmt='md', host_profile=None, budget=None):
                 if d_parts:
                     disc = ' *[%s]*' % '，'.join(d_parts)
             md_lines.append('- **%s**%s：%s%s' % (role, meta_str, rv['content'], disc))
+        md_lines.append('')
+    if evidences:
+        md_lines.append(_next_sec_heading('监管与官方证据'))
+        md_lines.append('')
+        for ev in evidences:
+            rec = ('（编号：%s）' % ev['record_id']) if ev.get('record_id') else ''
+            url = _safe_https(ev.get('public_url'))
+            link = (' · [公开查询](%s)' % url.replace('(', '%28').replace(')', '%29')) if url else ''
+            md_lines.append('- %s：%s%s%s' % (ev['publisher'], ev['summary'], rec, link))
         md_lines.append('')
     cite_md = render_citations_md(citations)
     if cite_md:
@@ -566,8 +575,8 @@ def render_detail(model, fmt='md', host_profile=None, budget=None):
         '<div><span>售后退换：</span><strong>%s</strong></div>' % html.escape(ret_text),
         '<div><span>发货承诺：</span>%s</div>' % html.escape(ship_text),
     ]
-    if sg.get('freight_responsibility'):
-        sg_cells.append('<div><span>运费规则：</span>%s</div>' % html.escape(sg['freight_responsibility']))
+    if freight_text:
+        sg_cells.append('<div><span>运费规则：</span>%s</div>' % html.escape(freight_text))
     raw_trust = model.get('trust') if isinstance(model.get('trust'), dict) else {}
     cs_url = _safe_https(
         model.get('customer_service_url') or model.get('im_url')
@@ -596,8 +605,9 @@ def render_detail(model, fmt='md', host_profile=None, budget=None):
                 rows.append('<div class="fcard-cmp-row"><div><strong>%s</strong> · 同规格 ¥%s%s</div>%s</div>' % (html.escape(s['platform_name']), html.escape(s['comparison_price']), save, src_a))
             else:
                 ext = html.escape(s.get('ext_spec_text') or '异规格')
-                rows.append('<div class="fcard-cmp-row"><div><strong>%s</strong> · %s ¥%s · <span class="fcard-unit-cmp-tag">规格不同不标立省</span></div>%s</div>' % (html.escape(s['platform_name']), ext, html.escape(s['comparison_price']), src_a))
-        cmp_sec = '<section class="fcard-sec"><div class="fcard-sec-hd"><h4>多平台同规格比价清单</h4><span>仅同规格标立省</span></div>%s</section>' % ''.join(rows)
+                unit_part = (' · <span class="fcard-unit">%s</span>' % html.escape(s['unit_price'])) if s.get('unit_price') else ''
+                rows.append('<div class="fcard-cmp-row"><div><strong>%s</strong> · %s ¥%s%s · <span class="fcard-unit-cmp-tag">规格不同按单位价对比</span></div>%s</div>' % (html.escape(s['platform_name']), ext, html.escape(s['comparison_price']), unit_part, src_a))
+        cmp_sec = '<section class="fcard-sec"><div class="fcard-sec-hd"><h4>多平台同规格比价清单</h4><span>规格不同按单位价对比</span></div>%s</section>' % ''.join(rows)
 
     brand_sec = ''
     if brand:

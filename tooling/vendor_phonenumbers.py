@@ -4,7 +4,7 @@
 Maintainer tool. The skill never imports this script; it only ships its output.
 
 Component: phonenumberslite 9.0.43 (Python port of Google libphonenumber,
-Apache-2.0, see ../third_party/PHONENUMBERS-LICENSE). The wheel is pinned by
+Apache-2.0, see ../third_party/PHONENUMBERS-LICENSE.txt). The wheel is pinned by
 name and SHA-256.
 
 Only packaging-level changes are applied, never recognition logic:
@@ -16,8 +16,10 @@ Only packaging-level changes are applied, never recognition logic:
   3. patch nothing else besides the loader functions in the two generated
      ``__init__.py`` files (and the alt-format import line), so upstream's
      lazy per-region loading keeps working with bundled modules;
-  4. rewrite ``third_party/MANIFEST.sha256``, which ``scripts/phone_privacy.py``
-     verifies at startup.
+  4. serialize the merged modules into ``third_party/phonenumbers_bundle.json``
+     (plain UTF-8 JSON, keeping runtime directories <= 2 levels) and write
+     ``third_party/manifest.json``, which ``scripts/phone_privacy.py`` verifies
+     at startup.
 
 The result is ~27 files / ~1 MB instead of ~558 files for the same data and
 behavior (validated against tests/fixtures/phone-privacy.json).
@@ -41,8 +43,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 THIRD_PARTY = REPO / 'third_party'
-TARGET = THIRD_PARTY / 'phonenumbers'
-MANIFEST = THIRD_PARTY / 'MANIFEST.sha256'
+BUNDLE = THIRD_PARTY / 'phonenumbers_bundle.json'
+MANIFEST = THIRD_PARTY / 'manifest.json'
 
 PACKAGE = 'phonenumberslite'
 VERSION = '9.0.43'
@@ -150,34 +152,52 @@ def digest(path):
 
 
 def build(wheel):
-    if TARGET.exists():
-        shutil.rmtree(TARGET)
-    TARGET.mkdir(parents=True)
-    with zipfile.ZipFile(wheel) as archive:
-        for info in archive.infolist():
-            name = info.filename
-            if not name.startswith('phonenumbers/') or not name.endswith('.py'):
-                continue
-            destination = TARGET / name[len('phonenumbers/'):]
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            # Fixed LF output keeps the tree byte-identical on every platform.
-            text = archive.read(info).decode('utf-8').replace('\r\n', '\n')
-            destination.write_text(text, encoding='utf-8', newline='\n')
+    with tempfile.TemporaryDirectory() as tmpdir:
+        target = Path(tmpdir) / 'phonenumbers'
+        target.mkdir(parents=True)
+        with zipfile.ZipFile(wheel) as archive:
+            for info in archive.infolist():
+                name = info.filename
+                if not name.startswith('phonenumbers/') or not name.endswith('.py'):
+                    continue
+                destination = target / name[len('phonenumbers/'):]
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                # Fixed LF output keeps the tree byte-identical on every platform.
+                text = archive.read(info).decode('utf-8').replace('\r\n', '\n')
+                destination.write_text(text, encoding='utf-8', newline='\n')
 
-    data_dir = TARGET / 'data'
-    short_dir = TARGET / 'shortdata'
-    merge_alt_formats(data_dir)
-    patch_loader(data_dir / '__init__.py',
-                 merge_modules(sorted(data_dir.glob('region_*.py')), REGION_BUNDLES, data_dir, 'region'))
-    patch_loader(short_dir / '__init__.py',
-                 merge_modules(sorted(short_dir.glob('region_*.py')), SHORT_BUNDLES, short_dir, 'region'))
+        data_dir = target / 'data'
+        short_dir = target / 'shortdata'
+        merge_alt_formats(data_dir)
+        patch_loader(data_dir / '__init__.py',
+                     merge_modules(sorted(data_dir.glob('region_*.py')), REGION_BUNDLES, data_dir, 'region'))
+        patch_loader(short_dir / '__init__.py',
+                     merge_modules(sorted(short_dir.glob('region_*.py')), SHORT_BUNDLES, short_dir, 'region'))
 
-    files = sorted(path for path in TARGET.rglob('*.py'))
-    lines = ['%s  %s' % (digest(path), path.relative_to(THIRD_PARTY).as_posix()) for path in files]
-    MANIFEST.write_text('\n'.join(lines) + '\n', encoding='ascii', newline='\n')
-    total = sum(path.stat().st_size for path in TARGET.rglob('*') if path.is_file())
-    print('%s: %d files, %.0f KB, manifest %d entries'
-          % (TARGET.relative_to(REPO), len(files), total / 1024, len(lines)))
+        modules = {}
+        files = sorted(path for path in target.rglob('*.py'))
+        for path in files:
+            rel = path.relative_to(target).as_posix()
+            if rel == '__init__.py':
+                mod_name = 'phonenumbers'
+                is_pkg = True
+            elif rel.endswith('/__init__.py'):
+                mod_name = 'phonenumbers.' + rel[:-len('/__init__.py')].replace('/', '.')
+                is_pkg = True
+            else:
+                mod_name = 'phonenumbers.' + rel[:-3].replace('/', '.')
+                is_pkg = False
+            modules[mod_name] = {'is_pkg': is_pkg, 'code': path.read_text(encoding='utf-8').replace('\r\n', '\n')}
+
+    bundle_obj = {'component': PACKAGE, 'version': VERSION, 'modules': modules}
+    BUNDLE.write_text(json.dumps(bundle_obj, ensure_ascii=False, sort_keys=True, separators=(',', ':')) + '\n',
+                      encoding='utf-8', newline='\n')
+    sha = digest(BUNDLE)
+    manifest_obj = {'component': PACKAGE, 'version': VERSION, 'files': {BUNDLE.name: sha}}
+    MANIFEST.write_text(json.dumps(manifest_obj, ensure_ascii=False, indent=2) + '\n',
+                        encoding='utf-8', newline='\n')
+    print('%s: %d modules, %.0f KB, sha256 %s'
+          % (BUNDLE.relative_to(REPO), len(modules), BUNDLE.stat().st_size / 1024, sha))
 
 
 def main():

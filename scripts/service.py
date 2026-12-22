@@ -176,7 +176,9 @@ def answer_text(result):
 URL_PATTERN = re.compile(r'https://[^\s<>"\'）)】\]，。；、]+')
 PAYMENT_URL_HINT = re.compile(r'cashier|payment|pay|收银台|支付', re.IGNORECASE)
 ONBOARDING_TEXT_RE = re.compile(
-    r'(?:筛电|你).{0,10}(?:能做什么|可以做什么|能干嘛|有什么品类|在售品类|有哪些品类|怎么用|开箱指南)',
+    r'(?:筛电|你).{0,24}(?:能做什么|可以做什么|能干嘛|有什么品类|在售品类|有哪些品类|有什么|卖什么|能买什么|能帮我买什么|怎么用|怎么使用|功能介绍|开箱指南)'
+    r'|(?:有哪些|有什么)(?:在售)?(?:品类|类目|商品)'
+    r'|开箱指南|新手指南',
     re.IGNORECASE,
 )
 
@@ -776,6 +778,10 @@ def write_outputs(payload, request, default_out_dir):
         target = directory / ('turn-%s.cards.md' % stamp)
         if save(target, payload.pop('cards_markdown')):
             payload['html_file'] = str(target)
+    if payload.get('presentation_status') == 'failed' and display_content.strip():
+        notice = '静态预览卡暂未展开，可直接用正文信息和链接操作。'
+        if notice not in display_content:
+            display_content = display_content.rstrip() + '\n\n> ' + notice + '\n'
     if display_content.strip():
         target = target_path('display_path', 'display.md')
         if save(target, display_content):
@@ -793,7 +799,7 @@ def write_outputs(payload, request, default_out_dir):
                       'checkout_count': payload.get('checkout_count', 0),
                       'after_sale_count': payload.get('after_sale_count', 0),
                       'output_ms': round((time.monotonic() - started) * 1000),
-                      'image_budget_exhausted': bool(budget and time.monotonic() >= budget.deadline)},
+                      'image_budget_exhausted': bool(budget and budget.exhausted())},
                      ensure_ascii=False), file=sys.stderr)
 
 
@@ -954,7 +960,7 @@ def _handle(client, request, default_format, default_out_dir, update_checker, co
         )
         if not has_any_card and ONBOARDING_TEXT_RE.search(request.get('text') or ''):
             _st, _cnt, _w_md, w_html, _err = p3_cards.render_card('welcome', None, fmt, host_profile=host_profile)
-            if w_html and host_profile.get('cards') != 'none':
+            if w_html and host_profile.get('cards') != 'none' and fmt in ('html', 'widget'):
                 payload['welcome_content'] = w_html
                 has_any_card = True
         if result.get('region_selector'):

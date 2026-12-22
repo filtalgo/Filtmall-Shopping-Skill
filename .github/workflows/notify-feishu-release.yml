@@ -10,8 +10,80 @@ on:
         required: false
         default: ""
 
+permissions:
+  contents: write
+
 jobs:
+  build-release-assets:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      version: ${{ steps.resolve.outputs.version }}
+    steps:
+      - name: Resolve release tag
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          REPO_FULL_NAME: ${{ github.repository }}
+        run: |
+          python3 - <<'PYEOF'
+          import json, os, sys, urllib.request
+          tag = (os.environ.get("RELEASE_TAG") or os.environ.get("INPUT_TAG") or "").strip()
+          if not tag:
+              repo = os.environ["REPO_FULL_NAME"]
+              req = urllib.request.Request(
+                  f"https://api.github.com/repos/{repo}/releases/latest",
+                  headers={"Accept": "application/vnd.github+json", "Authorization": f"Bearer {os.environ['GH_TOKEN']}"}
+              )
+              with urllib.request.urlopen(req, timeout=15) as resp:
+                  rel = json.loads(resp.read().decode("utf-8"))
+                  tag = (rel.get("tag_name") or "").strip()
+          if not tag:
+              print("::error::Could not resolve release tag.")
+              sys.exit(1)
+          version = tag[1:] if tag.startswith("v") else tag
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"tag={tag}\n")
+              out.write(f"version={version}\n")
+          print(f"Resolved tag={tag}, version={version}")
+          PYEOF
+
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.resolve.outputs.tag }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify runtime compliance and unit tests
+        run: |
+          python3 -m compileall -q scripts tooling
+          python3 tooling/pack_skill.py --check-only
+          python3 -m unittest discover -s tests
+
+      - name: Build multi-platform distribution zips
+        env:
+          RELEASE_VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          python3 tooling/pack_skill.py --all --out-dir "$RUNNER_TEMP/release-assets" --version "$RELEASE_VERSION"
+          ls -lh "$RUNNER_TEMP/release-assets"
+
+      - name: Upload platform zips to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
+          REPO_FULL_NAME: ${{ github.repository }}
+        run: |
+          gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/release-assets"/*.zip --repo "$REPO_FULL_NAME" --clobber
+
   notify-feishu:
+    needs: build-release-assets
     runs-on: ubuntu-latest
     steps:
       - name: Send Feishu Release Card to Filtmall Skill Group
@@ -61,11 +133,19 @@ jobs:
           # Luo Chen Feishu open_id
           luochen_id = "ou_5ac8a4cec1a0ad7eb0359c7735614115"
 
+          ver_no_v = tag[1:] if tag.startswith("v") else tag
+          assets_note = (
+              f"**已自动挂载 2 个平台分发包（Release Assets）**：\n"
+              f"- `filtmall-shopping-v{ver_no_v}.zip`（SkillHub & WorkBuddy 共用标准合规包，含顶层目录 `filtmall-shopping/`）\n"
+              f"- `filtmall-shopping-clawhub-v{ver_no_v}.zip`（ClawHub / 扁平根目录专包）\n\n"
+          )
+
           card_md = (
               f"<at id={luochen_id}>罗晨</at> 公开仓库已发布新版本 **{tag}**，请在 **24 小时内** 同步至各对外技能平台并回执：\n\n"
               f"**仓库**：[{repo}](https://github.com/{repo})\n"
               f"**版本**：[{title}]({url})（发布人：`{author}`）\n\n"
               f"**更新摘要**：\n{summary}\n\n"
+              f"{assets_note}"
               f"---\n"
               f"**待同步与核验清单（5 渠道）**：\n"
               f"1. **ClawHub**：[filtmall/filtmall-shopping](https://clawhub.ai/filtmall/skills/filtmall-shopping)（在 `filtmall` 组织下发布）\n"

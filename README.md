@@ -15,8 +15,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/filtalgo/Filtmall-Shopping-Skill/releases"><img alt="Release" src="https://img.shields.io/badge/Release-v3.0.2-blue?logo=github"></a>
-  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-Apache--2.0-2EA44F?logo=apache"></a>
+  <a href="https://github.com/filtalgo/Filtmall-Shopping-Skill/releases"><img alt="Release" src="https://img.shields.io/badge/Release-v3.0.3-blue?logo=github"></a>
+  <a href="LICENSE.txt"><img alt="License" src="https://img.shields.io/badge/License-Apache--2.0-2EA44F?logo=apache"></a>
   <a href="SKILL.md"><img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white"></a>
   <a href="https://github.com/filtalgo/Filtmall-Shopping-Skill"><img alt="Stars" src="https://img.shields.io/github/stars/filtalgo/Filtmall-Shopping-Skill?logo=github"></a>
   <a href="https://skills.sh/filtalgo/Filtmall-Shopping-Skill"><img alt="skills.sh" src="https://skills.sh/b/filtalgo/Filtmall-Shopping-Skill"></a>
@@ -52,7 +52,7 @@
 | **skills.sh 目录** | 查看 [skills.sh · filtmall-shopping](https://www.skills.sh/filtalgo/filtmall-shopping-skill/filtmall-shopping) |
 | **不想敲命令（通用 AI 助手）** | 直接把仓库发给你的 AI，说一句：“帮我安装这个购物 Skill：`https://github.com/filtalgo/Filtmall-Shopping-Skill`” |
 | **命令行（Claude Code / Codex / Cursor 等）** | 见下方 `npx` 命令（需要 Node.js 22.20+） |
-| **无 Node.js / 离线环境** | 从 [GitHub Releases](https://github.com/filtalgo/Filtmall-Shopping-Skill/releases) 下载完整包，复制到宿主 Skill 目录（命名为 `filtmall-shopping`，保留 `data/`、`third_party/` 与 `LICENSE`） |
+| **无 Node.js / 离线环境** | 从 [GitHub Releases](https://github.com/filtalgo/Filtmall-Shopping-Skill/releases) 下载完整包，复制到宿主 Skill 目录（命名为 `filtmall-shopping`，保留 `data/`、`third_party/` 与 `LICENSE.txt`） |
 
 命令行全局安装（推荐）：
 
@@ -117,7 +117,7 @@ AI：展示已选/未选商品、数量、单价与合计金额
 不需要配置 API Key。浏览、搜索、比价与查成分也不需要登录；只有购物车、收货地址、下单和售后等会员操作才需要单独授权。
 
 **必须用 `npx` 安装吗？**
-不是。可以直接通过 WorkBuddy、SkillHub 一键安装，或下载 GitHub Release 离线包复制到宿主 skill 目录（注意保留 `data/`、`third_party/` 与 `LICENSE`）。
+不是。可以直接通过 WorkBuddy、SkillHub 一键安装，或下载 GitHub Release 离线包复制到宿主 skill 目录（注意保留 `data/`、`third_party/` 与 `LICENSE.txt`）。
 
 **支持哪些宿主？**
 已在 Today、WorkBuddy、豆包工作、千问办公、灵光上验证；其他支持 Skill 的宿主按通用 Markdown 方式工作。
@@ -176,7 +176,7 @@ python3 -m unittest discover -s tests
 
 ## 许可证
 
-[Apache-2.0](LICENSE)
+[Apache-2.0](LICENSE.txt)
 
 ---
 

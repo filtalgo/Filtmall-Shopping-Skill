@@ -5,6 +5,7 @@ import re
 import time
 from urllib.parse import urlsplit, parse_qsl, quote
 import commerce_ui
+import runtime_env
 from logistics_cards import text, escaped
 
 IDS = ('store_id', 'goods_id', 'sku_id', 'order_sn', 'after_sale_sn')
@@ -110,11 +111,32 @@ def render(snapshots, fmt='md'):
     values = [v if validate(v) else unavailable() for v in values]
     status = 'unavailable' if any(v['status'] == 'unavailable' for v in values) else 'authorization_required' if any(v['status'] == 'authorization_required' for v in values) else 'current'
     parts = []; markdown = []; count = 0
+    seen_non_current = set()
     for v in values:
         if v['status'] != 'current':
+            q = v.get('query') if isinstance(v.get('query'), dict) else {}
+            dedup_key = (v['status'], q.get('scene'), q.get('goods_id'), q.get('order_sn'), q.get('after_sale_sn'))
+            if dedup_key in seen_non_current:
+                continue
+            seen_non_current.add(dedup_key)
             message = '查看客服入口需要会员授权。' if v['status'] == 'authorization_required' else '客服入口暂不可用，请重新查询。'
-            parts.append('<article class="fm-service-card"><h2>客服入口</h2><p class="fm-caption">%s</p></article>' % message)
-            markdown.append('## 客服入口\n\n' + message); continue
+            fallback_html = ''
+            fallback_md = ''
+            if v['status'] == 'unavailable':
+                origin = runtime_env.buyer_mobile_origin().rstrip('/')
+                if q.get('goods_id'):
+                    params = 'goodsId=' + quote(q['goods_id'], safe='')
+                    if q.get('sku_id'):
+                        params += '&skuId=' + quote(q['sku_id'], safe='')
+                    fb_url = origin + '/pages/goods/product/detail?' + params
+                    fallback_html = '<div class="fm-actions"><a href="%s" target="_blank" rel="noopener noreferrer">前往商品详情页联系商家 ↗</a></div>' % html.escape(fb_url, quote=True)
+                    fallback_md = '\n\n[前往商品详情页联系商家](%s)' % fb_url
+                elif q.get('order_sn'):
+                    fb_url = origin + '/pages/mine/order/detail?sn=' + quote(q['order_sn'], safe='')
+                    fallback_html = '<div class="fm-actions"><a href="%s" target="_blank" rel="noopener noreferrer">前往订单详情页查看 ↗</a></div>' % html.escape(fb_url, quote=True)
+                    fallback_md = '\n\n[前往订单详情页查看](%s)' % fb_url
+            parts.append('<article class="fm-service-card"><h2>客服入口</h2><p class="fm-caption">%s</p>%s</article>' % (message, fallback_html))
+            markdown.append('## 客服入口\n\n' + message + fallback_md); continue
         count += 1; e = v['entry']
         heading = {'general': '店铺客服', 'product': '商品客服', 'order': '订单客服', 'after_sale': '售后客服'}[e['scene']]
         store = e['store_name'] or '商家客服'
@@ -131,8 +153,9 @@ def render(snapshots, fmt='md'):
         labels = {'order_sn': '关联订单', 'after_sale_sn': '关联售后单'}
         for key in labels:
             if e[key]:
-                references.append('<dt>%s</dt><dd>%s</dd>' % (labels[key], escaped(e[key], identifier=True)))
-                lines.append(labels[key] + '：' + escaped(e[key], True, identifier=True))
+                masked = commerce_ui.mask_identifier(e[key])
+                references.append('<dt>%s</dt><dd>%s</dd>' % (labels[key], escaped(masked, identifier=True)))
+                lines.append(labels[key] + '：' + escaped(masked, True, identifier=True))
         if references: card += '<dl>' + ''.join(references) + '</dl>'
         card += '<div class="fm-actions">'
         seen = set()

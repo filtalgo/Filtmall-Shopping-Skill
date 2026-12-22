@@ -14,7 +14,7 @@ STYLE = '''<style>
 .fm-commerce .body{padding:2px 16px 12px}.fm-commerce .product{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--line-soft)}.fm-commerce .product:first-child{border-top:0}.fm-commerce .thumb{width:40px;height:48px;border-radius:6px;background:var(--skin);display:grid;place-items:center;overflow:hidden;font-size:11px;color:var(--fg-3)}.fm-commerce .thumb img{display:block;width:100%;height:100%;object-fit:contain}.fm-commerce .product b{display:block;font-size:13px;font-weight:600;line-height:1.45}.fm-commerce .price{font-size:13px;color:var(--fg-2);white-space:nowrap}
 .fm-commerce .sub{font-size:12px;color:var(--fg-3)}.fm-commerce .h3{margin:14px 0 8px;font-size:12px;color:var(--fg-2)}.fm-commerce .fees{border-top:1px solid var(--line-soft)}.fm-commerce .line{display:flex;justify-content:space-between;gap:12px;padding:7px 0;font-size:13px;color:var(--fg-2)}.fm-commerce .line.sum{border-top:1px solid var(--line);margin-top:4px;padding-top:11px;color:var(--fg)}.fm-commerce .sum b:last-child{font-size:22px;font-weight:600}
 .fm-commerce .note{margin:12px 0 2px;padding:9px 12px;border-radius:6px;background:var(--warn-bg);border:1px solid var(--warn-line);color:var(--warn);font-size:12px}.fm-commerce .foot{display:flex;flex-wrap:wrap;gap:8px;padding:12px 16px;border-top:1px solid var(--line-soft);background:var(--fill)}.fm-commerce .button{display:inline-flex;align-items:center;padding:7px 12px;border-radius:6px;border:1px solid var(--line);background:var(--surface);font-size:12px;line-height:1.4}.fm-commerce .button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
-.fm-commerce .event{padding:2px 0 14px 18px;border-left:1px solid var(--line);font-size:13px}.fm-commerce details{border-top:1px solid var(--line-soft);padding:10px 0 2px}.fm-commerce summary{cursor:pointer;font-size:12px;color:var(--fg-2)}.fm-commerce .product.cart{grid-template-columns:18px 40px minmax(0,1fr) auto}.fm-commerce .tick{width:18px;height:18px;border-radius:5px;display:grid;place-items:center;font-size:11px;line-height:1;background:var(--accent);color:#fff;border:1px solid var(--accent)}.fm-commerce .tick.off{background:transparent;border-color:var(--line);color:var(--fg-3)}.fm-commerce .product.unselected{opacity:.55}.fm-commerce .product.unselected b{font-weight:500}.fm-commerce .legend{padding:0 0 10px;font-size:12px;color:var(--fg-3)}
+.fm-commerce .event{padding:2px 0 14px 18px;border-left:1px solid var(--line);font-size:13px}.fm-commerce details{border-top:1px solid var(--line-soft);padding:10px 0 2px}.fm-commerce summary{cursor:pointer;font-size:12px;color:var(--fg-2)}.fm-commerce .product.cart{grid-template-columns:18px 40px minmax(0,1fr) auto}.fm-commerce .tick{width:18px;height:18px;border-radius:5px;display:grid;place-items:center;font-size:11px;line-height:1;background:var(--accent);color:#fff;border:1px solid var(--accent)}.fm-commerce .tick.off{background:transparent;border-color:var(--line);color:var(--fg-3)}.fm-commerce .product.unselected{opacity:.55}.fm-commerce .product.unselected b{font-weight:500}.fm-commerce .product.invalid{opacity:.52;filter:grayscale(.45)}.fm-commerce .product.invalid b{font-weight:500}.fm-commerce .invalid-tag{display:inline-block;margin-right:5px;padding:1px 5px;border-radius:4px;background:var(--fill);border:1px solid var(--line);color:var(--fg-2);font-size:11px;font-weight:500}.fm-commerce .invalid-hd{margin:12px 0 2px;padding-top:10px;border-top:1px dashed var(--line);font-size:12px;color:var(--fg-2);font-weight:600}.fm-commerce .legend{padding:0 0 10px;font-size:12px;color:var(--fg-3)}
 @media(prefers-color-scheme:dark){.fm-commerce{--fg:var(--color-text-primary,#e8e3db);--fg-2:var(--color-text-secondary,#aaa399);--fg-3:var(--color-text-secondary,#8c867d);--line:var(--color-border-tertiary,#3b3733);--line-soft:var(--color-border-tertiary,#322e2b);--fill:var(--color-background-secondary,#2e2a27);--skin:var(--color-background-secondary,#37322e);--surface:var(--color-background-primary,#252220);--accent:#9fc2ca;--accent-bg:#26343a;--accent-line:#38505a;--warn:#dcc28f;--warn-bg:#332c1f;--warn-line:#4a3f2a}.fm-commerce .button.primary{color:#1d2528}}
 </style>'''
 
@@ -55,6 +55,32 @@ def card(title, state, body, footer=''):
     return '<article class="fm-commerce"><div class="hd"><h2>%s</h2>%s</div><div class="body">%s</div>%s</article>' % (escape(title), '<span class="status">%s</span>' % escape(state) if state else '', body, '<footer class="foot">%s</footer>' % footer if footer else '')
 
 
+def _is_cart_item_invalid(item):
+    if item.get('available') is False or item.get('invalid') is True:
+        return True
+    return clean(item.get('status')).lower() in ('invalid', 'unavailable', 'off_shelf', 'out_of_stock')
+
+
+def _cart_item_subtotal(item, quantity):
+    raw_sub = item.get('subtotal') if item.get('subtotal') is not None else item.get('sub_total')
+    if raw_sub is not None:
+        formatted = money(raw_sub, not isinstance(raw_sub, dict))
+        if formatted:
+            return formatted
+    raw_price = item.get('price')
+    if raw_price is None or isinstance(raw_price, bool) or quantity is None:
+        return None
+    if not re.fullmatch(r'\d{1,30}(?:\.\d{1,2})?', str(raw_price)):
+        return None
+    try:
+        with localcontext() as context:
+            context.prec = 40
+            total = Decimal(str(raw_price)) * Decimal(quantity)
+            return '¥' + format(total, '.2f')
+    except InvalidOperation:
+        return None
+
+
 def product_rows(items, fmt, budget, cart=False):
     if not isinstance(items, list) or len(items) > 500 or any(not isinstance(i, dict) for i in items):
         raise ValueError('Invalid items')
@@ -64,33 +90,64 @@ def product_rows(items, fmt, budget, cart=False):
         images.append({'thumbnail': url if isinstance(url, str) and len(url) <= 2048 and url.startswith(('https://', 'data:image/')) and not re.search(r'[\x00-\x20\x7f]', url) else ''})
     if fmt != 'md':
         cards.inline_images(images, 5, budget)
-    rows, lines = [], []
+    valid_rows, invalid_rows = [], []
+    valid_lines, invalid_lines = [], []
     for i, item in enumerate(items):
         title = clean(item.get('title')) or '商品'
         quantity = item.get('quantity')
         if type(quantity) is not int or not 0 <= quantity <= 9007199254740991:
             quantity = None
         price = money(item.get('price'), True) if cart else money(item.get('unit_price'))
-        bits = ([('已选' if item.get('checked') else '未选')] if cart else [])
+        subtotal = _cart_item_subtotal(item, quantity) if cart else None
+        is_invalid = cart and _is_cart_item_invalid(item)
+        invalid_reason = clean(item.get('invalid_reason') or item.get('error_message')) or '暂不可结算'
+        if cart:
+            bits = (['已失效（%s）' % invalid_reason] if is_invalid else [('已选' if item.get('checked') else '未选')])
+        else:
+            bits = []
         if item.get('spec'): bits.append(clean(item['spec']))
         if quantity is not None: bits.append('数量 %s' % quantity)
         if price or cart:
             bits.append('单价 ' + price if price else '价格待确认')
+        if subtotal and not is_invalid:
+            bits.append('小计 ' + subtotal)
         image = '<img src="%s" alt="">' % escape(images[i]['thumbnail']) if images[i].get('thumbnail') and fmt != 'md' else '暂无图'
-        price_html = '<span class="price">%s</span>' % (price or '待确认') if price or cart else ''
         if cart:
-            checked = bool(item.get('checked'))
-            tick = '<span class="tick%s" aria-hidden="true">%s</span>' % ('' if checked else ' off', '\u2713' if checked else '\u25CB')
-            row_class = 'product cart' + ('' if checked else ' unselected')
-            label = '已选中' if checked else '未选中'
-            rows.append('<div class="%s" title="%s">%s<div class="thumb" aria-hidden="true">%s</div><div><b>%s</b><div class="sub">%s</div></div>%s</div>'
-                        % (row_class, label, tick, image, escape(title), escape(' · '.join(bits)), price_html))
+            price_html = '<span class="price">%s</span>' % (subtotal or price or '待确认')
+            checked = bool(item.get('checked')) and not is_invalid
+            tick = '<span class="tick off" aria-hidden="true">×</span>' if is_invalid else '<span class="tick%s" aria-hidden="true">%s</span>' % ('' if checked else ' off', '\u2713' if checked else '\u25CB')
+            if is_invalid:
+                row_class = 'product cart invalid'
+                label = '已失效'
+                title_html = '<span class="invalid-tag">已失效</span>%s' % escape(title)
+            else:
+                row_class = 'product cart' + ('' if checked else ' unselected')
+                label = '已选中' if checked else '未选中'
+                title_html = escape(title)
+            row_html = (
+                '<div class="%s" title="%s">%s<div class="thumb" aria-hidden="true">%s</div><div><b>%s</b><div class="sub">%s</div></div>%s</div>'
+                % (row_class, label, tick, image, title_html, escape(' · '.join(bits)), price_html)
+            )
+            line_md = '- %s：%s' % (md(title), md(' · '.join(bits)))
+            if is_invalid:
+                invalid_rows.append(row_html)
+                invalid_lines.append(line_md)
+            else:
+                valid_rows.append(row_html)
+                valid_lines.append(line_md)
         else:
-            rows.append('<div class="product"><div class="thumb" aria-hidden="true">%s</div><div><b>%s</b><div class="sub">%s</div></div>%s</div>' % (image, escape(title), escape(' · '.join(bits)), price_html))
-        lines.append('- %s：%s' % (md(title), md(' · '.join(bits))))
-    body = ''.join(rows[:3])
-    if len(rows) > 3:
-        body += '<details><summary>展开另外 %s 款商品</summary>%s</details>' % (len(rows) - 3, ''.join(rows[3:]))
+            price_html = '<span class="price">%s</span>' % (price or '待确认') if price else ''
+            valid_rows.append('<div class="product"><div class="thumb" aria-hidden="true">%s</div><div><b>%s</b><div class="sub">%s</div></div>%s</div>' % (image, escape(title), escape(' · '.join(bits)), price_html))
+            valid_lines.append('- %s：%s' % (md(title), md(' · '.join(bits))))
+    body = ''.join(valid_rows[:3])
+    if len(valid_rows) > 3:
+        body += '<details><summary>展开另外 %s 款商品</summary>%s</details>' % (len(valid_rows) - 3, ''.join(valid_rows[3:]))
+    lines = list(valid_lines)
+    if invalid_rows:
+        body += '<div class="invalid-hd">失效商品（%d 款，不可结算）</div>%s' % (len(invalid_rows), ''.join(invalid_rows))
+        lines.append('')
+        lines.append('### 失效商品（%d 款，不可结算）' % len(invalid_rows))
+        lines.extend(invalid_lines)
     return body, lines
 
 
@@ -101,7 +158,8 @@ def mobile_navigation_url(href):
              'dev-buyer.filtalgo.com': 'dev-m.filtalgo.com'}
     paths = {'/cart': '/pages/tabbar/cart',
              '/user/home/orderCenter/myOrder': '/pages/mine/order/list',
-             '/user/home/orderCenter/orderDetail': '/pages/mine/order/detail'}
+             '/user/home/orderCenter/orderDetail': '/pages/mine/order/detail',
+             '/user/home/orderCenter/myAddress': '/pages/mine/address/manager'}
     try:
         url = urlsplit(href)
         if url.scheme == 'https' and url.netloc in hosts and url.path == '/payment/cashier':
@@ -170,9 +228,12 @@ def render_documents(documents, kind, fmt, budget):
         body, lines = product_rows(value.get('items', []), fmt, budget)
         log_body, log_lines = '', []
         terminal_checkout = kind == 'checkout' and clean(value.get('checkout_status')).lower() in ('canceled', 'cancelled', 'completed')
+        preview_checkout = kind == 'checkout' and clean(value.get('mode')).lower() == 'preview'
+        paid_checkout = kind == 'checkout' and clean(value.get('payment_status')).lower() == 'paid'
+        hide_payment_action = terminal_checkout or preview_checkout or paid_checkout
         if kind == 'checkout':
             payment = {'paid': '已付款', 'unpaid': '待付款', 'cancelled': '已取消', 'refunded': '已退款'}.get(value.get('payment_status'), '支付待核实')
-            state = '预览' if value.get('mode') == 'preview' else payment
+            state = '预览' if preview_checkout else payment
             amounts = value.get('amounts') if isinstance(value.get('amounts'), dict) else {}
             fees = [(label, money(amounts.get(key)) or '待确认', key == 'total') for key, label in (('goods', '商品金额'), ('discount', '优惠'), ('shipping', '运费'), ('total', '应付金额')) if key == 'total' or money(amounts.get(key)) is not None]
             if value.get('checkout_status'):
@@ -181,11 +242,38 @@ def render_documents(documents, kind, fmt, budget):
                                   'cancelled': '已取消', 'authentication_required': '待验证'}.get(value['checkout_status'], '待核实')
                 lines.insert(0, '结算状态：' + checkout_state)
                 body += '<div class="sub">结算状态：%s</div>' % checkout_state
-                if terminal_checkout:
+                if terminal_checkout and not paid_checkout:
                     state = checkout_state
                     body += '<div class="sub">支付状态：%s</div>' % ('未支付' if value.get('payment_status') == 'unpaid' else payment)
             lines.insert(0, '支付状态：' + ('未支付' if value.get('payment_status') == 'unpaid' else payment))
-            if value.get('payment_status') == 'unpaid' and not terminal_checkout:
+            extra_meta = []
+            if paid_checkout:
+                pay_sn = clean(value.get('payment_sn') or value.get('trade_sn') or value.get('out_trade_no'))
+                if pay_sn:
+                    extra_meta.append('支付单号：%s' % commerce_ui.mask_identifier(pay_sn))
+                ship_status = clean(value.get('deliver_status_label') or value.get('logistics_status') or value.get('deliver_status'))
+                if ship_status:
+                    ship_label = {'UNDELIVER': '待发货', 'UNDELIVERED': '待发货', 'DELIVERED': '运输中', 'RECEIVED': '已签收'}.get(ship_status.upper(), ship_status)
+                    extra_meta.append('物流状态：%s' % ship_label)
+                track_no = clean(value.get('logistics_no'))
+                if track_no:
+                    extra_meta.append('运单号：%s' % commerce_ui.mask_identifier(track_no))
+            elif value.get('payment_status') == 'unpaid' and not hide_payment_action:
+                countdown = clean(value.get('countdown_text'))
+                if not countdown and type(value.get('countdown_minutes')) is int and value['countdown_minutes'] > 0:
+                    countdown = '请在 %d 分钟内完成付款' % value['countdown_minutes']
+                if not countdown:
+                    exp = clean(value.get('expire_time') or value.get('auto_cancel_at'))
+                    if exp:
+                        countdown = '请在 %s 前完成付款' % exp
+                if countdown:
+                    extra_meta.append('关单倒计时：%s' % countdown)
+            for item_meta in extra_meta:
+                body += '<div class="sub">%s</div>' % escape(item_meta)
+                lines.append(item_meta)
+            if preview_checkout:
+                note = '当前为结算确认预览，尚未创建订单，请确认摘要后再提交。'
+            elif value.get('payment_status') == 'unpaid' and not hide_payment_action:
                 note = '请前往收银台完成付款。'
             else:
                 note = ''
@@ -198,7 +286,10 @@ def render_documents(documents, kind, fmt, budget):
             fees.append(('实际到账', '尚未确认', False))
             for key, label in (('after_sale_id', '售后号'), ('service_type', '售后类型')):
                 if value.get(key):
-                    field = {'RETURN_GOODS': '退货退款', 'RETURN_MONEY': '仅退款'}.get(value[key], '待核实') if key == 'service_type' else value[key]
+                    if key == 'service_type':
+                        field = {'RETURN_GOODS': '退货退款', 'RETURN_MONEY': '仅退款'}.get(value[key], '待核实')
+                    else:
+                        field = commerce_ui.mask_identifier(value[key])
                     lines.insert(0, label + '：' + md(field))
                     body += '<div class="sub">%s：%s</div>' % (label, escape(field))
             logs = value.get('logs') if isinstance(value.get('logs'), list) else []
@@ -207,7 +298,7 @@ def render_documents(documents, kind, fmt, budget):
                 log_lines.append('### 处理记录')
                 for log in logs:
                     if isinstance(log, dict):
-                        event = ' · '.join(clean(log.get(k)) for k in ('message', 'status', 'occurred_at') if clean(log.get(k)))
+                        event = ' · '.join(commerce_ui.mask_text_identifiers(clean(log.get(k))) for k in ('message', 'status', 'occurred_at') if clean(log.get(k)))
                         log_body += '<div class="event">%s</div>' % escape(event)
                         log_lines.append('- ' + md(event))
             note = ' '.join(clean(v) for v in value.get('next_actions', []) if isinstance(v, str)) if isinstance(value.get('next_actions'), list) else ''
@@ -224,12 +315,17 @@ def render_documents(documents, kind, fmt, budget):
             lines.append('> 下一步：' + md(note))
         links = [link for link in navigation(value.get('links')) if kind != 'checkout' or link[2] != 'checkout']
         filtered_payment = terminal_checkout and any(rel == 'payment' for _, _, rel in links)
-        if terminal_checkout:
+        if hide_payment_action:
             links = [link for link in links if link[2] != 'payment']
+        has_payment_link = kind == 'checkout' and any(rel == 'payment' for _, _, rel in links)
         public_links.extend(links)
         footer = ''.join('<a class="button%s" href="%s" target="_blank" rel="noopener noreferrer">%s ↗</a>' % (' primary' if rel == 'payment' else '', escape(url), label) for label, url, rel in links)
         lines.extend('[%s](%s)' % (label, quote(url, safe=':/?=&%#@+;,~')) for label, url, _ in links)
-        if not links:
+        if has_payment_link:
+            disclaimer = '页面信息以打开后的实时展示为准。'
+            body += '<p class="sub">%s</p>' % disclaimer
+            lines.append(disclaimer)
+        elif not links and not preview_checkout and not paid_checkout:
             message = '该结算已结束，暂无可用的详情入口。' if filtered_payment else '暂未取得可用入口。'
             body += '<p class="sub">%s</p>' % message
             lines.append(message)
@@ -329,14 +425,36 @@ def render_orders(documents, fmt='md', budget=None, limit=DEFAULT_ORDER_LIMIT):
         fee_html = ('<div class="fees"><div class="line sum"><b>%s</b><b>%s</b></div></div>' % (amt_label, escape(amount))) if amount else ''
         order_url = mobile_navigation_url(order.get('order_url') or (buyer_origin + '/pages/mine/order/detail?sn=' + quote(sn, safe='')))
         pay_url = mobile_navigation_url(order.get('payment_url') or (buyer_origin + '/pages/mine/payment/payOrder?order_sn=' + quote(sn, safe=''))) if raw_status == 'UNPAID' else None
+        masked_sn = commerce_ui.mask_identifier(sn)
+        order_extra = []
+        if raw_status in ('UNDELIVERED', 'DELIVERED', 'COMPLETED'):
+            pay_sn = clean(order.get('payment_sn') or order.get('trade_sn') or order.get('out_trade_no'))
+            if pay_sn:
+                order_extra.append('支付单号：%s' % commerce_ui.mask_identifier(pay_sn))
+            ship_status = clean(order.get('deliver_status_label') or order.get('logistics_status') or order.get('deliver_status'))
+            if ship_status:
+                order_extra.append('物流状态：%s' % ship_status)
+        elif raw_status == 'UNPAID':
+            countdown = clean(order.get('countdown_text'))
+            if not countdown and type(order.get('countdown_minutes')) is int and order['countdown_minutes'] > 0:
+                countdown = '请在 %d 分钟内完成付款' % order['countdown_minutes']
+            if not countdown:
+                exp = clean(order.get('expire_time') or order.get('auto_cancel_at'))
+                if exp:
+                    countdown = '请在 %s 前完成付款' % exp
+            if countdown:
+                order_extra.append('关单倒计时：%s' % countdown)
+        extra_html = ''.join('<div class="sub">%s</div>' % escape(x) for x in order_extra)
         btns = []
         if pay_url:
             btns.append('<a class="button primary" href="%s" target="_blank" rel="noopener noreferrer">打开收银台 ↗</a>' % escape(pay_url))
         if order_url:
             btns.append('<a class="button" href="%s" target="_blank" rel="noopener noreferrer">打开订单详情 ↗</a>' % escape(order_url))
-        bodies.append(card('订单 ' + sn, status_label, meta_html + rows_html + fee_html, ''.join(btns)))
+        bodies.append(card('订单 ' + masked_sn, status_label, meta_html + rows_html + extra_html + fee_html, ''.join(btns)))
         summary_bits = [status_label] + ([created] if created else []) + ([amount] if amount else [])
-        md_lines.append('- **订单 %s**（%s）' % (md(sn), ' · '.join(md(b) for b in summary_bits)))
+        md_lines.append('- **订单 %s**（%s）' % (md(masked_sn), ' · '.join(md(b) for b in summary_bits)))
+        for x in order_extra:
+            md_lines.append('  - %s' % md(x))
         for line in item_md[:3]:
             md_lines.append('  ' + line)
         link_bits = []

@@ -62,7 +62,7 @@ class PublishSkillOssTests(unittest.TestCase):
             with zipfile.ZipFile(zip_path, "r") as zf:
                 names = set(zf.namelist())
                 self.assertIn("filtmall-shopping/SKILL.md", names)
-                self.assertIn("filtmall-shopping/LICENSE", names)
+                self.assertIn("filtmall-shopping/LICENSE.txt", names)
                 self.assertTrue(any(n.startswith("filtmall-shopping/scripts/") for n in names))
                 self.assertTrue(any(n.startswith("filtmall-shopping/data/") for n in names))
                 self.assertTrue(any(n.startswith("filtmall-shopping/third_party/") for n in names))

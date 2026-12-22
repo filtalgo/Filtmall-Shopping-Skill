@@ -289,5 +289,103 @@ class CommerceTests(unittest.TestCase):
             self.assertEqual(fetch.call_count, 1)
             self.assertEqual([r['thumbnail'] for r in rows], ['', ''])
 
+    def test_image_budget_starts_lazily_on_first_download(self):
+        budget = cards.ImageBudget(seconds=0.2)
+        self.assertIsNone(budget.deadline)
+        self.assertFalse(budget.exhausted())
+        # Simulate link resolution taking longer than the image budget before inline_images runs.
+        time.sleep(0.25)
+        self.assertIsNone(budget.deadline)
+        self.assertFalse(budget.exhausted())
+        rows = [
+            {'thumbnail': 'https://allowed.test/1'},
+            {'thumbnail': 'https://allowed.test/2'},
+            {'thumbnail': 'https://allowed.test/3'},
+        ]
+        with patch.object(cards, 'thumbnail_data', return_value=(b'img', 'image/png')) as fetch:
+            cards.inline_images(rows, 5, budget)
+            self.assertEqual(fetch.call_count, 3)
+            self.assertTrue(all(r['thumbnail'].startswith('data:') for r in rows))
+            self.assertIsNotNone(budget.deadline)
+
+    def test_cart_subtotal_and_invalid_items_section(self):
+        cart = {
+            'status': 'current',
+            'items': [
+                {'sku_id': 's1', 'title': '有效A', 'spec': '5片', 'quantity': 2, 'checked': True, 'price': 29.90},
+                {'sku_id': 's2', 'title': '失效B', 'spec': '10片', 'quantity': 1, 'checked': False, 'price': 59.00, 'available': False, 'invalid_reason': '商品已下架'},
+            ],
+        }
+        for fmt in ('widget', 'html', 'md'):
+            status, out = commerce_render.render_cart(cart, fmt)
+            self.assertEqual(status, 'current')
+            self.assertIn('59.80' if fmt != 'md' else r'59\.80', out)
+            self.assertIn('已失效', out)
+            self.assertIn('商品已下架', out)
+            self.assertIn('失效商品', out)
+
+    def test_checkout_preview_paid_countdown_and_disclaimer(self):
+        prev = checkout('CHK-PREV')
+        prev['value']['mode'] = 'preview'
+        prev['value']['checkout_status'] = 'ready_for_payment'
+        for fmt in ('widget', 'html', 'md'):
+            content, links = commerce_render.render([prev], 'checkout', fmt, cards.ImageBudget())
+            self.assertEqual(links, [])
+            self.assertNotIn('打开收银台', content)
+            self.assertNotIn('该结算已结束', content)
+
+        unpaid = checkout('CHK-UNPAID')
+        unpaid['value']['countdown_minutes'] = 30
+        for fmt in ('widget', 'html', 'md'):
+            content, links = commerce_render.render([unpaid], 'checkout', fmt, cards.ImageBudget())
+            self.assertEqual(len(links), 1)
+            self.assertIn('30 分钟', content)
+            self.assertIn('页面信息以打开后的实时展示为准。', content)
+
+        paid = checkout('CHK-PAID')
+        paid['value']['payment_status'] = 'paid'
+        paid['value']['checkout_status'] = 'completed'
+        paid['value']['payment_sn'] = 'PAY202612220001'
+        paid['value']['deliver_status'] = 'UNDELIVERED'
+        for fmt in ('widget', 'html', 'md'):
+            content, links = commerce_render.render([paid], 'checkout', fmt, cards.ImageBudget())
+            self.assertEqual(links, [])
+            self.assertNotIn('打开收银台', content)
+            self.assertNotIn('PAY202612220001', content)
+            self.assertIn('PAY2****0001', content)
+            self.assertIn('待发货', content)
+
+    def test_orders_and_after_sale_mask_identifiers_but_keep_urls(self):
+        order_doc = {
+            'order_sn': 'O202612212135006421047128065',
+            'status': 'UNPAID',
+            'payable_amount': '39.90',
+            'items': [{'title': '测试面膜', 'quantity': 1}],
+        }
+        cnt, md_out, html_out = commerce_render.render_orders([order_doc], 'html', cards.ImageBudget())
+        self.assertEqual(cnt, 1)
+        self.assertIn(r'O202\*\*\*\*8065', md_out)
+        self.assertIn('O202****8065', html_out)
+        self.assertIn('sn=O202612212135006421047128065', html_out)
+        self.assertNotIn('订单 O202612212135006421047128065', html_out)
+
+        as_doc = {
+            'value': {
+                'status': 'current',
+                'after_sale_id': 'A202612222135305363932729344',
+                'service_type': 'RETURN_GOODS',
+                'service_status': 'BUYER_RETURN',
+                'requested_refund': {'currency': 'CNY', 'minor_units': '3990'},
+                'logs': [{'message': '退货物流单号为[YT9999000054321]'}],
+                'items': [],
+                'links': [],
+            }
+        }
+        content, _ = commerce_render.render([as_doc], 'after_sale', 'widget', cards.ImageBudget())
+        self.assertNotIn('A202612222135305363932729344', content)
+        self.assertNotIn('YT9999000054321', content)
+        self.assertIn('A202****9344', content)
+        self.assertIn('YT99****4321', content)
+
 
 if __name__ == '__main__': unittest.main()

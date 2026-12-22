@@ -149,7 +149,8 @@ def render(snapshots, fmt='md'):
             parts.append('<section class="fm-logistics-root"><h2>订单物流</h2><p class="fm-message">%s</p></section>' % message)
             md.append('## 订单物流\n\n' + message)
             continue
-        heading = '订单 ' + query['order_sn']
+        masked_order_sn = commerce_ui.mask_identifier(query['order_sn'])
+        heading = '订单 ' + masked_order_sn
         caption = '本次返回 %d 个包裹' % len(value['packages'])
         if query['package_no'] is not None: caption += ' · 当前查看指定包裹'
         fetched = display_time(value['fetched_at'])
@@ -165,8 +166,10 @@ def render(snapshots, fmt='md'):
             card = '<article class="fm-package"><h3>包裹 %s%s</h3>' % (index, badge)
             lines += ['### 包裹 %s%s' % (index, ' · ' + label if label else '')]
             for title, raw in [('快递公司', pkg['logistics_name']), ('运单号', pkg['logistics_no']), ('发货时间', pkg['logistics_time'])]:
-                if title == '发货时间': raw = display_time(raw)
-                # Tracking identifiers are private business facts, not phone fields.
+                if title == '发货时间':
+                    raw = display_time(raw)
+                elif title == '运单号':
+                    raw = commerce_ui.mask_identifier(raw)
                 value_html = html.escape(raw, quote=True) if title == '运单号' else escaped(raw)
                 value_md = re.sub(r'([\\`*_{}\[\]()#+.!|>~-])', r'\\\1', html.escape(raw)) if title == '运单号' else escaped(raw, True)
                 card += '<p>%s：%s</p>' % (title, value_html or '暂未提供')

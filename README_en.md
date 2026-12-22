@@ -15,8 +15,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/filtalgo/Filtmall-Shopping-Skill/releases"><img alt="Release" src="https://img.shields.io/badge/Release-v3.0.2-blue?logo=github"></a>
-  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-Apache--2.0-2EA44F?logo=apache"></a>
+  <a href="https://github.com/filtalgo/Filtmall-Shopping-Skill/releases"><img alt="Release" src="https://img.shields.io/badge/Release-v3.0.3-blue?logo=github"></a>
+  <a href="LICENSE.txt"><img alt="License" src="https://img.shields.io/badge/License-Apache--2.0-2EA44F?logo=apache"></a>
   <a href="SKILL.md"><img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white"></a>
   <a href="https://github.com/filtalgo/Filtmall-Shopping-Skill"><img alt="Stars" src="https://img.shields.io/github/stars/filtalgo/Filtmall-Shopping-Skill?logo=github"></a>
   <a href="https://skills.sh/filtalgo/Filtmall-Shopping-Skill"><img alt="skills.sh" src="https://skills.sh/b/filtalgo/Filtmall-Shopping-Skill"></a>
@@ -52,7 +52,7 @@ Choose the easiest method for your AI assistant (requires Python 3.10+ locally):
 | **skills.sh** | View on [skills.sh · filtmall-shopping](https://www.skills.sh/filtalgo/filtmall-shopping-skill/filtmall-shopping) |
 | **Zero-CLI (General AI Agents)** | Send this repo URL to your AI and ask: "Please install this shopping skill: `https://github.com/filtalgo/Filtmall-Shopping-Skill`" |
 | **CLI (Claude Code / Codex / Cursor, etc.)** | Use the `npx` command below (requires Node.js 22.20+) |
-| **Offline / No Node.js** | Download a package from [GitHub Releases](https://github.com/filtalgo/Filtmall-Shopping-Skill/releases) and copy it into your host's skill folder as `filtmall-shopping` (preserving `data/`, `third_party/`, and `LICENSE`) |
+| **Offline / No Node.js** | Download a package from [GitHub Releases](https://github.com/filtalgo/Filtmall-Shopping-Skill/releases) and copy it into your host's skill folder as `filtmall-shopping` (preserving `data/`, `third_party/`, and `LICENSE.txt`) |
 
 Global CLI installation (recommended):
 
@@ -127,7 +127,7 @@ python3 -m unittest discover -s tests
 
 ## License
 
-[Apache-2.0](LICENSE)
+[Apache-2.0](LICENSE.txt)
 
 ---
 

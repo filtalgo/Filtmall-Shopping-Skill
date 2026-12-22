@@ -240,8 +240,8 @@ class DisplayMarkdownTests(unittest.TestCase):
         }
         checkout_doc = {
             'value': {
-                'status': 'current', 'mode': 'preview', 'checkout_id': 'CHK-INTERNAL',
-                'checkout_status': 'ready_for_payment', 'payment_status': 'unpaid',
+                'status': 'current', 'mode': 'session', 'checkout_id': 'CHK-INTERNAL',
+                'checkout_status': 'in_progress', 'payment_status': 'unpaid',
                 'items': [{'title': '修护面膜', 'quantity': 1, 'unit_price': {'currency': 'CNY', 'minor_units': '6900'}}],
                 'amounts': {'total': {'currency': 'CNY', 'minor_units': '6900'}},
                 'links': [{'rel': 'payment', 'href': 'https://buyer.filtalgo.com/payment/cashier?orderSn=TR1&paymentScene=TRADE'}],

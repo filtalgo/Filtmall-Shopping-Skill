@@ -40,5 +40,5 @@ python3 "<skill-dir>/scripts/service.py" --state-dir "<原 state-dir>" --user-ke
 
 1. **先结清当前请求并停旧进程**：若上一轮业务状态未知或挂起，先用原 `conversation` 执行 `resume` 确认终态；若使用了常驻服务进程，先正常退出旧进程。
 2. **备份旧包、保留私有状态**：备份当前 `filtmall-shopping` 安装目录及本地定制，**完整保留宿主私有 `state` 目录**（切勿删除 `state.json` 或身份文件）。
-3. **固定原始 `release_tag` 获取对应包**：按原安装渠道下载或检出本次 `release_tag` 对应的发行包（手动目录安装则完整替换 `filtmall-shopping/` 目录，确保保留 `data/`、`third_party/` 与 `LICENSE`），不得默认拉取未发布 `main` 分支或套用未经核实的通用更新命令。
+3. **固定原始 `release_tag` 获取对应包**：按原安装渠道下载或检出本次 `release_tag` 对应的发行包（手动目录安装则完整替换 `filtmall-shopping/` 目录，确保保留 `data/`、`third_party/` 与 `LICENSE.txt`），不得默认拉取未发布 `main` 分支或套用未经核实的通用更新命令。
 4. **核对版本并重新加载**：检查新包 `SKILL.md` 的 `name: filtmall-shopping` 及 `metadata.version` 与目标 Release 一致，重新读取新 `SKILL.md` 后再发起调用。若当前宿主环境无权替换安装目录，向用户提供 `release_url` 与上述人工替换步骤，不伪称已完成更新。

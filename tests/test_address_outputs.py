@@ -217,5 +217,15 @@ class AddressTests(unittest.TestCase):
                     self.assertEqual(result['address_snapshots'][0]['status'], 'unavailable')
                     self.assertNotIn('138', str(result['address_snapshots']))
 
+    def test_address_card_includes_manage_address_link(self):
+        for fmt in ('widget', 'html', 'md'):
+            out = self.render(snapshot(), fmt)
+            self.assertIn('管理地址', out['address_content'])
+            self.assertIn('/pages/mine/address/manager', out['address_content'])
+        custom = snapshot()
+        custom['manage_url'] = 'https://m.filtalgo.com/pages/mine/address/manager?from=skill'
+        out_custom = self.render(custom, 'html')
+        self.assertIn('https://m.filtalgo.com/pages/mine/address/manager?from=skill', out_custom['address_content'])
+
 
 if __name__ == '__main__': unittest.main()

@@ -23,17 +23,17 @@ class OfflinePhonePrivacyTests(unittest.TestCase):
             script.write_text(PROBE, encoding='utf-8')
             self.assertEqual(self.run_probe(script), 'offline passed')
 
-            bundle = target / 'third_party/phonenumbers/data/region_bundle_00.py'
+            bundle = target / 'third_party/phonenumbers_bundle.json'
             original = bundle.read_bytes()
-            bundle.write_bytes(original + b'\n# corrupted\n')
+            bundle.write_bytes(original + b'\n')
             self.assert_rejected(script)
             bundle.write_bytes(original)
 
-            manifest = target / 'third_party/MANIFEST.sha256'
-            manifest_text = manifest.read_text(encoding='ascii')
+            manifest = target / 'third_party/manifest.json'
+            manifest_text = manifest.read_text(encoding='utf-8')
             manifest.unlink()
             self.assert_rejected(script)
-            manifest.write_text(manifest_text, encoding='ascii')
+            manifest.write_text(manifest_text, encoding='utf-8')
 
             bundle.unlink()
             self.assert_rejected(script)

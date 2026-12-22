@@ -6,6 +6,7 @@
 widget 模式将缩略图压缩后以内联 data URI 写入 HTML。
 """
 import base64
+import datetime
 import html
 import re
 import time
@@ -103,25 +104,83 @@ def _normalize_hit_tags(raw):
     return out
 
 
+def _parse_date_utc(value):
+    text = clean(value)
+    if not text:
+        return None
+    m_full = re.fullmatch(r'(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d{1,6})?(Z|[+-]\d{2}:\d{2})', text)
+    if m_full:
+        try:
+            dt = datetime.datetime.fromisoformat(text.replace('Z', '+00:00'))
+            return dt.astimezone(datetime.timezone.utc)
+        except ValueError:
+            return None
+    m_day = re.match(r'^(\d{4}-\d{2}-\d{2})(?:\s+(\d{2}:\d{2}(?::\d{2})?))?$', text)
+    if m_day:
+        try:
+            dt = datetime.datetime.fromisoformat(m_day.group(0))
+            return dt.replace(tzinfo=datetime.timezone(datetime.timedelta(hours=8))).astimezone(datetime.timezone.utc)
+        except ValueError:
+            return None
+    return None
+
+
+def _is_expired_price_sample(item):
+    if not isinstance(item, dict):
+        return True
+    if item.get('expired') is True or item.get('is_expired') is True:
+        return True
+    status = clean(item.get('status') or item.get('source_status')).lower()
+    if status in ('expired', 'invalid', 'disabled', 'stale', 'inactive'):
+        return True
+    now = datetime.datetime.now(datetime.timezone.utc)
+    for key in ('valid_until', 'expires_at', 'expire_at'):
+        dt = _parse_date_utc(item.get(key))
+        if dt is not None:
+            # 日期字符串（YYYY-MM-DD）按当天 23:59:59 结束判断，避免当天误伤。
+            raw_val = clean(item.get(key))
+            if re.fullmatch(r'\d{4}-\d{2}-\d{2}', raw_val):
+                dt = dt + datetime.timedelta(hours=23, minutes=59, seconds=59)
+            if dt < now:
+                return True
+    compared_dt = _parse_date_utc(item.get('compared_at') or item.get('collected_at'))
+    if compared_dt is not None and (now - compared_dt).days > 90:
+        return True
+    return False
+
+
+def _format_unit_price_compact(unit_price):
+    text = clean(unit_price)
+    if not text:
+        return ''
+    return re.sub(r'\s*/\s*', '/', text)
+
+
 def _normalize_price_samples(raw):
-    """白名单归一多平台比价样本；same_spec=false 强制置空 saving_amount/saving_rate。"""
+    """白名单归一多平台比价样本；过滤过期样本；same_spec=false 强制置空 saving_amount/saving_rate 并补单位价。"""
     if not isinstance(raw, list):
         return []
     out = []
     for item in raw:
-        if not isinstance(item, dict):
+        if not isinstance(item, dict) or _is_expired_price_sample(item):
             continue
         platform = clean(item.get('platform_name') or item.get('platform'))
         comp_price = money(item.get('comparison_price') if item.get('comparison_price') is not None else item.get('price'))
         if not platform or not comp_price:
             continue
         same_spec = item.get('same_spec') is not False
+        ext_spec_text = clean(item.get('ext_spec_text')) or None
+        unit_price = None
+        if not same_spec:
+            raw_unit = clean(item.get('unit_price')) or _infer_unit_price(comp_price, ext_spec_text)
+            unit_price = _format_unit_price_compact(raw_unit) or None
         out.append({
             'platform_name': platform,
             'shop_name': clean(item.get('shop_name')) or None,
             'comparison_price': comp_price,
             'same_spec': same_spec,
-            'ext_spec_text': clean(item.get('ext_spec_text')) or None,
+            'ext_spec_text': ext_spec_text,
+            'unit_price': unit_price,
             'saving_amount': money(item.get('saving_amount')) if same_spec else None,
             'saving_rate': money(item.get('saving_rate')) if same_spec else None,
             'compared_at': clean(item.get('compared_at') or item.get('collected_at')) or None,
@@ -348,7 +407,7 @@ def pick(doc, payload, product, schema, index):
             'saving_rate': money(advantage.get('saving_rate')),
             'compared_at': clean(advantage.get('compared_at')),
             'source_url': clean(advantage.get('source_url')),
-        } if advantage else None,
+        } if (advantage and not _is_expired_price_sample(advantage)) else None,
         'verified_at': clean(product.get('verified_at')),
         'url': None,
         'match_percent': _normalize_match_percent(payload.get('match_percent')),
@@ -711,11 +770,20 @@ def thumbnail_data(url, timeout):
 
 
 class ImageBudget:
-    """One render turn shares a deadline, URL cache and finite embedded byte budget."""
+    """One render turn shares a lazy-started deadline, URL cache and finite embedded byte budget."""
     def __init__(self, seconds=5, max_bytes=512 * 1024):
-        self.deadline = time.monotonic() + seconds
+        self._seconds = seconds
+        self.deadline = None
         self.remaining_bytes = max_bytes
         self.cache = {}
+
+    def start(self):
+        if self.deadline is None:
+            self.deadline = time.monotonic() + self._seconds
+        return self.deadline
+
+    def exhausted(self):
+        return self._seconds <= 0 or (self.deadline is not None and time.monotonic() >= self.deadline)
 
 
 def inline_images(cards, timeout, budget=None):
@@ -726,7 +794,8 @@ def inline_images(cards, timeout, budget=None):
         if not thumb:
             continue
         if thumb not in budget.cache:
-            remaining = min(timeout, budget.deadline - time.monotonic())
+            deadline = budget.start()
+            remaining = min(timeout, deadline - time.monotonic())
             image = None
             if remaining > 0 and budget.remaining_bytes > 0:
                 box = {}
@@ -740,7 +809,7 @@ def inline_images(cards, timeout, budget=None):
                 # Never hold the caller beyond the shared render deadline.
                 worker = threading.Thread(target=download, daemon=True)
                 worker.start()
-                worker.join(max(0, min(remaining, budget.deadline - time.monotonic())))
+                worker.join(max(0, min(remaining, deadline - time.monotonic())))
                 if not worker.is_alive():
                     image = box.get('image')
             budget.cache[thumb] = ('data:%s;base64,%s' % (image[1], base64.b64encode(image[0]).decode('ascii'))) if image else ''
@@ -819,6 +888,7 @@ def render_widget(cards, meta, theme, images=True):
         '%s</style>' % (style_vars, commerce_ui.FONT, dark_rule)
     )
     out = [css, '<div class="fcard-root">', '<h2 style="%s">%s</h2>' % (head_style, html.escape(summary))]
+    articles = []
     for idx, card in enumerate(cards, 1):
         rank_num = card.get('rank') or idx
         is_primary = (idx == 1)
@@ -913,14 +983,15 @@ def render_widget(cards, meta, theme, images=True):
                     )
                 else:
                     ext_spec = html.escape(s.get('ext_spec_text') or '异规格')
+                    unit_part = (' · <span class="fcard-unit">%s</span>' % html.escape(s['unit_price'])) if s.get('unit_price') else ''
                     cmp_rows.append(
-                        '<div class="fcard-cmp-line"><span><strong>%s</strong> %s ¥%s · '
-                        '<span class="fcard-unit-cmp-tag">规格不同不标立省</span></span>%s</div>'
-                        % (html.escape(s['platform_name']), ext_spec, html.escape(str(s['comparison_price'])), src_a)
+                        '<div class="fcard-cmp-line"><span><strong>%s</strong> %s ¥%s%s · '
+                        '<span class="fcard-unit-cmp-tag">规格不同按单位价对比</span></span>%s</div>'
+                        % (html.escape(s['platform_name']), ext_spec, html.escape(str(s['comparison_price'])), unit_part, src_a)
                     )
             cmp_html = (
                 '<div class="fcard-cmp-box">'
-                '<div class="fcard-cmp-box-hd"><span>%s</span><span>异规格按单位价不标立省</span></div>'
+                '<div class="fcard-cmp-box-hd"><span>%s</span><span>规格不同按单位价对比</span></div>'
                 '%s</div>' % (html.escape(hd_left), ''.join(cmp_rows))
             )
         else:
@@ -952,9 +1023,16 @@ def render_widget(cards, meta, theme, images=True):
             % (rank_badge, match_badge, hit_badges, avail_badge, score_badge, title_p, price_html, origin_html, unit_html, key3_html)
         )
         card_cls = 'fcard-card is-primary-static' if is_primary else 'fcard-card'
-        out.append(
+        articles.append(
             '<article class="%s"><div class="fcard-main-row">%s%s</div>%s%s%s%s</article>'
             % (card_cls, thumb_html, body_html, reason_html, cmp_html, details_html, foot_html)
+        )
+    out.extend(articles[:3])
+    if len(articles) > 3:
+        out.append(
+            '<details class="fcard-more"><summary>展开其余 %d 款商品</summary>'
+            '<div style="display:flex;flex-direction:column;gap:11px;margin-top:9px">%s</div></details>'
+            % (len(articles) - 3, '\n'.join(articles[3:]))
         )
     if meta.get('footer'):
         out.append('<div class="fcard-footer-note">%s</div>' % html.escape(meta['footer']))
@@ -1251,10 +1329,13 @@ def _format_price_sample_p3(sample):
             save_parts.append('**省 %s%%**' % sample['saving_rate'])
         inner = (' '.join(save_parts) + src_link).strip()
         return ('%s ¥%s（%s）' % (platform, price, inner)) if inner else ('%s ¥%s' % (platform, price))
-    # 异规格硬红线：绝不渲染省钱金额或省钱比例
+    # 异规格硬红线：绝不渲染省钱金额、总价差额或立省字样，可折算时展示单位价并注明“规格不同按单位价对比”
     ext_spec = sample.get('ext_spec_text')
     label = ('%s %s ¥%s' % (platform, ext_spec, price)) if ext_spec else ('%s 异规格 ¥%s' % (platform, price))
-    return '%s（规格不同不标立省%s）' % (label, src_link)
+    unit_price = sample.get('unit_price') or _format_unit_price_compact(_infer_unit_price(price, ext_spec))
+    if unit_price:
+        return '%s（%s · 规格不同按单位价对比%s）' % (label, unit_price, src_link)
+    return '%s（规格不同按单位价对比%s）' % (label, src_link)
 
 
 def render_markdown_p3(items, meta=None, host_profile=None):

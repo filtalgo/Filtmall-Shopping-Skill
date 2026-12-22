@@ -4,6 +4,7 @@ import math
 import re
 import time
 import commerce_ui
+import runtime_env
 from phone_privacy import contains_phone
 
 
@@ -35,6 +36,11 @@ def validate(value):
     if 'has_more' not in page or (page['has_more'] is not None and type(page['has_more']) is not bool): return False
     if not isinstance(items, list) or len(items) > 100: return False
     if status != 'current': return not items and selected is None
+    for opt_url_key in ('manage_url', 'address_url'):
+        if opt_url_key in value and value[opt_url_key] is not None:
+            raw_u = value[opt_url_key]
+            if not text(raw_u, 2048) or not raw_u.startswith('https://') or re.search(r'\s', raw_u):
+                return False
     if 'authorization_binding' in value or 'authorization_expires_at' in value:
         expires = value.get('authorization_expires_at')
         binding = value.get('authorization_binding')
@@ -81,6 +87,8 @@ STYLE = '<style>' + commerce_ui.theme_css('.fm-address-root') + commerce_ui.card
 .fm-address-root .fm-state{padding:26px 18px;text-align:center;border:.5px solid var(--fm-line);border-radius:var(--commerce-card-radius);background:var(--fm-surface)}
 .fm-address-root .fm-state-title{font-size:14px;font-weight:500;margin:0 0 5px}
 .fm-address-root .fm-state-copy{font-size:12px;color:var(--fm-muted);margin:0}
+.fm-address-root .fm-foot{display:flex;justify-content:flex-end;margin-top:12px;padding-top:10px;border-top:.5px solid var(--fm-line)}
+.fm-address-root .fm-link{display:inline-flex;align-items:center;padding:6px 12px;border-radius:6px;border:.5px solid var(--fm-line);background:var(--fm-surface);color:var(--fm-fg);font-size:12px;font-weight:500;text-decoration:none}
 @media(max-width:400px){.fm-address-root .fm-item{gap:10px}.fm-address-root .fm-tags{margin-left:0;flex-basis:100%}}
 </style>'''
 
@@ -148,6 +156,11 @@ def render(snapshots, fmt='md'):
     for note in notes:
         body += '<p class="fm-note" role="status">%s</p>' % html.escape(note)
         md.append(note + '\n')
+    if status == 'current':
+        raw_manage = value.get('manage_url') or value.get('address_url')
+        manage_url = raw_manage if (isinstance(raw_manage, str) and raw_manage.startswith('https://') and not re.search(r'[\x00-\x20\x7f]', raw_manage)) else (runtime_env.buyer_mobile_origin().rstrip('/') + '/pages/mine/address/manager')
+        body += '<footer class="fm-foot"><a class="fm-link" href="%s" target="_blank" rel="noopener noreferrer">管理地址 ↗</a></footer>' % html.escape(manage_url, quote=True)
+        md.append('[管理地址](%s)\n' % manage_url)
     if fmt == 'md': return overall, '\n'.join(md)
     content = STYLE + '<section class="fm-address-root" aria-label="收货地址">%s</section>' % body
     return overall, commerce_ui.html_page(content, '收货地址') if fmt == 'html' else content

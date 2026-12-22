@@ -43,5 +43,5 @@ python3 "<skill-dir>/scripts/region_lookup.py"
 
 ## 号码隐私与离线依赖
 
-- 包内 `third_party/` 以纯 Python 源码形式提供固定版本的离线 `phonenumberslite` 库，并用 `MANIFEST.sha256` 校验随包文件（许可说明见 [../third_party/README.md](../third_party/README.md)），复制安装 Skill 时必须完整保留该目录，缺失或被修改会拒绝启动。
+- 包内 `third_party/` 以纯 Python 源码包（`phonenumbers_bundle.json`）形式提供固定版本的离线 `phonenumberslite` 库，并用 `manifest.json` 校验随包文件（许可说明见 [../third_party/README.md](../third_party/README.md)），复制安装 Skill 时必须完整保留该目录，缺失或被修改会拒绝启动。
 - 地址快照中的手机号仅接受 `138****1234` 脱敏格式；姓名、地区或详细地址字段若夹带完整电话号码会被拦截降级为不可用。自由文本中的完整号码（含国际区号、分机与 Unicode 数字）展示为 `[号码已隐藏]`，不得在回复中反推或复述完整号码。

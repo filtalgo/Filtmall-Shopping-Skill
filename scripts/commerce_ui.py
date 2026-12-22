@@ -1,5 +1,29 @@
 """Shared presentation primitives for product, cart and shipping address cards."""
 import html
+import re
+
+_FREE_TEXT_ID_RE = re.compile(r'(?<![A-Za-z0-9])(?:[OA]\d{10,}|[A-Za-z]{1,4}\d{9,}|\d{14,})(?![A-Za-z0-9])')
+
+
+def mask_identifier(value):
+    """Mask private business identifiers (orders, after-sales, tracking nos) for display."""
+    text = str(value or '').strip()
+    if not text:
+        return ''
+    if '*' in text:
+        return text
+    if len(text) >= 10:
+        return text[:4] + '****' + text[-4:]
+    if len(text) >= 6:
+        return text[:2] + '****' + text[-2:]
+    return text
+
+
+def mask_text_identifiers(value):
+    """Mask embedded long order/after-sale/tracking identifiers in free text logs."""
+    if not isinstance(value, str) or not value:
+        return ''
+    return _FREE_TEXT_ID_RE.sub(lambda m: mask_identifier(m.group(0)), value)
 
 FONT = 'var(--font-sans,system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif)'
 LIGHT = {'fg':'#111', 'muted':'#6b6b66', 'line':'rgba(0,0,0,.14)',

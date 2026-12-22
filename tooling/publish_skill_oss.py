@@ -28,11 +28,11 @@ HEX64_RE = re.compile(r"^[a-f0-9]{64}$")
 SAFE_HEADER_VALUE_RE = re.compile(r"^[^\r\n]+$")
 
 ARCHIVE_ROOT = "filtmall-shopping"
-INCLUDED_ROOT_FILES = ("LICENSE", "README.md", "README_en.md", "SKILL.md", "defaults.json")
+INCLUDED_ROOT_FILES = ("LICENSE.txt", "README.md", "README_en.md", "SKILL.md", "defaults.json")
 INCLUDED_DIRS = ("agents", "assets", "data", "references", "scripts", "third_party")
 REQUIRED_ARCHIVE_ENTRIES = (
     f"{ARCHIVE_ROOT}/SKILL.md",
-    f"{ARCHIVE_ROOT}/LICENSE",
+    f"{ARCHIVE_ROOT}/LICENSE.txt",
 )
 REQUIRED_ARCHIVE_DIRS = ("scripts", "data", "third_party")
 EXCLUDED_DIR_NAMES = {"__pycache__", ".git", ".github"}
