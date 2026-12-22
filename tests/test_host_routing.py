@@ -221,7 +221,7 @@ def _p3_product_result(same_spec_second=False, include_legacy_text=False):
 
 class M1P3PresentationTests(unittest.TestCase):
     def test_version_and_six_hosts_with_qoder(self):
-        self.assertEqual(service.skill_version(), '3.0.3')
+        self.assertEqual(service.skill_version(), '3.0.4')
         self.assertEqual(len(hosts.HOSTS), 6)
         self.assertEqual(hosts.normalize('Qoder'), 'qoder')
         self.assertEqual(

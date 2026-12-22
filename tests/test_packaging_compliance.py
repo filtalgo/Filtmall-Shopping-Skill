@@ -37,11 +37,11 @@ class PackagingComplianceTests(unittest.TestCase):
 
     def test_pack_all_targets_creates_platform_specific_archives(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            results = pack_skill.pack_all_targets(tmpdir, ROOT, version='v3.0.3')
+            results = pack_skill.pack_all_targets(tmpdir, ROOT, version='v3.0.4')
             by_target = {target: path for target, path, _ in results}
             self.assertEqual(set(by_target), {'standard', 'clawhub'})
-            self.assertEqual(by_target['standard'].name, 'filtmall-shopping-v3.0.3.zip')
-            self.assertEqual(by_target['clawhub'].name, 'filtmall-shopping-clawhub-v3.0.3.zip')
+            self.assertEqual(by_target['standard'].name, 'filtmall-shopping-v3.0.4.zip')
+            self.assertEqual(by_target['clawhub'].name, 'filtmall-shopping-clawhub-v3.0.4.zip')
 
             with zipfile.ZipFile(by_target['standard']) as zf:
                 names = zf.namelist()
