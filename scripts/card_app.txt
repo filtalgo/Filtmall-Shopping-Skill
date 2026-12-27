@@ -2,658 +2,28 @@
 (() => {
 'use strict';
 var qrcode = function() {
-var qrcode=function(typeNumber,errorCorrectionLevel){
-var PAD0=0xEC;
-var PAD1=0x11;
-var _typeNumber=typeNumber;
-var _errorCorrectionLevel=QRErrorCorrectionLevel[errorCorrectionLevel];
-var _modules=null;
-var _moduleCount=0;
-var _dataCache=null;
-var _dataList=[];
-var _this={};
-var makeImpl=function(test,maskPattern){
-_moduleCount=_typeNumber*4+17;
-_modules=function(moduleCount){
-var modules=new Array(moduleCount);
-for(var row=0;row<moduleCount;row+=1){
-modules[row]=new Array(moduleCount);
-for(var col=0;col<moduleCount;col+=1){
-modules[row][col]=null;
-}
-}
-return modules;
-}(_moduleCount);
-setupPositionProbePattern(0,0);
-setupPositionProbePattern(_moduleCount-7,0);
-setupPositionProbePattern(0,_moduleCount-7);
-setupPositionAdjustPattern();
-setupTimingPattern();
-setupTypeInfo(test,maskPattern);
-if(_typeNumber>=7){
-setupTypeNumber(test);
-}
-if(_dataCache==null){
-_dataCache=createData(_typeNumber,_errorCorrectionLevel,_dataList);
-}
-mapData(_dataCache,maskPattern);
-};
-var setupPositionProbePattern=function(row,col){
-for(var r=-1;r<=7;r+=1){
-if(row+r<=-1||_moduleCount<=row+r)continue;
-for(var c=-1;c<=7;c+=1){
-if(col+c<=-1||_moduleCount<=col+c)continue;
-if((0<=r&&r<=6&&(c==0||c==6))
-||(0<=c&&c<=6&&(r==0||r==6))
-||(2<=r&&r<=4&&2<=c&&c<=4)){
-_modules[row+r][col+c]=true;
-}else{
-_modules[row+r][col+c]=false;
-}
-}
-}
-};
-var getBestMaskPattern=function(){
-var minLostPoint=0;
-var pattern=0;
-for(var i=0;i<8;i+=1){
-makeImpl(true,i);
-var lostPoint=QRUtil.getLostPoint(_this);
-if(i==0||minLostPoint>lostPoint){
-minLostPoint=lostPoint;
-pattern=i;
-}
-}
-return pattern;
-};
-var setupTimingPattern=function(){
-for(var r=8;r<_moduleCount-8;r+=1){
-if(_modules[r][6]!=null){
-continue;
-}
-_modules[r][6]=(r % 2==0);
-}
-for(var c=8;c<_moduleCount-8;c+=1){
-if(_modules[6][c]!=null){
-continue;
-}
-_modules[6][c]=(c % 2==0);
-}
-};
-var setupPositionAdjustPattern=function(){
-var pos=QRUtil.getPatternPosition(_typeNumber);
-for(var i=0;i<pos.length;i+=1){
-for(var j=0;j<pos.length;j+=1){
-var row=pos[i];
-var col=pos[j];
-if(_modules[row][col]!=null){
-continue;
-}
-for(var r=-2;r<=2;r+=1){
-for(var c=-2;c<=2;c+=1){
-if(r==-2||r==2||c==-2||c==2
-||(r==0&&c==0)){
-_modules[row+r][col+c]=true;
-}else{
-_modules[row+r][col+c]=false;
-}
-}
-}
-}
-}
-};
-var setupTypeNumber=function(test){
-var bits=QRUtil.getBCHTypeNumber(_typeNumber);
-for(var i=0;i<18;i+=1){
-var mod=(!test&&((bits>>i)&1)==1);
-_modules[Math.floor(i/3)][i % 3+_moduleCount-8-3]=mod;
-}
-for(var i=0;i<18;i+=1){
-var mod=(!test&&((bits>>i)&1)==1);
-_modules[i % 3+_moduleCount-8-3][Math.floor(i/3)]=mod;
-}
-};
-var setupTypeInfo=function(test,maskPattern){
-var data=(_errorCorrectionLevel<<3)|maskPattern;
-var bits=QRUtil.getBCHTypeInfo(data);
-for(var i=0;i<15;i+=1){
-var mod=(!test&&((bits>>i)&1)==1);
-if(i<6){
-_modules[i][8]=mod;
-}else if(i<8){
-_modules[i+1][8]=mod;
-}else{
-_modules[_moduleCount-15+i][8]=mod;
-}
-}
-for(var i=0;i<15;i+=1){
-var mod=(!test&&((bits>>i)&1)==1);
-if(i<8){
-_modules[8][_moduleCount-i-1]=mod;
-}else if(i<9){
-_modules[8][15-i-1+1]=mod;
-}else{
-_modules[8][15-i-1]=mod;
-}
-}
-_modules[_moduleCount-8][8]=(!test);
-};
-var mapData=function(data,maskPattern){
-var inc=-1;
-var row=_moduleCount-1;
-var bitIndex=7;
-var byteIndex=0;
-var maskFunc=QRUtil.getMaskFunction(maskPattern);
-for(var col=_moduleCount-1;col>0;col-=2){
-if(col==6)col-=1;
-while(true){
-for(var c=0;c<2;c+=1){
-if(_modules[row][col-c]==null){
-var dark=false;
-if(byteIndex<data.length){
-dark=(((data[byteIndex]>>>bitIndex)&1)==1);
-}
-var mask=maskFunc(row,col-c);
-if(mask){
-dark=!dark;
-}
-_modules[row][col-c]=dark;
-bitIndex-=1;
-if(bitIndex==-1){
-byteIndex+=1;
-bitIndex=7;
-}
-}
-}
-row+=inc;
-if(row<0||_moduleCount<=row){
-row-=inc;
-inc=-inc;
-break;
-}
-}
-}
-};
-var createBytes=function(buffer,rsBlocks){
-var offset=0;
-var maxDcCount=0;
-var maxEcCount=0;
-var dcdata=new Array(rsBlocks.length);
-var ecdata=new Array(rsBlocks.length);
-for(var r=0;r<rsBlocks.length;r+=1){
-var dcCount=rsBlocks[r].dataCount;
-var ecCount=rsBlocks[r].totalCount-dcCount;
-maxDcCount=Math.max(maxDcCount,dcCount);
-maxEcCount=Math.max(maxEcCount,ecCount);
-dcdata[r]=new Array(dcCount);
-for(var i=0;i<dcdata[r].length;i+=1){
-dcdata[r][i]=0xff&buffer.getBuffer()[i+offset];
-}
-offset+=dcCount;
-var rsPoly=QRUtil.getErrorCorrectPolynomial(ecCount);
-var rawPoly=qrPolynomial(dcdata[r],rsPoly.getLength()-1);
-var modPoly=rawPoly.mod(rsPoly);
-ecdata[r]=new Array(rsPoly.getLength()-1);
-for(var i=0;i<ecdata[r].length;i+=1){
-var modIndex=i+modPoly.getLength()-ecdata[r].length;
-ecdata[r][i]=(modIndex>=0)?modPoly.getAt(modIndex):0;
-}
-}
-var totalCodeCount=0;
-for(var i=0;i<rsBlocks.length;i+=1){
-totalCodeCount+=rsBlocks[i].totalCount;
-}
-var data=new Array(totalCodeCount);
-var index=0;
-for(var i=0;i<maxDcCount;i+=1){
-for(var r=0;r<rsBlocks.length;r+=1){
-if(i<dcdata[r].length){
-data[index]=dcdata[r][i];
-index+=1;
-}
-}
-}
-for(var i=0;i<maxEcCount;i+=1){
-for(var r=0;r<rsBlocks.length;r+=1){
-if(i<ecdata[r].length){
-data[index]=ecdata[r][i];
-index+=1;
-}
-}
-}
-return data;
-};
-var createData=function(typeNumber,errorCorrectionLevel,dataList){
-var rsBlocks=QRRSBlock.getRSBlocks(typeNumber,errorCorrectionLevel);
-var buffer=qrBitBuffer();
-for(var i=0;i<dataList.length;i+=1){
-var data=dataList[i];
-buffer.put(data.getMode(),4);
-buffer.put(data.getLength(),QRUtil.getLengthInBits(data.getMode(),typeNumber));
-data.write(buffer);
-}
-var totalDataCount=0;
-for(var i=0;i<rsBlocks.length;i+=1){
-totalDataCount+=rsBlocks[i].dataCount;
-}
-if(buffer.getLengthInBits()>totalDataCount*8){
-throw 'code length overflow. ('
-+buffer.getLengthInBits()
-+ '>'
-+totalDataCount*8
-+ ')';
-}
-if(buffer.getLengthInBits()+4<=totalDataCount*8){
-buffer.put(0,4);
-}
-while(buffer.getLengthInBits()% 8!=0){
-buffer.putBit(false);
-}
-while(true){
-if(buffer.getLengthInBits()>=totalDataCount*8){
-break;
-}
-buffer.put(PAD0,8);
-if(buffer.getLengthInBits()>=totalDataCount*8){
-break;
-}
-buffer.put(PAD1,8);
-}
-return createBytes(buffer,rsBlocks);
-};
-_this.addData=function(d){_dataList.push(qr8BitByte(String(d)));_dataCache=null;};
-_this.isDark=function(row,col){
-if(row<0||_moduleCount<=row||col<0||_moduleCount<=col){
-throw row + ',' + col;
-}
-return _modules[row][col];
-};
-_this.getModuleCount=function(){
-return _moduleCount;
-};
-_this.make=function(){
-if(_typeNumber<1){
-var typeNumber=1;
-for(;typeNumber<40;typeNumber++){
-var rsBlocks=QRRSBlock.getRSBlocks(typeNumber,_errorCorrectionLevel);
-var buffer=qrBitBuffer();
-for(var i=0;i<_dataList.length;i++){
-var data=_dataList[i];
-buffer.put(data.getMode(),4);
-buffer.put(data.getLength(),QRUtil.getLengthInBits(data.getMode(),typeNumber));
-data.write(buffer);
-}
-var totalDataCount=0;
-for(var i=0;i<rsBlocks.length;i++){
-totalDataCount+=rsBlocks[i].dataCount;
-}
-if(buffer.getLengthInBits()<=totalDataCount*8){
-break;
-}
-}
-_typeNumber=typeNumber;
-}
-makeImpl(false,getBestMaskPattern());
-};
-return _this;};
-qrcode.stringToBytes=function(s){var u=[],i=0,c;for(;i<s.length;i++){c=s.charCodeAt(i);if(c<128)u.push(c);else if(c<2048)u.push(192|(c>>6),128|(c&63));else if(c<55296||c>=57344)u.push(224|(c>>12),128|((c>>6)&63),128|(c&63));else{i++;c=65536+(((c&1023)<<10)|(s.charCodeAt(i)&1023));u.push(240|(c>>18),128|((c>>12)&63),128|((c>>6)&63),128|(c&63));}}return u;};
-var QRMode={
-MODE_NUMBER:1<<0,MODE_ALPHA_NUM:1<<1,MODE_8BIT_BYTE:1<<2,MODE_KANJI:1<<3
-};
-var QRErrorCorrectionLevel={
-L:1,M:0,Q:3,H:2
-};
-var QRMaskPattern={
-PATTERN000:0,PATTERN001:1,PATTERN010:2,PATTERN011:3,PATTERN100:4,PATTERN101:5,PATTERN110:6,PATTERN111:7
-};
-var QRUtil=function(){
-var PATTERN_POSITION_TABLE=[[],[6,18],[6,22],[6,26],[6,30],[6,34],[6,22,38],[6,24,42],[6,26,46],[6,28,50],[6,30,54],[6,32,58],[6,34,62],[6,26,46,66],[6,26,48,70],[6,26,50,74],[6,30,54,78],[6,30,56,82],[6,30,58,86],[6,34,62,90],[6,28,50,72,94],[6,26,50,74,98],[6,30,54,78,102],[6,28,54,80,106],[6,32,58,84,110],[6,30,58,86,114],[6,34,62,90,118],[6,26,50,74,98,122],[6,30,54,78,102,126],[6,26,52,78,104,130],[6,30,56,82,108,134],[6,34,60,86,112,138],[6,30,58,86,114,142],[6,34,62,90,118,146],[6,30,54,78,102,126,150],[6,24,50,76,102,128,154],[6,28,54,80,106,132,158],[6,32,58,84,110,136,162],[6,26,54,82,110,138,166],[6,30,58,86,114,142,170]];
-var G15=(1<<10)|(1<<8)|(1<<5)|(1<<4)|(1<<2)|(1<<1)|(1<<0);
-var G18=(1<<12)|(1<<11)|(1<<10)|(1<<9)|(1<<8)|(1<<5)|(1<<2)|(1<<0);
-var G15_MASK=(1<<14)|(1<<12)|(1<<10)|(1<<4)|(1<<1);
-var _this={};
-var getBCHDigit=function(data){
-var digit=0;
-while(data!=0){
-digit+=1;
-data>>>=1;
-}
-return digit;
-};
-_this.getBCHTypeInfo=function(data){
-var d=data<<10;
-while(getBCHDigit(d)-getBCHDigit(G15)>=0){
-d ^=(G15<<(getBCHDigit(d)-getBCHDigit(G15)));
-}
-return ((data<<10)|d)^ G15_MASK;
-};
-_this.getBCHTypeNumber=function(data){
-var d=data<<12;
-while(getBCHDigit(d)-getBCHDigit(G18)>=0){
-d ^=(G18<<(getBCHDigit(d)-getBCHDigit(G18)));
-}
-return (data<<12)|d;
-};
-_this.getPatternPosition=function(typeNumber){
-return PATTERN_POSITION_TABLE[typeNumber-1];
-};
-_this.getMaskFunction=function(maskPattern){
-switch(maskPattern){
-case QRMaskPattern.PATTERN000:
-return function(i,j){return (i+j)% 2==0;};
-case QRMaskPattern.PATTERN001:
-return function(i,j){return i % 2==0;};
-case QRMaskPattern.PATTERN010:
-return function(i,j){return j % 3==0;};
-case QRMaskPattern.PATTERN011:
-return function(i,j){return (i+j)% 3==0;};
-case QRMaskPattern.PATTERN100:
-return function(i,j){return (Math.floor(i/2)+Math.floor(j/3))% 2==0;};
-case QRMaskPattern.PATTERN101:
-return function(i,j){return (i*j)% 2+(i*j)% 3==0;};
-case QRMaskPattern.PATTERN110:
-return function(i,j){return ((i*j)% 2+(i*j)% 3)% 2==0;};
-case QRMaskPattern.PATTERN111:
-return function(i,j){return ((i*j)% 3+(i+j)% 2)% 2==0;};
-default:
-throw 'bad maskPattern:' + maskPattern;
-}
-};
-_this.getErrorCorrectPolynomial=function(errorCorrectLength){
-var a=qrPolynomial([1],0);
-for(var i=0;i<errorCorrectLength;i+=1){
-a=a.multiply(qrPolynomial([1,QRMath.gexp(i)],0));
-}
-return a;
-};
-_this.getLengthInBits=function(mode,type){
-if(1<=type&&type<10){
-switch(mode){
-case QRMode.MODE_NUMBER:return 10;
-case QRMode.MODE_ALPHA_NUM:return 9;
-case QRMode.MODE_8BIT_BYTE:return 8;
-case QRMode.MODE_KANJI:return 8;
-default:
-throw 'mode:' + mode;
-}
-}else if(type<27){
-switch(mode){
-case QRMode.MODE_NUMBER:return 12;
-case QRMode.MODE_ALPHA_NUM:return 11;
-case QRMode.MODE_8BIT_BYTE:return 16;
-case QRMode.MODE_KANJI:return 10;
-default:
-throw 'mode:' + mode;
-}
-}else if(type<41){
-switch(mode){
-case QRMode.MODE_NUMBER:return 14;
-case QRMode.MODE_ALPHA_NUM:return 13;
-case QRMode.MODE_8BIT_BYTE:return 16;
-case QRMode.MODE_KANJI:return 12;
-default:
-throw 'mode:' + mode;
-}
-}else{
-throw 'type:' + type;
-}
-};
-_this.getLostPoint=function(qrcode){
-var moduleCount=qrcode.getModuleCount();
-var lostPoint=0;
-for(var row=0;row<moduleCount;row+=1){
-for(var col=0;col<moduleCount;col+=1){
-var sameCount=0;
-var dark=qrcode.isDark(row,col);
-for(var r=-1;r<=1;r+=1){
-if(row+r<0||moduleCount<=row+r){
-continue;
-}
-for(var c=-1;c<=1;c+=1){
-if(col+c<0||moduleCount<=col+c){
-continue;
-}
-if(r==0&&c==0){
-continue;
-}
-if(dark==qrcode.isDark(row+r,col+c)){
-sameCount+=1;
-}
-}
-}
-if(sameCount>5){
-lostPoint+=(3+sameCount-5);
-}
-}
-};
-for(var row=0;row<moduleCount-1;row+=1){
-for(var col=0;col<moduleCount-1;col+=1){
-var count=0;
-if(qrcode.isDark(row,col))count+=1;
-if(qrcode.isDark(row+1,col))count+=1;
-if(qrcode.isDark(row,col+1))count+=1;
-if(qrcode.isDark(row+1,col+1))count+=1;
-if(count==0||count==4){
-lostPoint+=3;
-}
-}
-}
-for(var row=0;row<moduleCount;row+=1){
-for(var col=0;col<moduleCount-6;col+=1){
-if(qrcode.isDark(row,col)
-&&!qrcode.isDark(row,col+1)
-&&qrcode.isDark(row,col+2)
-&&qrcode.isDark(row,col+3)
-&&qrcode.isDark(row,col+4)
-&&!qrcode.isDark(row,col+5)
-&&qrcode.isDark(row,col+6)){
-lostPoint+=40;
-}
-}
-}
-for(var col=0;col<moduleCount;col+=1){
-for(var row=0;row<moduleCount-6;row+=1){
-if(qrcode.isDark(row,col)
-&&!qrcode.isDark(row+1,col)
-&&qrcode.isDark(row+2,col)
-&&qrcode.isDark(row+3,col)
-&&qrcode.isDark(row+4,col)
-&&!qrcode.isDark(row+5,col)
-&&qrcode.isDark(row+6,col)){
-lostPoint+=40;
-}
-}
-}
-var darkCount=0;
-for(var col=0;col<moduleCount;col+=1){
-for(var row=0;row<moduleCount;row+=1){
-if(qrcode.isDark(row,col)){
-darkCount+=1;
-}
-}
-}
-var ratio=Math.abs(100*darkCount/moduleCount/moduleCount-50)/5;
-lostPoint+=ratio*10;
-return lostPoint;
-};
-return _this;
-}();
-var QRMath=function(){
-var EXP_TABLE=new Array(256);
-var LOG_TABLE=new Array(256);
-for(var i=0;i<8;i+=1){
-EXP_TABLE[i]=1<<i;
-}
-for(var i=8;i<256;i+=1){
-EXP_TABLE[i]=EXP_TABLE[i-4]
-^ EXP_TABLE[i-5]
-^ EXP_TABLE[i-6]
-^ EXP_TABLE[i-8];
-}
-for(var i=0;i<255;i+=1){
-LOG_TABLE[EXP_TABLE[i]]=i;
-}
-var _this={};
-_this.glog=function(n){
-if(n<1){
-throw 'glog(' + n + ')';
-}
-return LOG_TABLE[n];
-};
-_this.gexp=function(n){
-while(n<0){
-n+=255;
-}
-while(n>=256){
-n-=255;
-}
-return EXP_TABLE[n];
-};
-return _this;
-}();
-function qrPolynomial(num,shift){
-if (typeof num.length == 'undefined') {
-throw num.length + '/' + shift;
-}
-var _num=function(){
-var offset=0;
-while(offset<num.length&&num[offset]==0){
-offset+=1;
-}
-var _num=new Array(num.length-offset+shift);
-for(var i=0;i<num.length-offset;i+=1){
-_num[i]=num[i+offset];
-}
-return _num;
-}();
-var _this={};
-_this.getAt=function(index){
-return _num[index];
-};
-_this.getLength=function(){
-return _num.length;
-};
-_this.multiply=function(e){
-var num=new Array(_this.getLength()+e.getLength()-1);
-for(var i=0;i<_this.getLength();i+=1){
-for(var j=0;j<e.getLength();j+=1){
-num[i+j] ^=QRMath.gexp(QRMath.glog(_this.getAt(i))+QRMath.glog(e.getAt(j)));
-}
-}
-return qrPolynomial(num,0);
-};
-_this.mod=function(e){
-if(_this.getLength()-e.getLength()<0){
-return _this;
-}
-var ratio=QRMath.glog(_this.getAt(0))-QRMath.glog(e.getAt(0));
-var num=new Array(_this.getLength());
-for(var i=0;i<_this.getLength();i+=1){
-num[i]=_this.getAt(i);
-}
-for(var i=0;i<e.getLength();i+=1){
-num[i] ^=QRMath.gexp(QRMath.glog(e.getAt(i))+ratio);
-}
-return qrPolynomial(num,0).mod(e);
-};
-return _this;
-};
-var QRRSBlock=function(){
-var RS_BLOCK_TABLE=[[1,26,19],[1,26,16],[1,26,13],[1,26,9],[1,44,34],[1,44,28],[1,44,22],[1,44,16],[1,70,55],[1,70,44],[2,35,17],[2,35,13],[1,100,80],[2,50,32],[2,50,24],[4,25,9],[1,134,108],[2,67,43],[2,33,15,2,34,16],[2,33,11,2,34,12],[2,86,68],[4,43,27],[4,43,19],[4,43,15],[2,98,78],[4,49,31],[2,32,14,4,33,15],[4,39,13,1,40,14],[2,121,97],[2,60,38,2,61,39],[4,40,18,2,41,19],[4,40,14,2,41,15],[2,146,116],[3,58,36,2,59,37],[4,36,16,4,37,17],[4,36,12,4,37,13],[2,86,68,2,87,69],[4,69,43,1,70,44],[6,43,19,2,44,20],[6,43,15,2,44,16],[4,101,81],[1,80,50,4,81,51],[4,50,22,4,51,23],[3,36,12,8,37,13],[2,116,92,2,117,93],[6,58,36,2,59,37],[4,46,20,6,47,21],[7,42,14,4,43,15],[4,133,107],[8,59,37,1,60,38],[8,44,20,4,45,21],[12,33,11,4,34,12],[3,145,115,1,146,116],[4,64,40,5,65,41],[11,36,16,5,37,17],[11,36,12,5,37,13],[5,109,87,1,110,88],[5,65,41,5,66,42],[5,54,24,7,55,25],[11,36,12,7,37,13],[5,122,98,1,123,99],[7,73,45,3,74,46],[15,43,19,2,44,20],[3,45,15,13,46,16],[1,135,107,5,136,108],[10,74,46,1,75,47],[1,50,22,15,51,23],[2,42,14,17,43,15],[5,150,120,1,151,121],[9,69,43,4,70,44],[17,50,22,1,51,23],[2,42,14,19,43,15],[3,141,113,4,142,114],[3,70,44,11,71,45],[17,47,21,4,48,22],[9,39,13,16,40,14],[3,135,107,5,136,108],[3,67,41,13,68,42],[15,54,24,5,55,25],[15,43,15,10,44,16],[4,144,116,4,145,117],[17,68,42],[17,50,22,6,51,23],[19,46,16,6,47,17],[2,139,111,7,140,112],[17,74,46],[7,54,24,16,55,25],[34,37,13],[4,151,121,5,152,122],[4,75,47,14,76,48],[11,54,24,14,55,25],[16,45,15,14,46,16],[6,147,117,4,148,118],[6,73,45,14,74,46],[11,54,24,16,55,25],[30,46,16,2,47,17],[8,132,106,4,133,107],[8,75,47,13,76,48],[7,54,24,22,55,25],[22,45,15,13,46,16],[10,142,114,2,143,115],[19,74,46,4,75,47],[28,50,22,6,51,23],[33,46,16,4,47,17],[8,152,122,4,153,123],[22,73,45,3,74,46],[8,53,23,26,54,24],[12,45,15,28,46,16],[3,147,117,10,148,118],[3,73,45,23,74,46],[4,54,24,31,55,25],[11,45,15,31,46,16],[7,146,116,7,147,117],[21,73,45,7,74,46],[1,53,23,37,54,24],[19,45,15,26,46,16],[5,145,115,10,146,116],[19,75,47,10,76,48],[15,54,24,25,55,25],[23,45,15,25,46,16],[13,145,115,3,146,116],[2,74,46,29,75,47],[42,54,24,1,55,25],[23,45,15,28,46,16],[17,145,115],[10,74,46,23,75,47],[10,54,24,35,55,25],[19,45,15,35,46,16],[17,145,115,1,146,116],[14,74,46,21,75,47],[29,54,24,19,55,25],[11,45,15,46,46,16],[13,145,115,6,146,116],[14,74,46,23,75,47],[44,54,24,7,55,25],[59,46,16,1,47,17],[12,151,121,7,152,122],[12,75,47,26,76,48],[39,54,24,14,55,25],[22,45,15,41,46,16],[6,151,121,14,152,122],[6,75,47,34,76,48],[46,54,24,10,55,25],[2,45,15,64,46,16],[17,152,122,4,153,123],[29,74,46,14,75,47],[49,54,24,10,55,25],[24,45,15,46,46,16],[4,152,122,18,153,123],[13,74,46,32,75,47],[48,54,24,14,55,25],[42,45,15,32,46,16],[20,147,117,4,148,118],[40,75,47,7,76,48],[43,54,24,22,55,25],[10,45,15,67,46,16],[19,148,118,6,149,119],[18,75,47,31,76,48],[34,54,24,34,55,25],[20,45,15,61,46,16]];
-var qrRSBlock=function(totalCount,dataCount){
-var _this={};
-_this.totalCount=totalCount;
-_this.dataCount=dataCount;
-return _this;
-};
-var _this={};
-var getRsBlockTable=function(typeNumber,errorCorrectionLevel){
-switch(errorCorrectionLevel){
-case QRErrorCorrectionLevel.L:
-return RS_BLOCK_TABLE[(typeNumber-1)*4+0];
-case QRErrorCorrectionLevel.M:
-return RS_BLOCK_TABLE[(typeNumber-1)*4+1];
-case QRErrorCorrectionLevel.Q:
-return RS_BLOCK_TABLE[(typeNumber-1)*4+2];
-case QRErrorCorrectionLevel.H:
-return RS_BLOCK_TABLE[(typeNumber-1)*4+3];
-default:
-return undefined;
-}
-};
-_this.getRSBlocks=function(typeNumber,errorCorrectionLevel){
-var rsBlock=getRsBlockTable(typeNumber,errorCorrectionLevel);
-if (typeof rsBlock == 'undefined') {
-throw 'bad rs block @ typeNumber:' + typeNumber +
-'/errorCorrectionLevel:' + errorCorrectionLevel;
-}
-var length=rsBlock.length/3;
-var list=[];
-for(var i=0;i<length;i+=1){
-var count=rsBlock[i*3+0];
-var totalCount=rsBlock[i*3+1];
-var dataCount=rsBlock[i*3+2];
-for(var j=0;j<count;j+=1){
-list.push(qrRSBlock(totalCount,dataCount));
-}
-}
-return list;
-};
-return _this;
-}();
-var qrBitBuffer=function(){
-var _buffer=[];
-var _length=0;
-var _this={};
-_this.getBuffer=function(){
-return _buffer;
-};
-_this.getAt=function(index){
-var bufIndex=Math.floor(index/8);
-return ((_buffer[bufIndex]>>>(7-index % 8))&1)==1;
-};
-_this.put=function(num,length){
-for(var i=0;i<length;i+=1){
-_this.putBit(((num>>>(length-i-1))&1)==1);
-}
-};
-_this.getLengthInBits=function(){
-return _length;
-};
-_this.putBit=function(bit){
-var bufIndex=Math.floor(_length/8);
-if(_buffer.length<=bufIndex){
-_buffer.push(0);
-}
-if(bit){
-_buffer[bufIndex]|=(0x80>>>(_length % 8));
-}
-_length+=1;
-};
-return _this;
-};
-var qr8BitByte=function(data){
-var _mode=QRMode.MODE_8BIT_BYTE;
-var _data=data;
-var _bytes=qrcode.stringToBytes(data);
-var _this={};
-_this.getMode=function(){
-return _mode;
-};
-_this.getLength=function(buffer){
-return _bytes.length;
-};
-_this.write=function(buffer){
-for(var i=0;i<_bytes.length;i+=1){
-buffer.put(_bytes[i],8);
-}
-};
-return _this;
-};
+var qrcode=function(_t2,_ec){var PAD0=0xEC;var PAD1=0x11;var _ty=_t2;var _el=_EC[_ec];var _mo=null;var _mc=0;var _dc=null;var _dl=[];var _th={};var _mi=function(test,_mp){_mc=_ty*4+17;_mo=function(_m2){var modules=new Array(_m2);for(var row=0;row<_m2;row+=1){modules[row]=new Array(_m2);for(var col=0;col<_m2;col+=1){modules[row][col]=null;}}return modules;}(_mc);_pp(0,0);_pp(_mc-7,0);_pp(0,_mc-7);_ap();_tp();_ti(test,_mp);if(_ty>=7){_tn(test);}if(_dc==null){_dc=_cd(_ty,_el,_dl);}
+_md(_dc,_mp);};var _pp=function(row,col){for(var r=-1;r<=7;r+=1){if(row+r<=-1||_mc<=row+r)continue;for(var c=-1;c<=7;c+=1){if(col+c<=-1||_mc<=col+c)continue;if((0<=r&&r<=6&&(c==0||c==6))||(0<=c&&c<=6&&(r==0||r==6))||(2<=r&&r<=4&&2<=c&&c<=4)){_mo[row+r][col+c]=true;}else{_mo[row+r][col+c]=false;}}}};var _bm=function(){var minLostPoint=0;var pattern=0;for(var i=0;i<8;i+=1){_mi(true,i);var _lo=_QU._lp(_th);if(i==0||minLostPoint>_lo){minLostPoint=_lo;pattern=i;}}return pattern;};var _tp=function(){for(var r=8;r<_mc-8;r+=1){if(_mo[r][6]!=null){continue;}_mo[r][6]=(r%2==0);}for(var c=8;c<_mc-8;c+=1){if(_mo[6][c]!=null){continue;}_mo[6][c]=(c%2==0);}};var _ap=function(){var pos=_QU._gp(_ty);for(var i=0;i<pos.length;i+=1){for(var j=0;j<pos.length;j+=1){var row=pos[i];var col=pos[j];if(_mo[row][col]!=null){continue;}
+for(var r=-2;r<=2;r+=1){for(var c=-2;c<=2;c+=1){if(r==-2||r==2||c==-2||c==2||(r==0&&c==0)){_mo[row+r][col+c]=true;}else{_mo[row+r][col+c]=false;}}}}}};var _tn=function(test){var bits=_QU._bn(_ty);for(var i=0;i<18;i+=1){var mod=(!test&&((bits>>i)&1)==1);_mo[Math.floor(i/3)][i%3+_mc-8-3]=mod;}for(var i=0;i<18;i+=1){var mod=(!test&&((bits>>i)&1)==1);_mo[i%3+_mc-8-3][Math.floor(i/3)]=mod;}};var _ti=function(test,_mp){var data=(_el<<3)|_mp;var bits=_QU._bi(data);for(var i=0;i<15;i+=1){var mod=(!test&&((bits>>i)&1)==1);if(i<6){_mo[i][8]=mod;}else if(i<8){_mo[i+1][8]=mod;}else{_mo[_mc-15+i][8]=mod;}}for(var i=0;i<15;i+=1){var mod=(!test&&((bits>>i)&1)==1);if(i<8){_mo[8][_mc-i-1]=mod;}else if(i<9){_mo[8][15-i-1+1]=mod;}else{_mo[8][15-i-1]=mod;}}
+_mo[_mc-8][8]=(!test);};var _md=function(data,_mp){var inc=-1;var row=_mc-1;var _bx=7;var _by=0;var maskFunc=_QU._mf(_mp);for(var col=_mc-1;col>0;col-=2){if(col==6)col-=1;while(true){for(var c=0;c<2;c+=1){if(_mo[row][col-c]==null){var dark=false;if(_by<data.length){dark=(((data[_by]>>>_bx)&1)==1);}var mask=maskFunc(row,col-c);if(mask){dark=!dark;}_mo[row][col-c]=dark;_bx-=1;if(_bx==-1){_by+=1;_bx=7;}}}row+=inc;if(row<0||_mc<=row){row-=inc;inc=-inc;break;}}}};var _cb=function(buffer,_rk){var offset=0;var _xd=0;var _xe=0;var _dd=new Array(_rk.length);var _ed=new Array(_rk.length);for(var r=0;r<_rk.length;r+=1){var _d1=_rk[r]._da;var _e1=_rk[r]._to-_d1;_xd=Math.max(_xd,_d1);_xe=Math.max(_xe,_e1);_dd[r]=new Array(_d1);for(var i=0;i<_dd[r].length;i+=1){_dd[r][i]=0xff&buffer._gf()[i+offset];}
+offset+=_d1;var _p1=_QU._ep(_e1);var _p2=_Pl(_dd[r],_p1._gl()-1);var _p3=_p2.mod(_p1);_ed[r]=new Array(_p1._gl()-1);for(var i=0;i<_ed[r].length;i+=1){var _mx=i+_p3._gl()-_ed[r].length;_ed[r][i]=(_mx>=0)?_p3._ga(_mx):0;}}var _tc=0;for(var i=0;i<_rk.length;i+=1){_tc+=_rk[i]._to;}var data=new Array(_tc);var index=0;for(var i=0;i<_xd;i+=1){for(var r=0;r<_rk.length;r+=1){if(i<_dd[r].length){data[index]=_dd[r][i];index+=1;}}}for(var i=0;i<_xe;i+=1){for(var r=0;r<_rk.length;r+=1){if(i<_ed[r].length){data[index]=_ed[r][i];index+=1;}}}return data;};var _cd=function(_t2,_ec,dataList){var _rk=_RS._rs(_t2,_ec);var buffer=_Bb();for(var i=0;i<dataList.length;i+=1){var data=dataList[i];buffer.put(data._gm(),4);buffer.put(data._gl(),_QU._gb(data._gm(),_t2));data.write(buffer);}var _td=0;for(var i=0;i<_rk.length;i+=1){_td+=_rk[i]._da;}
+if(buffer._gb()>_td*8){throw 'code length overflow. ('+buffer._gb()+ '>'+_td*8+ ')';}if(buffer._gb()+4<=_td*8){buffer.put(0,4);}while(buffer._gb()%8!=0){buffer._pb(false);}while(true){if(buffer._gb()>=_td*8){break;}buffer.put(PAD0,8);if(buffer._gb()>=_td*8){break;}buffer.put(PAD1,8);}return _cb(buffer,_rk);};_th.addData=function(d){_dl.push(_B8(String(d)));_dc=null;};_th.isDark=function(row,col){if(row<0||_mc<=row||col<0||_mc<=col){throw row + ',' + col;}return _mo[row][col];};_th.getModuleCount=function(){return _mc;};_th.make=function(){if(_ty<1){var _t2=1;for(;_t2<40;_t2++){var _rk=_RS._rs(_t2,_el);var buffer=_Bb();for(var i=0;i<_dl.length;i++){var data=_dl[i];buffer.put(data._gm(),4);buffer.put(data._gl(),_QU._gb(data._gm(),_t2));data.write(buffer);}var _td=0;for(var i=0;i<_rk.length;i++){_td+=_rk[i]._da;}if(buffer._gb()<=_td*8){break;}}_ty=_t2;}
+_mi(false,_bm());};return _th;};qrcode.stringToBytes=function(s){var u=[],i=0,c;for(;i<s.length;i++){c=s.charCodeAt(i);if(c<128)u.push(c);else if(c<2048)u.push(192|(c>>6),128|(c&63));else if(c<55296||c>=57344)u.push(224|(c>>12),128|((c>>6)&63),128|(c&63));else{i++;c=65536+(((c&1023)<<10)|(s.charCodeAt(i)&1023));u.push(240|(c>>18),128|((c>>12)&63),128|((c>>6)&63),128|(c&63));}}return u;};var _EC={L:1,M:0,Q:3,H:2};var _QU=function(){var _PT=[[],[6,18],[6,22],[6,26],[6,30],[6,34],[6,22,38],[6,24,42],[6,26,46],[6,28,50],[6,30,54],[6,32,58],[6,34,62],[6,26,46,66],[6,26,48,70],[6,26,50,74],[6,30,54,78],[6,30,56,82],[6,30,58,86],[6,34,62,90],[6,28,50,72,94],[6,26,50,74,98],[6,30,54,78,102],[6,28,54,80,106],[6,32,58,84,110],[6,30,58,86,114],[6,34,62,90,118],[6,26,50,74,98,122],[6,30,54,78,102,126],[6,26,52,78,104,130],[6,30,56,82,108,134],[6,34,60,86,112,138],[6,30,58,86,114,142],[6,34,62,90,118,146],[6,30,54,78,102,126,150],[6,24,50,76,102,128,154],[6,28,54,80,106,132,158],[6,32,58,84,110,136,162],[6,26,54,82,110,138,166],[6,30,58,86,114,142,170]];
+var G15=(1<<10)|(1<<8)|(1<<5)|(1<<4)|(1<<2)|(1<<1)|(1<<0);var G18=(1<<12)|(1<<11)|(1<<10)|(1<<9)|(1<<8)|(1<<5)|(1<<2)|(1<<0);var _G5=(1<<14)|(1<<12)|(1<<10)|(1<<4)|(1<<1);var _th={};var _bd=function(data){var digit=0;while(data!=0){digit+=1;data>>>=1;}return digit;};_th._bi=function(data){var d=data<<10;while(_bd(d)-_bd(G15)>=0){d^=(G15<<(_bd(d)-_bd(G15)));}return ((data<<10)|d)^_G5;};_th._bn=function(data){var d=data<<12;while(_bd(d)-_bd(G18)>=0){d^=(G18<<(_bd(d)-_bd(G18)));}return (data<<12)|d;};_th._gp=function(_t2){return _PT[_t2-1];};_th._mf=m=>[(i,j)=>(i+j)%2==0,(i,j)=>i%2==0,(i,j)=>j%3==0,(i,j)=>(i+j)%3==0,(i,j)=>((i>>1)+Math.floor(j/3))%2==0,(i,j)=>i*j%2+i*j%3==0,(i,j)=>(i*j%2+i*j%3)%2==0,(i,j)=>(i*j%3+(i+j)%2)%2==0][m];_th._ep=function(_el2){var a=_Pl([1],0);for(var i=0;i<_el2;i+=1){a=a._mu(_Pl([1,_QM.gexp(i)],0));}
+return a;};_th._gb=(m,t)=>t<10?8:16;_th._lp=function(qrcode){var _m2=qrcode.getModuleCount();var _lo=0;for(var row=0;row<_m2;row+=1){for(var col=0;col<_m2;col+=1){var _sc=0;var dark=qrcode.isDark(row,col);for(var r=-1;r<=1;r+=1){if(row+r<0||_m2<=row+r){continue;}for(var c=-1;c<=1;c+=1){if(col+c<0||_m2<=col+c){continue;}if(r==0&&c==0){continue;}if(dark==qrcode.isDark(row+r,col+c)){_sc+=1;}}}if(_sc>5){_lo+=(3+_sc-5);}}};for(var row=0;row<_m2-1;row+=1){for(var col=0;col<_m2-1;col+=1){var count=0;if(qrcode.isDark(row,col))count+=1;if(qrcode.isDark(row+1,col))count+=1;if(qrcode.isDark(row,col+1))count+=1;if(qrcode.isDark(row+1,col+1))count+=1;if(count==0||count==4){_lo+=3;}}}
+for(var row=0;row<_m2;row+=1){for(var col=0;col<_m2-6;col+=1){if(qrcode.isDark(row,col)&&!qrcode.isDark(row,col+1)&&qrcode.isDark(row,col+2)&&qrcode.isDark(row,col+3)&&qrcode.isDark(row,col+4)&&!qrcode.isDark(row,col+5)&&qrcode.isDark(row,col+6)){_lo+=40;}}}for(var col=0;col<_m2;col+=1){for(var row=0;row<_m2-6;row+=1){if(qrcode.isDark(row,col)&&!qrcode.isDark(row+1,col)&&qrcode.isDark(row+2,col)&&qrcode.isDark(row+3,col)&&qrcode.isDark(row+4,col)&&!qrcode.isDark(row+5,col)&&qrcode.isDark(row+6,col)){_lo+=40;}}}var _dk=0;for(var col=0;col<_m2;col+=1){for(var row=0;row<_m2;row+=1){if(qrcode.isDark(row,col)){_dk+=1;}}}var ratio=Math.abs(100*_dk/_m2/_m2-50)/5;_lo+=ratio*10;return _lo;};return _th;}();var _QM=function(){var _ET=new Array(256);var _LT=new Array(256);for(var i=0;i<8;i+=1){_ET[i]=1<<i;}for(var i=8;i<256;i+=1){_ET[i]=_ET[i-4]^_ET[i-5]^_ET[i-6]^_ET[i-8];}
+for(var i=0;i<255;i+=1){_LT[_ET[i]]=i;}var _th={};_th.glog=function(n){if(n<1){throw 'glog(' + n + ')';}return _LT[n];};_th.gexp=function(n){while(n<0){n+=255;}while(n>=256){n-=255;}return _ET[n];};return _th;}();function _Pl(num,shift){if(typeof num.length == 'undefined'){throw num.length + '/' + shift;}var _num=function(){var offset=0;while(offset<num.length&&num[offset]==0){offset+=1;}var _num=new Array(num.length-offset+shift);for(var i=0;i<num.length-offset;i+=1){_num[i]=num[i+offset];}return _num;}();var _th={};_th._ga=function(index){return _num[index];};_th._gl=function(){return _num.length;};_th._mu=function(e){var num=new Array(_th._gl()+e._gl()-1);for(var i=0;i<_th._gl();i+=1){for(var j=0;j<e._gl();j+=1){num[i+j]^=_QM.gexp(_QM.glog(_th._ga(i))+_QM.glog(e._ga(j)));}}return _Pl(num,0);};_th.mod=function(e){if(_th._gl()-e._gl()<0){return _th;}
+var ratio=_QM.glog(_th._ga(0))-_QM.glog(e._ga(0));var num=new Array(_th._gl());for(var i=0;i<_th._gl();i+=1){num[i]=_th._ga(i);}for(var i=0;i<e._gl();i+=1){num[i]^=_QM.gexp(_QM.glog(e._ga(i))+ratio);}
+return _Pl(num,0).mod(e);};return _th;};var _RS=function(){var _RB=[[1,26,19],[1,26,16],[1,26,13],[1,26,9],[1,44,34],[1,44,28],[1,44,22],[1,44,16],[1,70,55],[1,70,44],[2,35,17],[2,35,13],[1,100,80],[2,50,32],[2,50,24],[4,25,9],[1,134,108],[2,67,43],[2,33,15,2,34,16],[2,33,11,2,34,12],[2,86,68],[4,43,27],[4,43,19],[4,43,15],[2,98,78],[4,49,31],[2,32,14,4,33,15],[4,39,13,1,40,14],[2,121,97],[2,60,38,2,61,39],[4,40,18,2,41,19],[4,40,14,2,41,15],[2,146,116],[3,58,36,2,59,37],[4,36,16,4,37,17],[4,36,12,4,37,13],[2,86,68,2,87,69],[4,69,43,1,70,44],[6,43,19,2,44,20],[6,43,15,2,44,16],[4,101,81],[1,80,50,4,81,51],[4,50,22,4,51,23],[3,36,12,8,37,13],[2,116,92,2,117,93],[6,58,36,2,59,37],[4,46,20,6,47,21],[7,42,14,4,43,15],[4,133,107],[8,59,37,1,60,38],[8,44,20,4,45,21],[12,33,11,4,34,12],[3,145,115,1,146,116],[4,64,40,5,65,41],[11,36,16,5,37,17],[11,36,12,5,37,13],[5,109,87,1,110,88],[5,65,41,5,66,42],[5,54,24,7,55,25],[11,36,12,7,37,13],[5,122,98,1,123,99],[7,73,45,3,74,46],[15,43,19,2,44,20],[3,45,15,13,46,16],[1,135,107,5,136,108],[10,74,46,1,75,47],[1,50,22,15,51,23],[2,42,14,17,43,15],[5,150,120,1,151,121],[9,69,43,4,70,44],[17,50,22,1,51,23],[2,42,14,19,43,15],[3,141,113,4,142,114],[3,70,44,11,71,45],[17,47,21,4,48,22],[9,39,13,16,40,14],[3,135,107,5,136,108],[3,67,41,13,68,42],[15,54,24,5,55,25],[15,43,15,10,44,16],[4,144,116,4,145,117],[17,68,42],[17,50,22,6,51,23],[19,46,16,6,47,17],[2,139,111,7,140,112],[17,74,46],[7,54,24,16,55,25],[34,37,13],[4,151,121,5,152,122],[4,75,47,14,76,48],[11,54,24,14,55,25],[16,45,15,14,46,16],[6,147,117,4,148,118],[6,73,45,14,74,46],[11,54,24,16,55,25],[30,46,16,2,47,17],[8,132,106,4,133,107],[8,75,47,13,76,48],[7,54,24,22,55,25],[22,45,15,13,46,16],[10,142,114,2,143,115],[19,74,46,4,75,47],[28,50,22,6,51,23],[33,46,16,4,47,17],[8,152,122,4,153,123],[22,73,45,3,74,46],[8,53,23,26,54,24],[12,45,15,28,46,16],[3,147,117,10,148,118],[3,73,45,23,74,46],[4,54,24,31,55,25],[11,45,15,31,46,16],[7,146,116,7,147,117],[21,73,45,7,74,46],[1,53,23,37,54,24],[19,45,15,26,46,16],[5,145,115,10,146,116],[19,75,47,10,76,48],[15,54,24,25,55,25],[23,45,15,25,46,16],[13,145,115,3,146,116],[2,74,46,29,75,47],[42,54,24,1,55,25],[23,45,15,28,46,16],[17,145,115],[10,74,46,23,75,47],[10,54,24,35,55,25],[19,45,15,35,46,16],[17,145,115,1,146,116],[14,74,46,21,75,47],[29,54,24,19,55,25],[11,45,15,46,46,16],[13,145,115,6,146,116],[14,74,46,23,75,47],[44,54,24,7,55,25],[59,46,16,1,47,17],[12,151,121,7,152,122],[12,75,47,26,76,48],[39,54,24,14,55,25],[22,45,15,41,46,16],[6,151,121,14,152,122],[6,75,47,34,76,48],[46,54,24,10,55,25],[2,45,15,64,46,16],[17,152,122,4,153,123],[29,74,46,14,75,47],[49,54,24,10,55,25],[24,45,15,46,46,16],[4,152,122,18,153,123],[13,74,46,32,75,47],[48,54,24,14,55,25],[42,45,15,32,46,16],[20,147,117,4,148,118],[40,75,47,7,76,48],[43,54,24,22,55,25],[10,45,15,67,46,16],[19,148,118,6,149,119],[18,75,47,31,76,48],[34,54,24,34,55,25],[20,45,15,61,46,16]];
+var _Rb=function(_to,_da){var _th={};_th._to=_to;_th._da=_da;return _th;};var _th={};var _rt=(t,e)=>_RB[(t-1)*4+[1,0,3,2][e]];_th._rs=function(_t2,_ec){var _r1=_rt(_t2,_ec);if(typeof _r1 == 'undefined'){throw 'bad rs block @ _t2:' + _t2 +'/_ec:' + _ec;}var length=_r1.length/3;var list=[];for(var i=0;i<length;i+=1){var count=_r1[i*3+0];var _to=_r1[i*3+1];var _da=_r1[i*3+2];for(var j=0;j<count;j+=1){list.push(_Rb(_to,_da));}}return list;};return _th;}();var _Bb=function(){var _bf=[];var _ln=0;var _th={};_th._gf=function(){return _bf;};_th._ga=function(index){var _fx=Math.floor(index/8);return ((_bf[_fx]>>>(7-index%8))&1)==1;};_th.put=function(num,length){for(var i=0;i<length;i+=1){_th._pb(((num>>>(length-i-1))&1)==1);}};_th._gb=function(){return _ln;};_th._pb=function(bit){var _fx=Math.floor(_ln/8);if(_bf.length<=_fx){_bf.push(0);}if(bit){_bf[_fx]|=(0x80>>>(_ln%8));}
+_ln+=1;};return _th;};var _B8=function(data){var _mode=4;var _data=data;var _bs=qrcode.stringToBytes(data);var _th={};_th._gm=function(){return _mode;};_th._gl=function(buffer){return _bs.length;};_th.write=function(buffer){for(var i=0;i<_bs.length;i+=1){buffer.put(_bs[i],8);}};return _th;};
 return qrcode; }();
 const REDUCED = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ESC_MAP[c]);
+const EXT = 'target="_blank" rel="noopener noreferrer"';
+const ga = (el, k) => el.getAttribute(k);
+const waitHtml = (m) => `<div class="sd-wait">${sieveSvg('spin')}<span>${esc(m)}</span></div>`;
 const safeHttps = (u) => {
 const s = String(u || '').trim();
 return /^https:\/\/[^\s<>"'\x00-\x1f]+$/i.test(s) ? s : '';
@@ -880,6 +250,7 @@ return s.endsWith('/') ? s : s + '/';
 const state = {
 rev: Number(boot.rev || 1),
 turnId: String(boot.turn_id || boot.turnId || ''),
+cardMode: String(boot.cardMode || boot.card_mode || 'multi'),
 view: String(boot.view || 'welcome'),
 payload: boot.payload || {},
 liveBase: normalizeBase(boot.liveBase || boot.live_base || ''),
@@ -892,6 +263,10 @@ memberTail: String(boot.memberTail || boot.member_tail || ''),
 chatSummary: String(boot.chatSummary || boot.chat_summary || ''),
 online: false,
 connecting: Boolean(boot.liveBase || boot.live_base),
+pageStack: [],
+afterAuth: null,
+rootTradeKind: String(boot.view === 'standalone_commerce' ? (boot.payload?.kind || 'cart') : ''),
+rootHydrated: false,
 history: [],
 historyIdx: -1,
 historyOpen: false,
@@ -959,6 +334,7 @@ addressForm: null,
 addressReturnTo: 'check',
 },
 };
+const isMulti = () => state.cardMode === 'multi';
 function titleOfState(view, payload) {
 const map = {
 welcome: '筛电购物',
@@ -1008,8 +384,8 @@ map.set(k, { val, at: Date.now() });
 function savePendingTrade() {
 try {
 const key = `sd_trade_${state.liveBase || 'local'}`;
-if ((state.sheet.stage === 'pay' || state.sheet.stage === 'unknown') && state.sheet.order) {
-sessionStorage.setItem(key, JSON.stringify({ stage: state.sheet.stage, order: state.sheet.order }));
+if ((SH.stage === 'pay' || SH.stage === 'unknown') && SH.order) {
+sessionStorage.setItem(key, JSON.stringify({ stage: SH.stage, order: SH.order }));
 } else {
 sessionStorage.removeItem(key);
 }
@@ -1021,8 +397,8 @@ const raw = sessionStorage.getItem(`sd_trade_${state.liveBase || 'local'}`);
 if (!raw) return;
 const saved = JSON.parse(raw);
 if (saved && (saved.stage === 'pay' || saved.stage === 'unknown') && saved.order) {
-state.sheet.stage = saved.stage;
-state.sheet.order = saved.order;
+SH.stage = saved.stage;
+SH.order = saved.order;
 }
 } catch {}
 }
@@ -1126,6 +502,10 @@ if (tail) state.memberTail = String(tail);
 renderChrome();
 if (!wasOnline) {
 if (state.mcpSigned) refreshCartQuiet();
+if (state.rootTradeKind && !state.rootHydrated) {
+state.rootHydrated = true;
+hydrateRootTrade();
+} else {
 prefetchRecommendations();
 if (state.trioOpen >= 0 && (!state.exp.spu || !state.exp.sku)) {
 const it = state.exp.item || {};
@@ -1141,6 +521,7 @@ if (gId || sId) loadDetailData(gId, sId);
 }
 }
 }
+}
 function schedulePingRetry(delay) {
 clearTimeout(pingRetryTimer);
 if (!state.liveBase || state.online) return;
@@ -1152,7 +533,7 @@ pingAttempts += 1;
 try {
 const p = await rawFetch('ping', undefined, 2000);
 markOnline(p);
-if (p && Number(p.rev || 0) > state.rev) {
+if (!isMulti() && p && Number(p.rev || 0) > state.rev) {
 rawFetch(`state?since=${state.rev}`, undefined, 5000).then((r) => { if (r && r.changed) applyIncomingState(r); }).catch(() => {});
 }
 } catch {
@@ -1162,6 +543,7 @@ schedulePingRetry(800);
 state.connecting = false;
 state.online = false;
 renderChrome();
+if (SH.open) renderSheet();
 schedulePingRetry(5000);
 }
 }
@@ -1179,6 +561,7 @@ return false;
 }
 function applyIncomingState(data) {
 if (!data || typeof data !== 'object') return;
+if (isMulti()) return; // Multi-card isolation: never overwrite this card with another turn's state!
 const mcp = data.mcp_signed ?? data.mcpSigned;
 const a2a = data.a2a_signed ?? data.a2aSigned;
 if (typeof mcp === 'boolean') state.mcpSigned = mcp;
@@ -1212,25 +595,24 @@ pushHistory(state.rev, state.view, state.payload, data.history_title ?? data.his
 renderChrome();
 renderStage();
 if (state.online) prefetchRecommendations();
-if (state.sheet.open) {
-showToast('新结果已更新', {
-label: '查看',
-onAction: () => { state.sheet.open = false; renderSheet(); },
-});
-}
 }
 function startPoll() {
 clearTimeout(pollTimer);
 if (!state.liveBase) return;
 const tick = async () => {
 try {
+if (isMulti()) {
+const p = await rawFetch('ping', undefined, 4000);
+markOnline(p);
+} else {
 const res = await rawFetch(`state?since=${state.rev}`, undefined, 5000);
 if (!state.online) markOnline(res);
 if (res && res.changed) applyIncomingState(res);
+}
 } catch {
 if (state.online) { state.online = false; renderChrome(); }
 }
-pollTimer = setTimeout(tick, document.hidden ? 10000 : 2000);
+pollTimer = setTimeout(tick, document.hidden ? 15000 : (isMulti() ? 10000 : 2000));
 };
 pollTimer = setTimeout(tick, 1200);
 }
@@ -1252,7 +634,7 @@ sseErrors = 0;
 markOnline(null);
 rawFetch('ping', undefined, 2500).then((p) => {
 markOnline(p);
-if (p && Number(p.rev || 0) > state.rev) {
+if (!isMulti() && p && Number(p.rev || 0) > state.rev) {
 rawFetch(`state?since=${state.rev}`, undefined, 5000).then((r) => { if (r && r.changed) applyIncomingState(r); }).catch(() => {});
 }
 }).catch(() => {});
@@ -1262,19 +644,19 @@ sseErrors = 0;
 let p = null;
 try { p = JSON.parse(ev.data); } catch {}
 markOnline(p);
-if (p && Number(p.rev || 0) > state.rev) {
+if (!isMulti() && p && Number(p.rev || 0) > state.rev) {
 rawFetch(`state?since=${state.rev}`, undefined, 5000).then((r) => { if (r && r.changed) applyIncomingState(r); }).catch(() => {});
 }
 });
 es.addEventListener('state', (ev) => {
 sseErrors = 0;
 if (!state.online) markOnline(null);
-try { applyIncomingState(JSON.parse(ev.data)); } catch {}
+if (!isMulti()) { try { applyIncomingState(JSON.parse(ev.data)); } catch {} }
 });
 es.onmessage = (ev) => {
 sseErrors = 0;
 if (!state.online) markOnline(null);
-try { applyIncomingState(JSON.parse(ev.data)); } catch {}
+if (!isMulti()) { try { applyIncomingState(JSON.parse(ev.data)); } catch {} }
 };
 es.onerror = () => {
 sseErrors += 1;
@@ -1288,6 +670,13 @@ startPoll();
 startPoll();
 }
 }
+document.addEventListener('visibilitychange', () => {
+if (document.hidden || !state.liveBase) return;
+rawFetch('ping', undefined, 2500).then((p) => {
+markOnline(p);
+if (state.mcpSigned) refreshCartQuiet();
+}).catch(() => {});
+});
 function handleTwice(key, onConfirmed) {
 const prev = twiceMap.get(key);
 const now = Date.now();
@@ -1307,6 +696,7 @@ const isArmed = (key) => {
 const hit = twiceMap.get(key);
 return Boolean(hit && Date.now() - hit.at < 4000);
 };
+const SH = state.sheet;
 const rootEl = document.getElementById('sd-root') || (() => {
 const d = document.createElement('div');
 d.id = 'sd-root';
@@ -1325,45 +715,70 @@ const t = ev.target;
 if (t && t.tagName === 'IMG') t.hidden = true;
 }, true);
 function cartTotalCount() {
-return (state.sheet.cart || []).reduce((n, item) => n + (Number(item.quantity) || 0), 0);
+return (SH.cart || []).reduce((n, item) => n + (Number(item.quantity) || 0), 0);
 }
 function activeSnap() {
 if (state.historyIdx >= 0 && state.history[state.historyIdx]) return state.history[state.historyIdx];
 return { rev: state.rev, view: state.view, payload: state.payload, title: titleOfState(state.view, state.payload) };
 }
+function tradeHeading() {
+const sh = state.sheet;
+if (sh.stage === 'auth') return '登录筛电';
+if (sh.stage === 'address_form') return '新增收货地址';
+if (sh.stage === 'address_pick') return '选择收货地址';
+if (sh.stage === 'check') return '确认订单';
+if (sh.stage === 'pay') return `待付款 ${yuanOf(sh.order?.totalCents)}`;
+if (sh.stage === 'paid' || sh.stage === 'closed' || sh.stage === 'unknown') return '订单状态';
+if (sh.stage === 'customer_service') return '联系客服';
+if (sh.tab === 'bought') {
+if (sh.activeOrderSn && sh.returning) return '申请售后';
+if (sh.activeOrderSn) return state.rootTradeKind === 'logistics' ? '物流' : (state.rootTradeKind === 'after_sale' ? '售后' : '订单详情');
+return '我的订单';
+}
+if (sh.tab === 'address') return '收货地址';
+if (sh.tab === 'me') return '账号与订单';
+return '购物车';
+}
 function renderChrome() {
 const snap = activeSnap();
 const count = cartTotalCount();
-const viewingOld = state.historyIdx >= 0 && state.historyIdx < state.history.length - 1;
-const expandedRec = snap.view === 'recommendations' && state.trioOpen >= 0;
-const shared = snap.view === 'recommendations' && !expandedRec && Array.isArray(snap.payload?.shared) ? snap.payload.shared : [];
+const viewingOld = !isMulti() && state.historyIdx >= 0 && state.historyIdx < state.history.length - 1;
+const expandedRec = !SH.open && snap.view === 'recommendations' && state.trioOpen >= 0;
+const canPopPage = state.pageStack.length > 0;
+const shared = !SH.open && snap.view === 'recommendations' && !expandedRec && Array.isArray(snap.payload?.shared) ? snap.payload.shared : [];
 const recCount = snap.view === 'recommendations' && Array.isArray(snap.payload?.items) ? snap.payload.items.length : 0;
 const aboutTerms = shared.length ? [`${recCount} 款均符合`, ...shared] : [];
-const heading = snap.view === 'recommendations' ? (snap.payload?.title || '推荐') : snap.title;
+const heading = SH.open ? tradeHeading() : (snap.view === 'recommendations' ? (snap.payload?.title || '推荐') : snap.title);
 const histItems = state.history.slice().reverse().map((h, revIdx) => {
 const idx = state.history.length - 1 - revIdx;
 const on = (state.historyIdx < 0 && idx === state.history.length - 1) || state.historyIdx === idx;
 return `<button type="button" class="sd-hist-item${on ? ' on' : ''}" data-hist="${idx}"><span>${esc(h.title)}</span><small>#${h.rev} ${esc(h.ts || '')}</small></button>`;
 }).join('');
+const backBtn = canPopPage
+? `<button type="button" class="sd-back-btn" data-mc="back" aria-label="返回上一页">${IC.back}</button>`
+: (expandedRec
+? `<button type="button" class="sd-back-btn" data-trio="close" aria-label="返回全部推荐">${IC.back}</button>`
+: (viewingOld ? `<button type="button" class="sd-back-btn" data-chrome="latest" aria-label="回到最新">${IC.back}</button>` : ''));
+const hideLogin = state.mcpSigned || (SH.open && SH.stage === 'auth');
 chromeEl.innerHTML = `
 <div class="sd-brand">
-${expandedRec ? `<button type="button" class="sd-back-btn" data-trio="close" aria-label="返回全部推荐">${IC.back}</button>` : (viewingOld ? `<button type="button" class="sd-back-btn" data-chrome="latest" aria-label="回到最新">${IC.back}</button>` : '')}
+${backBtn}
 <h1>${esc(heading)}</h1>
 ${aboutTerms.length ? `<p class="sd-about">${aboutTerms.map((s) => `<span>${esc(s)}</span>`).join('')}</p>` : ''}
 ${state.online ? '' : (state.connecting ? '<span class="sd-conn-pill" role="status">连接中…</span>' : '<button type="button" class="sd-offline-pill" data-chrome="reconnect" role="status">本地服务已断开 · 重连</button>')}
 </div>
 <div class="sd-chrome-right">
-${state.history.length > 1 ? `
+${!isMulti() && state.history.length > 1 ? `
 <div class="sd-hist-wrap">
 <button type="button" class="sd-pill-btn" data-chrome="toggle-hist" aria-expanded="${state.historyOpen}">${IC.hist}<span>历史卡片 (${state.history.length})</span></button>
 ${state.historyOpen ? `<div class="sd-hist-pop" role="menu">${histItems}</div>` : ''}
 </div>` : ''}
-${!state.mcpSigned ? `<button type="button" class="sd-pill-btn hot" data-chrome="login">${IC.user}<span>登录</span></button>` : ''}
+${!hideLogin ? `<button type="button" class="sd-pill-btn hot" data-chrome="login">${IC.user}<span>登录</span></button>` : ''}
 <button type="button" class="sd-pill-btn" data-chrome="cart">${IC.bag}<span>购物车</span><span class="badge">${count || ''}</span></button>
 <button type="button" class="sd-pill-btn" data-chrome="bought"><span>订单·我的</span></button>
 </div>`;
 if (state.a2aAuthUrl && !state.a2aDismissed) {
-a2aEl.innerHTML = `<div class="sd-a2a-banner" role="region" aria-label="对话授权提示"><span>对话检索需要完成一次筛电授权（不影响当前卡片购物车操作）</span><a href="${esc(state.a2aAuthUrl)}" target="_blank" rel="noopener noreferrer">前往授权</a><button type="button" data-chrome="dismiss-a2a">稍后</button></div>`;
+a2aEl.innerHTML = `<div class="sd-a2a-banner" role="region" aria-label="对话授权提示"><span>对话检索需要完成一次筛电授权（不影响当前卡片购物车操作）</span><a href="${esc(state.a2aAuthUrl)}" ${EXT}>前往授权</a><button type="button" data-chrome="dismiss-a2a">稍后</button></div>`;
 } else {
 a2aEl.innerHTML = '';
 }
@@ -1393,7 +808,7 @@ return s.length > FOLD_LONG ? `<details class="fold-text"><summary><span class="
 function trioBuyInfo(item) {
 const kindsCount = Number(item.kinds || item.sku_count || (item.specs && item.specs.length) || 1);
 const hasSku = Boolean(item.sku_id || item.skuId);
-const cartRow = (state.sheet.cart || []).find((c) => String(c.skuId) === String(item.sku_id || item.skuId));
+const cartRow = (SH.cart || []).find((c) => String(c.skuId) === String(item.sku_id || item.skuId));
 const label = item.sold ? '暂时没货' : (cartRow ? `已在购物车 (${cartRow.quantity})` : (kindsCount > 1 || !hasSku ? '选规格' : '加入购物车'));
 const action = item.sold ? '' : (cartRow ? 'open-cart' : (kindsCount > 1 || !hasSku ? 'open' : 'quick-add'));
 return { label, action, cartRow, kindsCount };
@@ -1484,8 +899,8 @@ facts: d.detFactsHtml ? `<ul class="facts">${d.detFactsHtml}</ul>` : '',
 loading: `${ctx.loading ? `<div class="fetching">${sieveSvg('spin')}<span>正在读取完整规格与评价…</span></div>` : ''}${ctx.error ? `<p class="variant-note">${esc(ctx.error)}</p>` : ''}`,
 more: `${(d.cmpRows.length || d.paramRows) ? `<h4>参数</h4><dl>${d.cmpRows.length ? `<div><dt>比价</dt><dd>${d.cmpRows.join('<br>')}</dd></div>` : ''}${d.paramRows}</dl>` : ''}${d.voicesHtml}${d.tailRows ? `<dl class="tail">${d.tailRows}</dl>` : ''}`,
 tales: d.detailImages.length ? `<h4>商品详情图</h4><div class="exp-tales">${d.detailImages.slice(0, 12).map((u) => imgTag(u, 'det-tale', '')).join('')}</div>` : '',
-csfb: ctx.serviceFallbackUrl ? `<p class="service-fallback" style="margin-top:10px"><a href="${esc(ctx.serviceFallbackUrl)}" target="_blank" rel="noopener noreferrer">点此直接打开商家客服</a></p>` : '',
-foot: `<div class="sum"><b>${esc(d.currentPrice)}</b><small>${esc(d.activeSpec?.specText || ctx.item?.spec || '')}</small></div>${d.activeCartRow ? `<span class="count"><button type="button" data-exp-qty="-1" aria-label="少一件"${state.sheet.busy ? ' disabled' : ''}>${d.activeCartRow.quantity > 1 ? IC.minus : IC.bin}</button><span>${d.activeCartRow.quantity}</span><button type="button" data-exp-qty="1" aria-label="多一件"${state.sheet.busy || d.activeCartRow.quantity >= 99 ? ' disabled' : ''}>${IC.plus}</button></span>` : `<button type="button" class="det-buy" data-exp="add"${d.soldOut ? ' disabled' : ''}>${d.soldOut ? '暂时没货' : '加入购物车'}</button>`}<button type="button" class="det-ask" data-exp="ask">问问它</button><button type="button" class="det-sub" data-exp="ask-seller">问商家</button>${d.mallUrl ? `<a class="det-sub" href="${esc(d.mallUrl)}" target="_blank" rel="noopener noreferrer">去商城看 ↗</a>` : ''}`,
+csfb: ctx.serviceFallbackUrl ? `<p class="service-fallback" style="margin-top:10px"><a href="${esc(ctx.serviceFallbackUrl)}" ${EXT}>点此直接打开商家客服</a></p>` : '',
+foot: `<div class="sum"><b>${esc(d.currentPrice)}</b><small>${esc(d.activeSpec?.specText || ctx.item?.spec || '')}</small></div>${d.activeCartRow ? `<span class="count"><button type="button" data-exp-qty="-1" aria-label="少一件"${SH.busy ? ' disabled' : ''}>${d.activeCartRow.quantity > 1 ? IC.minus : IC.bin}</button><span>${d.activeCartRow.quantity}</span><button type="button" data-exp-qty="1" aria-label="多一件"${SH.busy || d.activeCartRow.quantity >= 99 ? ' disabled' : ''}>${IC.plus}</button></span>` : `<button type="button" class="det-buy" data-exp="add"${d.soldOut ? ' disabled' : ''}>${d.soldOut ? '暂时没货' : '加入购物车'}</button>`}<button type="button" class="det-ask" data-exp="ask">问问它</button><button type="button" class="det-sub" data-exp="ask-seller">问商家</button>${d.mallUrl ? `<a class="det-sub" href="${esc(d.mallUrl)}" target="_blank" rel="noopener noreferrer">去商城看 ↗</a>` : ''}`,
 };
 }
 function renderExpandedCard(ctx) {
@@ -1705,7 +1120,7 @@ const v = Array.isArray(d) ? d[1] : d.value;
 return `<div><dt title="${esc(k)}">${esc(k)}</dt><dd>${esc(v || '—')}</dd></div>`;
 }).join('')}</dl></details>` : ''}
 <div class="cmp-foot">
-${hasIds ? `<button type="button" class="btn-dark" data-cmp-detail="${idx}">看详情</button><button type="button" class="btn-light" data-cmp-add="${idx}">加入购物车</button>` : (link ? `<a class="btn-light" href="${esc(link)}" target="_blank" rel="noopener noreferrer">查看商品</a>` : '')}
+${hasIds ? `<button type="button" class="btn-dark" data-cmp-detail="${idx}">看详情</button><button type="button" class="btn-light" data-cmp-add="${idx}">加入购物车</button>` : (link ? `<a class="btn-light" href="${esc(link)}" ${EXT}>查看商品</a>` : '')}
 </div>
 </article>`;
 }).join('');
@@ -1766,7 +1181,7 @@ ${p.verdict_rest ? `<p style="font-size:14px;color:var(--soft);margin-top:3px">$
 <div class="head-acts">
 ${p.price ? `<span class="head-price">${esc(yuanText(p.price))}</span>` : ''}
 ${hasDetailIds ? '<button type="button" class="detail-jump" data-analysis-detail="1">看详情</button>' : ''}
-${link ? `<a class="out-link" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${inStock ? '去商城看' : '打开商品页'} ↗</a>` : ''}
+${link ? `<a class="out-link" href="${esc(link)}" ${EXT}>${inStock ? '去商城看' : '打开商品页'} ↗</a>` : ''}
 </div>
 </div>
 </header>
@@ -1785,25 +1200,10 @@ return `<li data-no="${no}" class="${state.activeCite === no ? 'on' : ''}"><i>${
 </section>`;
 }
 function renderStandaloneCommerce(p) {
-const isCart = p.kind === 'cart';
-const summary = p.summary || '请点击右上角「购物车」或「订单·我的」直接操作，或登录后查看最新状态。';
-const items = Array.isArray(p.items) ? p.items : [];
-const link = safeHttps(p.url);
-return `<section class="standalone-box">
-<h2 style="font-size:18px;font-weight:600;margin-bottom:8px">${esc(p.title || (isCart ? '购物车' : '购物服务'))}</h2>
-<p style="font-size:14px;color:var(--soft);margin-bottom:14px">${esc(summary)}</p>
-${items.length ? `<ul class="bought">${items.map((it) => {
-const tag = typeof it.checked === 'boolean' ? `<small style="color:${it.checked ? 'var(--hot-ink)' : 'var(--soft)'};margin-right:6px">${it.checked ? '已选' : '未选'}</small>` : '';
-return `<li>${imgTag(it.image || it.thumbnail, '', it.title) || '<i class="thumb-ph"></i>'}<p>${tag}${esc(it.title)}${it.spec ? `<small class="line-spec">${esc(it.spec)}</small>` : ''}</p><b>${esc(yuanText(it.price))}${it.quantity > 1 ? `<small>× ${it.quantity}</small>` : ''}</b></li>`;
-}).join('')}</ul>` : ''}
-<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:14px">
-<button type="button" class="sd-pill-btn hot" data-chrome="cart">${isCart ? '在购物车里管理' : '打开购物车'}</button>
-<button type="button" class="sd-pill-btn" data-chrome="bought">查看订单</button>
-${link ? `<a class="sd-pill-btn" href="${esc(link)}" target="_blank" rel="noopener noreferrer">在筛电打开 ↗</a>` : ''}
-</div>
-</section>`;
+return renderOfflineTradeSnapshot(p);
 }
 function renderStage() {
+if (SH.open) { renderSheet(); return; }
 const snap = activeSnap();
 const view = snap.view;
 const p = snap.payload || {};
@@ -1814,7 +1214,6 @@ else if (view === 'candidates') stageEl.innerHTML = renderCandidates(p);
 else if (view === 'analysis') stageEl.innerHTML = renderAnalysis(p);
 else if (view === 'detail') {
 stageEl.innerHTML = renderRecommendations({ items: [p], summary: '' });
-if (!state.detail.open) openDetail(p);
 } else stageEl.innerHTML = renderStandaloneCommerce(p);
 }
 async function fetchSpu(goodsId) {
@@ -2122,7 +1521,7 @@ const diff = (!expired && nowCents && compCents && compCents > nowCents && s.spe
 const plat = s.platform_name || s.platformName || '';
 const url = safeHttps(s.source_url || s.sourceUrl || s.url);
 const txt = `${plat}同款同规格 ${yuanOf(compCents)}${diff}${expired ? '（历史参考）' : ''}`;
-return url ? `${esc(txt)}　<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">看来源</a>` : esc(txt);
+return url ? `${esc(txt)}　<a href="${esc(url)}" ${EXT}>看来源</a>` : esc(txt);
 });
 const spuBrandId = String(spu?.brand_id || sku?.brand_id || item.brand_id || '');
 const authList = Array.isArray(sku?.trust?.brand_authorizations) ? sku.trust.brand_authorizations : (Array.isArray(sku?.brand_authorizations) ? sku.brand_authorizations : []);
@@ -2140,7 +1539,7 @@ const rawParams = Array.isArray(sku?.params) && sku.params.length ? sku.params :
 const rec = sku?.record || sku?.regulatory_evidence || item.certificate || null;
 const { main: mainParams, maker: makerVals } = normalizeDetailParams(rawParams, rec);
 const paramRows = mainParams.map(([k, v, linkUrl, linkLabel, origin]) => {
-if (linkUrl && linkLabel) return `<div><dt>${esc(k)}</dt><dd>${esc(v)}　<a href="${esc(linkUrl)}" target="_blank" rel="noopener noreferrer">${esc(linkLabel)}</a></dd></div>`;
+if (linkUrl && linkLabel) return `<div><dt>${esc(k)}</dt><dd>${esc(v)}　<a href="${esc(linkUrl)}" ${EXT}>${esc(linkLabel)}</a></dd></div>`;
 if (k === '备案' && origin) return `<div><dt>${esc(k)}</dt><dd>${esc(v)}（${esc(origin)}）</dd></div>`;
 return `<div><dt>${esc(k)}</dt><dd>${foldText(v)}</dd></div>`;
 }).join('');
@@ -2183,7 +1582,7 @@ makerVals.length ? `<div><dt>生产</dt><dd>${esc(makerVals.join(' · '))}</dd><
 ].filter(Boolean).join('');
 const mallUrl = safeHttps(sku?.url || item.url);
 const detTitle = spu?.title || item.title || '商品';
-const activeCartRow = (state.sheet.cart || []).find((c) => String(c.skuId) === String(selectedSkuId));
+const activeCartRow = (SH.cart || []).find((c) => String(c.skuId) === String(selectedSkuId));
 return { detTitle, currentPrice, currentStock, soldOut, activeSpec, gallery, detailImages, pickerHtml, variantNote, knowHtml, detFactsHtml, cmpRows, paramRows, voicesHtml, tailRows, mallUrl, activeCartRow };
 }
 function renderDetail() {
@@ -2216,15 +1615,15 @@ ${d.voicesHtml}
 ${d.tailRows ? `<dl class="tail">${d.tailRows}</dl>` : ''}
 </div>
 ${taleTags ? `<div class="sd-detail-tales-mob">${taleTags}</div>` : ''}
-${state.detail.serviceFallbackUrl ? `<p class="service-fallback" style="margin-top:10px"><a href="${esc(state.detail.serviceFallbackUrl)}" target="_blank" rel="noopener noreferrer">点此直接打开商家客服</a></p>` : ''}
+${state.detail.serviceFallbackUrl ? `<p class="service-fallback" style="margin-top:10px"><a href="${esc(state.detail.serviceFallbackUrl)}" ${EXT}>点此直接打开商家客服</a></p>` : ''}
 </div>
 <div class="sd-detail-foot">
 <div class="sum"><b>${esc(d.currentPrice)}</b><small>${esc(d.activeSpec?.specText || item.spec || '')}</small></div>
-${d.activeCartRow ? `<span class="count"><button type="button" data-det-qty="-1" aria-label="少一件"${state.sheet.busy ? ' disabled' : ''}>${d.activeCartRow.quantity > 1 ? IC.minus : IC.bin}</button><span>${d.activeCartRow.quantity}</span><button type="button" data-det-qty="1" aria-label="多一件"${state.sheet.busy || d.activeCartRow.quantity >= 99 ? ' disabled' : ''}>${IC.plus}</button></span>`
+${d.activeCartRow ? `<span class="count"><button type="button" data-det-qty="-1" aria-label="少一件"${SH.busy ? ' disabled' : ''}>${d.activeCartRow.quantity > 1 ? IC.minus : IC.bin}</button><span>${d.activeCartRow.quantity}</span><button type="button" data-det-qty="1" aria-label="多一件"${SH.busy || d.activeCartRow.quantity >= 99 ? ' disabled' : ''}>${IC.plus}</button></span>`
 : `<button type="button" class="det-buy" data-det="add"${d.soldOut ? ' disabled' : ''}>${d.soldOut ? '暂时没货' : '加入购物车'}</button>`}
 <button type="button" class="det-ask" data-det="ask">问问它</button>
 <button type="button" class="det-sub" data-det="ask-seller">问商家</button>
-${d.mallUrl ? `<a class="det-sub" href="${esc(d.mallUrl)}" target="_blank" rel="noopener noreferrer">去商城看 ↗</a>` : ''}
+${d.mallUrl ? `<a class="det-sub" href="${esc(d.mallUrl)}" ${EXT}>去商城看 ↗</a>` : ''}
 </div>
 </div>
 </div>
@@ -2252,10 +1651,10 @@ reason: String(r.invalid_reason || r.reason || ''),
 if (row.invalid) invalid.push(row);
 else valid.push(row);
 }
-state.sheet.cart = valid;
-state.sheet.cartInvalid = invalid;
-state.sheet.cartLoaded = true;
-state.sheet.cartError = '';
+SH.cart = valid;
+SH.cartInvalid = invalid;
+SH.cartLoaded = true;
+SH.cartError = '';
 }
 async function refreshCartQuiet() {
 try {
@@ -2263,21 +1662,21 @@ const data = await api('cart_get', {});
 normalizeCartResponse(data);
 renderChrome();
 syncVisibleCartButtons();
-if (state.sheet.open && state.sheet.tab === 'cart' && state.sheet.stage === 'cart') renderSheet();
+if (SH.open && SH.tab === 'cart' && SH.stage === 'cart') renderSheet();
 } catch {}
 }
 async function loadCart() {
-state.sheet.busy = 'cart_load';
-state.sheet.cartError = '';
+SH.busy = 'cart_load';
+SH.cartError = '';
 renderSheet();
 try {
 const data = await api('cart_get', {});
 normalizeCartResponse(data);
 } catch (e) {
 if (e.authRequired) { openAuthView(); return; }
-state.sheet.cartError = e.message || '没读到购物车';
+SH.cartError = e.message || '没读到购物车';
 } finally {
-state.sheet.busy = '';
+SH.busy = '';
 renderChrome();
 syncVisibleCartButtons();
 renderSheet();
@@ -2287,7 +1686,7 @@ async function addToCart(skuId, goodsId, title, priceText) {
 if (!state.online && !(await probeOnline(1200))) return offlineFallback(`把「${title}」加入购物车`);
 const priceCents = toCents(priceText);
 if (!state.mcpSigned) {
-state.sheet.wantAdd = { skuId: String(skuId), goodsId: String(goodsId || ''), title, priceText: yuanText(priceText), priceCents };
+SH.wantAdd = { skuId: String(skuId), goodsId: String(goodsId || ''), title, priceText: yuanText(priceText), priceCents };
 openSheet('cart', 'auth');
 return;
 }
@@ -2301,12 +1700,12 @@ if (data && (data.items || data.cart)) normalizeCartResponse(data);
 else await refreshCartQuiet();
 renderChrome();
 syncVisibleCartButtons();
-if (state.sheet.open) renderSheet();
+if (SH.open) renderSheet();
 showToast('已加入购物车', { label: '去看看', onAction: () => openSheet('cart', 'cart') });
 } catch (e) {
 if (e.authRequired) {
 state.mcpSigned = false;
-state.sheet.wantAdd = { skuId: String(skuId), goodsId: String(goodsId || ''), title, priceText: yuanText(priceText), priceCents };
+SH.wantAdd = { skuId: String(skuId), goodsId: String(goodsId || ''), title, priceText: yuanText(priceText), priceCents };
 openSheet('cart', 'auth');
 return;
 }
@@ -2317,18 +1716,18 @@ inFlight.delete(lock);
 }
 async function mutateCart(skuId, patch) {
 if (state.sheet.busy) return;
-const prev = state.sheet.cart.map((x) => ({ ...x }));
-const idx = state.sheet.cart.findIndex((x) => x.skuId === String(skuId));
+const prev = SH.cart.map((x) => ({ ...x }));
+const idx = SH.cart.findIndex((x) => x.skuId === String(skuId));
 if (idx < 0) return;
-const item = state.sheet.cart[idx];
+const item = SH.cart[idx];
 if (patch.remove || (patch.quantity != null && patch.quantity <= 0)) {
-state.sheet.cart.splice(idx, 1);
+SH.cart.splice(idx, 1);
 } else {
 if (patch.quantity != null) item.quantity = patch.quantity;
 if (patch.checked != null) item.checked = patch.checked;
 }
-state.sheet.busy = `row:${skuId}`;
-state.sheet.notice = '';
+SH.busy = `row:${skuId}`;
+SH.notice = '';
 renderChrome();
 renderSheet();
 syncVisibleCartButtons();
@@ -2341,12 +1740,12 @@ const data = await api(action, body);
 if (data && (data.items || data.cart)) normalizeCartResponse(data);
 else await refreshCartQuiet();
 } catch (e) {
-state.sheet.cart = prev;
+SH.cart = prev;
 if (e.authRequired) { openAuthView(); return; }
-state.sheet.notice = e.message || '没确认改好，已恢复原状态';
+SH.notice = e.message || '没确认改好，已恢复原状态';
 refreshCartQuiet();
 } finally {
-state.sheet.busy = '';
+SH.busy = '';
 renderChrome();
 renderSheet();
 syncVisibleCartButtons();
@@ -2355,34 +1754,34 @@ syncVisibleCartButtons();
 function stopAuthPoll() { clearInterval(authPollTimer); authPollTimer = null; }
 async function openAuthView() {
 stopAuthPoll();
-state.sheet.open = true;
-state.sheet.stage = 'auth';
-state.sheet.notice = '';
-state.sheet.auth = null;
-state.sheet.busy = 'auth_start';
+SH.open = true;
+SH.stage = 'auth';
+SH.notice = '';
+SH.auth = null;
+SH.busy = 'auth_start';
 renderSheet();
 try {
 const data = await api('auth_start', {});
-state.sheet.auth = data;
-state.sheet.busy = '';
+SH.auth = data;
+SH.busy = '';
 renderSheet();
 const intervalMs = Math.max(4000, Number(data.interval || 5) * 1000);
 let left = 90;
 authPollTimer = setInterval(() => {
-if (document.hidden || !state.sheet.open || state.sheet.stage !== 'auth') return;
+if (document.hidden || !SH.open || SH.stage !== 'auth') return;
 if (--left <= 0) { stopAuthPoll(); return; }
 pollAuth(false);
 }, intervalMs);
 } catch (e) {
-state.sheet.busy = '';
-state.sheet.notice = e.message || '暂时没拿到登录二维码，请重试';
+SH.busy = '';
+SH.notice = e.message || '暂时没拿到登录二维码，请重试';
 renderSheet();
 }
 }
 async function pollAuth(manual) {
 if (inFlight.has('auth_poll')) return;
 inFlight.add('auth_poll');
-if (manual) { state.sheet.busy = 'auth_poll'; state.sheet.notice = ''; renderSheet(); }
+if (manual) { SH.busy = 'auth_poll'; SH.notice = ''; renderSheet(); }
 try {
 const data = await api('auth_poll', {});
 if (data.signed || data.status === 'authorized' || data.mcp_signed) {
@@ -2394,32 +1793,34 @@ return;
 }
 if (data.status === 'expired' || data.status === 'denied') {
 stopAuthPoll();
-state.sheet.notice = data.status === 'expired' ? '二维码已过期，请重新获取' : '已取消授权';
+SH.notice = data.status === 'expired' ? '二维码已过期，请重新获取' : '已取消授权';
 } else if (manual) {
-state.sheet.notice = '还没登录好，扫码确认后再点一次';
+SH.notice = '还没登录好，扫码确认后再点一次';
 }
 } catch (e) {
 if (['AUTH_EXPIRED', 'AUTH_DENIED', 'AUTH_REQUIRED'].includes(e.code)) {
 stopAuthPoll();
-state.sheet.notice = e.message || '登录码已失效，请重新获取';
+SH.notice = e.message || '登录码已失效，请重新获取';
 } else if (manual) {
-state.sheet.notice = e.message || '暂时没连上筛电，请再试一次';
+SH.notice = e.message || '暂时没连上筛电，请再试一次';
 }
 } finally {
 inFlight.delete('auth_poll');
-if (manual) state.sheet.busy = '';
+if (manual) SH.busy = '';
 renderChrome();
 renderSheet();
 }
 }
 async function onAuthComplete() {
-const want = state.sheet.wantAdd;
-state.sheet.wantAdd = null;
-state.sheet.stage = 'cart';
-state.sheet.tab = 'cart';
-state.sheet.notice = '';
+const want = SH.wantAdd;
+const nextTarget = state.afterAuth;
+SH.wantAdd = null;
+state.afterAuth = null;
+SH.notice = '';
 if (want && want.skuId) {
-state.sheet.busy = 'want_add';
+SH.stage = 'cart';
+SH.tab = 'cart';
+SH.busy = 'want_add';
 renderSheet();
 try {
 const d = await fetchSku(want.skuId, want.goodsId, true, true).catch(() => null);
@@ -2428,7 +1829,7 @@ const liveCents = sameSku ? toCents(d.price_cents != null ? d.price_cents / 100 
 const liveStock = sameSku ? (d.stock ?? d.quantity) : null;
 if (!sameSku || !liveCents || !want.priceCents || liveCents !== want.priceCents || liveStock === 0) {
 await loadCart();
-state.sheet.notice = (!liveCents || !want.priceCents)
+SH.notice = (!liveCents || !want.priceCents)
 ? '暂时查不到价格，未加购'
 : (liveStock === 0
 ? '这款暂时缺货，未加购'
@@ -2439,17 +1840,23 @@ return;
 const added = await api('cart_add', { sku_id: want.skuId, goods_id: want.goodsId, quantity: 1, cover: false, client_req_id: reqId() });
 if (added && (added.items || added.cart)) normalizeCartResponse(added);
 else await loadCart();
-state.sheet.notice = '登录成功，已自动加入购物车';
+SH.notice = '登录成功，已自动加入购物车';
 } catch (e) {
 await loadCart();
-state.sheet.notice = '登录好了，刚才那件没确认加进去，请看一眼购物车';
+SH.notice = '登录好了，刚才那件没确认加进去，请看一眼购物车';
 } finally {
-state.sheet.busy = '';
+SH.busy = '';
 renderChrome();
 renderSheet();
 }
 return;
 }
+if (nextTarget) {
+await enterTradeTarget(nextTarget.tab, nextTarget.stage, nextTarget.orderSn);
+return;
+}
+SH.stage = 'cart';
+SH.tab = 'cart';
 await loadCart();
 }
 function stopPayPoll() { clearInterval(payPollTimer); payPollTimer = null; }
@@ -2457,10 +1864,10 @@ function startPayPoll() {
 stopPayPoll();
 let left = 75;
 payPollTimer = setInterval(() => {
-if (document.hidden || state.sheet.stage !== 'pay') return;
+if (document.hidden || SH.stage !== 'pay') return;
 if (--left <= 0) {
 stopPayPoll();
-state.sheet.notice = '先不自动查了，付好了点一下「我付好了」';
+SH.notice = '先不自动查了，付好了点一下「我付好了」';
 renderSheet();
 return;
 }
@@ -2469,12 +1876,12 @@ checkPayStatus(true);
 }
 async function startCheckout() {
 if (!state.online && !(await probeOnline(1200))) return offlineFallback('用购物车里选中的商品结算，先给我核对');
-if (state.sheet.order && (state.sheet.stage === 'pay' || state.sheet.stage === 'unknown')) {
+if (SH.order && (SH.stage === 'pay' || SH.stage === 'unknown')) {
 renderSheet();
 return;
 }
-state.sheet.busy = 'checkout';
-state.sheet.notice = '';
+SH.busy = 'checkout';
+SH.notice = '';
 renderSheet();
 try {
 const [addrRes, prepRes] = await Promise.all([
@@ -2482,46 +1889,46 @@ api('address_list', {}),
 api('checkout_prepare', { way: 'CART' }),
 ]);
 const homes = addrRes?.items || addrRes?.homes || addrRes?.addresses || prepRes?.homes || [];
-state.sheet.homes = homes;
-state.sheet.bill = prepRes;
+SH.homes = homes;
+SH.bill = prepRes;
 if (!homes.length) {
 openAddressForm('check');
 return;
 }
-state.sheet.pickHome = false;
-state.sheet.stage = 'check';
+SH.pickHome = false;
+SH.stage = 'check';
 } catch (e) {
 if (e.authRequired) { openAuthView(); return; }
-state.sheet.notice = e.message || '结算预览失败，请刷新购物车';
+SH.notice = e.message || '结算预览失败，请刷新购物车';
 } finally {
-state.sheet.busy = '';
+SH.busy = '';
 renderSheet();
 }
 }
 async function selectCheckoutHome(addressId) {
-state.sheet.busy = 'home';
-state.sheet.pickHome = false;
-state.sheet.notice = '';
+SH.busy = 'home';
+SH.pickHome = false;
+SH.notice = '';
 renderSheet();
 try {
 const res = await api('checkout_select_address', {
-checkout_session_id: state.sheet.bill?.checkout_session_id || '',
+checkout_session_id: SH.bill?.checkout_session_id || '',
 address_id: String(addressId),
 way: 'CART',
 });
-state.sheet.bill = res;
+SH.bill = res;
 } catch (e) {
-state.sheet.notice = e.message || '切换地址失败';
+SH.notice = e.message || '切换地址失败';
 } finally {
-state.sheet.busy = '';
+SH.busy = '';
 renderSheet();
 }
 }
 async function submitCheckout() {
-const bill = state.sheet.bill;
+const bill = SH.bill;
 if (!bill || !bill.preview_signature) {
-state.sheet.notice = '报价已失效，请重新核对金额';
-state.sheet.stage = 'cart';
+SH.notice = '报价已失效，请重新核对金额';
+SH.stage = 'cart';
 renderSheet();
 return;
 }
@@ -2529,8 +1936,8 @@ const sig = bill.preview_signature;
 bill.preview_signature = ''; // Single-use preview lock!
 const billTotalCents = Number(bill.amounts?.total_cents ?? bill.total_cents ?? 0);
 const billAddrId = String(bill.address_id || bill.address?.address_id || bill.address?.addressId || '');
-state.sheet.busy = 'submit';
-state.sheet.notice = '';
+SH.busy = 'submit';
+SH.notice = '';
 renderSheet();
 try {
 const res = await api('checkout_submit', {
@@ -2541,7 +1948,7 @@ expected_total_cents: billTotalCents,
 client_req_id: reqId(),
 });
 const payUrl = safeHttps(res.payment_url || res.pay_url || res.payUrl || '');
-state.sheet.order = {
+SH.order = {
 sn: res.order_sn || res.orderSn || '',
 id: res.checkout_session_id || bill.checkout_session_id || '',
 payUrl,
@@ -2551,44 +1958,44 @@ maybeOrders: res.orders || res.maybe_orders || [],
 };
 const st = res.status || res.payment_status || 'unpaid';
 if (res.reconciled || st === 'reconciled') {
-state.sheet.stage = payUrl ? 'pay' : 'unknown';
-state.sheet.notice = res.message || '订单可能已创建，已为你核对待付款订单，请勿重复提交';
+SH.stage = payUrl ? 'pay' : 'unknown';
+SH.notice = res.message || '订单可能已创建，已为你核对待付款订单，请勿重复提交';
 } else {
-state.sheet.stage = st === 'paid' ? 'paid' : st === 'closed' ? 'closed' : st === 'unknown' ? 'unknown' : 'pay';
+SH.stage = st === 'paid' ? 'paid' : st === 'closed' ? 'closed' : st === 'unknown' ? 'unknown' : 'pay';
 }
 savePendingTrade();
-if (state.sheet.stage === 'pay' && state.sheet.order.payUrl) startPayPoll();
-if (state.sheet.stage !== 'unknown') refreshCartQuiet();
+if (SH.stage === 'pay' && SH.order.payUrl) startPayPoll();
+if (SH.stage !== 'unknown') refreshCartQuiet();
 } catch (e) {
-state.sheet.order = { sn: '', id: bill.checkout_session_id || '', payUrl: '', totalCents: billTotalCents };
-state.sheet.stage = 'unknown';
-state.sheet.notice = e.message || '结果尚未确认，请先查看购物车或订单，避免重复操作';
+SH.order = { sn: '', id: bill.checkout_session_id || '', payUrl: '', totalCents: billTotalCents };
+SH.stage = 'unknown';
+SH.notice = e.message || '结果尚未确认，请先查看购物车或订单，避免重复操作';
 savePendingTrade();
 } finally {
-state.sheet.busy = '';
+SH.busy = '';
 renderSheet();
 }
 }
 async function checkPayStatus(quiet) {
-const ord = state.sheet.order;
+const ord = SH.order;
 if (!ord) return;
-if (!quiet) { state.sheet.busy = 'ask_pay'; state.sheet.notice = ''; renderSheet(); }
+if (!quiet) { SH.busy = 'ask_pay'; SH.notice = ''; renderSheet(); }
 try {
 const res = await api('checkout_status', { checkout_session_id: ord.id || '', order_sn: ord.sn || '' });
 const st = res.status || 'unknown';
 if (res.order_sn) ord.sn = res.order_sn;
 if (st === 'paid' || st === 'closed') {
 stopPayPoll();
-state.sheet.stage = st;
-state.sheet.notice = '';
+SH.stage = st;
+SH.notice = '';
 savePendingTrade();
 } else if (!quiet) {
-state.sheet.notice = st === 'unpaid' ? '还没收到付款，完成支付后再点一次' : '付款状态待确认，请稍后再查';
+SH.notice = st === 'unpaid' ? '还没收到付款，完成支付后再点一次' : '付款状态待确认，请稍后再查';
 }
 } catch (e) {
-if (!quiet) state.sheet.notice = e.message || '暂时没查到状态，请稍后再试';
+if (!quiet) SH.notice = e.message || '暂时没查到状态，请稍后再试';
 } finally {
-if (!quiet) state.sheet.busy = '';
+if (!quiet) SH.busy = '';
 renderSheet();
 }
 }
@@ -2605,10 +2012,10 @@ regionLevelCache.set(k, list);
 return list;
 }
 function openAddressForm(returnTo) {
-state.sheet.addressReturnTo = returnTo || 'check';
-state.sheet.stage = 'address_form';
-state.sheet.notice = '';
-state.sheet.addressForm = {
+SH.addressReturnTo = returnTo || 'check';
+SH.stage = 'address_form';
+SH.notice = '';
+SH.addressForm = {
 raw: '',
 name: '',
 mobile: '',
@@ -2623,7 +2030,7 @@ renderSheet();
 loadRegionLevel([]);
 }
 async function loadRegionLevel(prefix) {
-const f = state.sheet.addressForm;
+const f = SH.addressForm;
 if (!f) return;
 f.region = prefix;
 f.options = [];
@@ -2633,17 +2040,17 @@ renderSheet();
 try {
 const parentId = prefix.length ? prefix[prefix.length - 1].id : '0';
 const opts = await loadRegionChildren(parentId);
-if (state.sheet.addressForm !== f) return;
+if (SH.addressForm !== f) return;
 f.options = opts;
 if (!opts.length && prefix.length >= 3) f.pickingRegion = false;
 } catch {
-if (state.sheet.addressForm === f) state.sheet.notice = '没读到地区列表，请重试';
+if (SH.addressForm === f) SH.notice = '没读到地区列表，请重试';
 } finally {
-if (state.sheet.addressForm === f) { f.loadingRegion = false; renderSheet(); }
+if (SH.addressForm === f) { f.loadingRegion = false; renderSheet(); }
 }
 }
 async function smartParseAddress(rawText) {
-const f = state.sheet.addressForm;
+const f = SH.addressForm;
 if (!f) return;
 const text = String(rawText || '').trim();
 if (text.length < 6) return;
@@ -2651,7 +2058,7 @@ f.loadingRegion = true;
 renderSheet();
 try {
 const parsed = await api('address_parse', { text });
-if (state.sheet.addressForm !== f) return;
+if (SH.addressForm !== f) return;
 if (parsed && (parsed.name || parsed.mobile || parsed.region_path || parsed.detail)) {
 if (parsed.name) f.name = parsed.name;
 if (parsed.mobile) f.mobile = parsed.mobile;
@@ -2685,7 +2092,7 @@ if (bare(hit.name).length > 1) rest = rest.split(bare(hit.name)).join(' ');
 opts = path.length < 4 ? await loadRegionChildren(hit.id) : [];
 }
 } catch {}
-if (state.sheet.addressForm !== f) return;
+if (SH.addressForm !== f) return;
 f.region = path;
 f.options = path.length < 4 ? opts : [];
 f.pickingRegion = path.length < 3 || f.options.length > 0;
@@ -2696,18 +2103,18 @@ f.loadingRegion = false;
 renderSheet();
 }
 async function saveAddressForm() {
-const f = state.sheet.addressForm;
+const f = SH.addressForm;
 if (!f) return;
 f.tried = true;
 const okMobile = /^1[3-9]\d{9}$/.test(f.mobile.trim());
 const regionDone = f.region.length >= 3 && f.options.length === 0;
 if (!f.name.trim() || !okMobile || !f.detail.trim() || !regionDone) {
-state.sheet.notice = !regionDone ? '请选完整省市区（有街道时需选街道）' : '请补全姓名、11位手机号和详细地址';
+SH.notice = !regionDone ? '请选完整省市区（有街道时需选街道）' : '请补全姓名、11位手机号和详细地址';
 renderSheet();
 return;
 }
-state.sheet.busy = 'addr_save';
-state.sheet.notice = '';
+SH.busy = 'addr_save';
+SH.notice = '';
 renderSheet();
 try {
 const res = await api('address_create', {
@@ -2719,28 +2126,29 @@ detail: f.detail.trim(),
 client_req_id: reqId(),
 });
 const list = res?.items || res?.homes || res?.addresses || [];
-state.sheet.homes = list;
-state.sheet.addressForm = null;
-if (state.sheet.addressReturnTo === 'check') {
+SH.homes = list;
+SH.addressForm = null;
+if (state.pageStack.length) state.pageStack.pop();
+if (SH.addressReturnTo === 'check') {
 const newest = res?.address || list[0];
-state.sheet.stage = 'check';
-if (newest && state.sheet.bill?.checkout_session_id) await selectCheckoutHome(newest.address_id || newest.addressId);
+SH.stage = 'check';
+if (newest && SH.bill?.checkout_session_id) await selectCheckoutHome(newest.address_id || newest.addressId);
 else await startCheckout();
 } else {
-state.sheet.stage = 'cart';
-state.sheet.tab = 'me';
+SH.stage = 'cart';
+SH.tab = SH.addressReturnTo === 'address' ? 'address' : 'me';
 }
 } catch (e) {
-state.sheet.notice = e.message || '地址没存上，请检查省市区和手机号';
+SH.notice = e.message || '地址没存上，请检查省市区和手机号';
 } finally {
-state.sheet.busy = '';
+SH.busy = '';
 renderSheet();
 }
 }
 async function loadOrders(group = 'all', page = 1) {
-state.sheet.busy = 'orders';
-state.sheet.orderBucket = group;
-state.sheet.notice = '';
+SH.busy = 'orders';
+SH.orderBucket = group;
+SH.notice = '';
 renderSheet();
 try {
 const [ordRes, saleRes] = await Promise.allSettled([
@@ -2749,57 +2157,57 @@ api('after_sale_list', {}),
 ]);
 if (ordRes.status === 'rejected') throw ordRes.reason;
 const list = ordRes.value?.orders || [];
-state.sheet.orders = page === 1 ? list : [...(state.sheet.orders || []), ...list.filter((o) => !(state.sheet.orders || []).some((x) => (x.order_sn || x.orderSn) === (o.order_sn || o.orderSn)))];
-state.sheet.ordersMore = Boolean(ordRes.value?.page?.has_more || ordRes.value?.has_more || ordRes.value?.more);
-state.sheet.ordersPage = page;
-if (saleRes.status === 'fulfilled') state.sheet.sales = saleRes.value?.after_sales || saleRes.value?.items || saleRes.value?.sales || [];
+SH.orders = page === 1 ? list : [...(SH.orders || []), ...list.filter((o) => !(SH.orders || []).some((x) => (x.order_sn || x.orderSn) === (o.order_sn || o.orderSn)))];
+SH.ordersMore = Boolean(ordRes.value?.page?.has_more || ordRes.value?.has_more || ordRes.value?.more);
+SH.ordersPage = page;
+if (saleRes.status === 'fulfilled') SH.sales = saleRes.value?.after_sales || saleRes.value?.items || saleRes.value?.sales || [];
 } catch (e) {
 if (e.authRequired) { openAuthView(); return; }
-state.sheet.notice = e.message || '没读到订单';
+SH.notice = e.message || '没读到订单';
 } finally {
-state.sheet.busy = '';
+SH.busy = '';
 renderSheet();
 }
 }
 async function openOrderDetail(orderSn) {
-state.sheet.activeOrderSn = String(orderSn);
-state.sheet.returning = false;
-state.sheet.showAllTraces = false;
-state.sheet.serviceFallbackUrl = '';
-state.sheet.returnAddress = null;
-state.sheet.notice = '';
+SH.activeOrderSn = String(orderSn);
+SH.returning = false;
+SH.showAllTraces = false;
+SH.serviceFallbackUrl = '';
+SH.returnAddress = null;
+SH.notice = '';
 renderSheet();
 const [det, log] = await Promise.allSettled([
 api('order_get', { order_sn: String(orderSn) }),
 api('logistics_get', { order_sn: String(orderSn) }),
 ]);
 if (det.status === 'fulfilled' && det.value) {
-state.sheet.orderDetails[orderSn] = det.value.order || det.value;
+SH.orderDetails[orderSn] = det.value.order || det.value;
 }
 if (log.status === 'fulfilled' && log.value) {
-state.sheet.parcels[orderSn] = log.value;
+SH.parcels[orderSn] = log.value;
 }
-const sale = (state.sheet.sales || []).find((s) => String(s.order_sn || s.orderSn) === String(orderSn) && (s.service_status || s.state) !== 'BUYER_CANCEL' && s.state !== 'withdrawn');
+const sale = (SH.sales || []).find((s) => String(s.order_sn || s.orderSn) === String(orderSn) && (s.service_status || s.state) !== 'BUYER_CANCEL' && s.state !== 'withdrawn');
 const sStat = String(sale?.service_status || sale?.state || '');
 const withGoods = sale ? (sale.service_type ? sale.service_type === 'RETURN_GOODS' : sale.with_goods !== false) : false;
 if (sale && (sStat === 'BUYER_RETURN' || sStat === 'PASS' || sStat === 'returning' || sStat === 'agreed') && withGoods) {
 api('after_sale_return_address', { after_sale_sn: sale.after_sale_sn || sale.sn }).then((addr) => {
-state.sheet.returnAddress = addr || { failed: true };
+SH.returnAddress = addr || { failed: true };
 renderSheet();
 }).catch(() => {
-state.sheet.returnAddress = { failed: true };
+SH.returnAddress = { failed: true };
 renderSheet();
 });
 }
 renderSheet();
 }
 async function loadMine() {
-state.sheet.busy = 'mine';
-state.sheet.notice = '';
+SH.busy = 'mine';
+SH.notice = '';
 renderSheet();
 try {
 const addrRes = await api('address_list', {});
-state.sheet.homes = addrRes?.items || addrRes?.homes || addrRes?.addresses || [];
+SH.homes = addrRes?.items || addrRes?.homes || addrRes?.addresses || [];
 renderSheet();
 const buckets = ['unpaid', 'paid', 'delivered'];
 const res = await Promise.allSettled([
@@ -2809,22 +2217,22 @@ api('after_sale_list', {}),
 buckets.forEach((b, i) => {
 if (res[i].status === 'fulfilled') {
 const r = res[i].value;
-state.sheet.mineCounts[b] = `${(r.orders || []).length}${(r.page?.has_more || r.has_more) ? '+' : ''}`;
+SH.mineCounts[b] = `${(r.orders || []).length}${(r.page?.has_more || r.has_more) ? '+' : ''}`;
 }
 });
 if (res[3].status === 'fulfilled') {
 const sales = res[3].value?.after_sales || res[3].value?.items || res[3].value?.sales || [];
-state.sheet.sales = sales;
-state.sheet.mineCounts.back = String(sales.filter((s) => {
+SH.sales = sales;
+SH.mineCounts.back = String(sales.filter((s) => {
 const st = String(s?.service_status || s?.state || '');
 return s && !['BUYER_CANCEL', 'COMPLETE', 'REFUSE', 'withdrawn', 'refunded'].includes(st);
 }).length);
 }
 } catch (e) {
 if (e.authRequired) { openAuthView(); return; }
-state.sheet.notice = e.message || '没读到账号信息';
+SH.notice = e.message || '没读到账号信息';
 } finally {
-state.sheet.busy = '';
+SH.busy = '';
 renderSheet();
 }
 }
@@ -2887,64 +2295,243 @@ try { if (win && !win.closed) win.close(); } catch {}
 showToast('暂时没拿到商家客服链接，请稍后再试');
 });
 }
-async function openSheet(tab, stage) {
-if (!state.online && !(await probeOnline(1200))) {
-return offlineFallback(tab === 'bought' ? '查看我的筛电订单' : tab === 'me' ? '查看我的筛电收货地址' : '查看我的筛电购物车');
+function snapshotCurrentPage() {
+if (SH.open) {
+return {
+kind: 'trade',
+tab: SH.tab,
+stage: SH.stage,
+activeOrderSn: SH.activeOrderSn,
+returning: SH.returning,
+};
 }
-state.sheet.open = true;
-state.sheet.tab = tab || 'cart';
-state.sheet.notice = '';
-if (!state.mcpSigned || stage === 'auth') {
+return { kind: 'stage', view: state.view, payload: state.payload };
+}
+function pushCurrentPage() {
+const snap = snapshotCurrentPage();
+const top = state.pageStack[state.pageStack.length - 1];
+if (top && JSON.stringify(top) === JSON.stringify(snap)) return;
+state.pageStack.push(snap);
+if (state.pageStack.length > 16) state.pageStack = state.pageStack.slice(-16);
+}
+function popPage() {
+if (!state.pageStack.length) {
+if (state.trioOpen >= 0) closeTrioItem();
+return;
+}
+stopAuthPoll();
+stopPayPoll();
+const prev = state.pageStack.pop();
+if (prev.kind === 'stage' || prev.kind === 'candidates') {
+SH.open = false;
+SH.notice = '';
+if (prev.kind === 'candidates') {
+state.view = 'candidates';
+state.payload = prev.payload;
+}
+renderChrome();
+renderStage();
+return;
+}
+SH.open = true;
+SH.tab = prev.tab || 'cart';
+SH.stage = prev.stage || 'cart';
+SH.activeOrderSn = prev.activeOrderSn || '';
+SH.returning = Boolean(prev.returning);
+SH.notice = '';
+renderChrome();
+renderSheet();
+}
+async function enterTradeTarget(tab, stage, orderSn) {
+SH.open = true;
+SH.tab = tab || 'cart';
+SH.stage = stage || 'cart';
+SH.activeOrderSn = orderSn || '';
+SH.returning = false;
+SH.notice = '';
+if (stage === 'customer_service') { renderChrome(); renderSheet(); return; }
+if (stage === 'auth') { openAuthView(); return; }
+if (!state.mcpSigned) {
+state.afterAuth = { tab: SH.tab, stage: SH.stage, orderSn: orderSn || '' };
 openAuthView();
 return;
 }
-state.sheet.stage = stage || 'cart';
-if (tab === 'cart' && state.sheet.stage === 'cart') loadCart();
-else if (tab === 'bought') loadOrders(state.sheet.orderBucket || 'all', 1);
-else if (tab === 'me') loadMine();
-else renderSheet();
+if (stage === 'check') { await startCheckout(); return; }
+if (tab === 'address') { await loadMine(); return; }
+if (tab === 'bought') {
+if (orderSn) {
+await loadOrders('all', 1);
+await openOrderDetail(orderSn);
+return;
+}
+await loadOrders(SH.orderBucket || 'all', 1);
+return;
+}
+if (tab === 'me') { await loadMine(); return; }
+await loadCart();
+}
+async function hydrateRootTrade() {
+const kind = state.rootTradeKind;
+if (!kind) return;
+const raw = state.payload?.raw_data || {};
+const ordSn = String(raw.order_sn || raw.order_id || state.payload?.order_sn || '');
+const map = {
+cart: ['cart', 'cart', ''],
+checkout: ['cart', 'check', ''],
+address: ['address', 'cart', ''],
+orders: ['bought', 'cart', ''],
+logistics: ['bought', 'cart', ordSn],
+after_sale: ['bought', 'cart', ordSn],
+customer_service: ['cart', 'customer_service', ordSn],
+auth: ['cart', 'auth', ''],
+};
+const [tab, stage, sn] = map[kind] || ['cart', 'cart', ''];
+await enterTradeTarget(tab, stage, sn);
+}
+function bootRootTradeView() {
+const kind = state.rootTradeKind;
+if (!kind) return;
+const raw = state.payload?.raw_data || {};
+const ordSn = String(raw.order_sn || raw.order_id || state.payload?.order_sn || '');
+const map = {
+cart: ['cart', 'cart'],
+checkout: ['cart', 'check'],
+address: ['address', 'cart'],
+orders: ['bought', 'cart'],
+logistics: ['bought', 'cart'],
+after_sale: ['bought', 'cart'],
+customer_service: ['cart', 'customer_service'],
+auth: ['cart', 'auth'],
+};
+const [tab, stage] = map[kind] || ['cart', 'cart'];
+SH.open = true;
+SH.tab = tab;
+SH.stage = stage;
+SH.activeOrderSn = ordSn;
+}
+async function openSheet(tab, stage, opts = {}) {
+if (stage !== 'customer_service' && !state.online && !(await probeOnline(1200))) {
+return offlineFallback(tab === 'bought' ? '查看我的筛电订单' : (tab === 'me' || tab === 'address') ? '查看我的筛电收货地址' : '查看我的筛电购物车');
+}
+if (!opts.replace) pushCurrentPage();
+await enterTradeTarget(tab || 'cart', stage || 'cart', opts.orderSn || '');
 }
 function closeSheet() {
-state.sheet.open = false;
+if (state.pageStack.length) { popPage(); return; }
+if (state.rootTradeKind) return;
+SH.open = false;
 stopAuthPoll();
-sheetHostEl.innerHTML = '';
+stopPayPoll();
+renderChrome();
+renderStage();
+}
+function mcThumbHtml(src, alt, small) {
+const inner = imgTag(src, '', alt) || '<div class="photo-empty" style="font-size:11px">无图</div>';
+return `<span class="mc-thumb${small ? ' sm' : ''}">${inner}</span>`;
+}
+function findOrd(sn) {
+const s = String(sn || '');
+return { ...((SH.orders || []).find((o) => String(o.order_sn || o.orderSn) === s) || {}), ...(SH.orderDetails[s] || {}) };
+}
+function boughtListHtml(items, opts = {}) {
+return `<ul class="bought">${(items || []).map((it) => {
+const tag = opts.check && typeof it.checked === 'boolean' ? `<small style="color:${it.checked ? 'var(--hot-ink)' : 'var(--soft)'};margin-right:6px">${it.checked ? '已选' : '未选'}</small>` : '';
+const pr = opts.cents ? yuanOf((it.price_cents ?? toCents(it.price) ?? 0) * (it.quantity || 1)) : yuanText(it.price || opts.fallbackAmt);
+return `<li>${mcThumbHtml(it.image || it.thumbnail, it.title, true)}<p>${tag}${esc(it.title)}${it.spec && it.spec !== '默认' ? `<small class="line-spec">${esc(it.spec)}</small>` : ''}</p><b>${esc(pr)}${it.quantity > 1 ? `<small>× ${it.quantity}</small>` : ''}</b></li>`;
+}).join('')}</ul>`;
+}
+function startOrderPay(sn, push) {
+const ord = findOrd(sn);
+if (push) pushCurrentPage();
+SH.activeOrderSn = sn;
+SH.busy = 'pay';
+renderSheet();
+api('order_pay', { order_sn: sn }).then((res) => {
+SH.order = { sn, id: res.checkout_session_id || '', payUrl: safeHttps(res.payment_url || res.pay_url || res.payUrl), totalCents: Number(res.total_cents || ord.amount_cents || toCents(ord.amount) || 0), detour: Boolean(res.detour) };
+SH.stage = 'pay';
+savePendingTrade();
+if (SH.order.payUrl) startPayPoll();
+}).catch((e) => { SH.notice = e.message || '暂时拿不到付款入口'; }).finally(() => { SH.busy = ''; renderSheet(); });
+}
+function loadReturnInfo(itemSn) {
+if (!itemSn) { SH.returnState.terms = { lost: true }; renderSheet(); return; }
+api('after_sale_apply_info', { order_item_sn: itemSn }).then((info) => {
+SH.returnState.terms = info || { lost: true };
+renderSheet();
+}).catch((e) => {
+SH.returnState.terms = /not_allowed/i.test(e.code || e.message || '') ? { over: true } : { lost: true };
+renderSheet();
+});
+}
+function renderOfflineTradeSnapshot(override) {
+const p = override || state.payload || {};
+const isCart = p.kind === 'cart';
+const items = Array.isArray(p.items) ? p.items : [];
+const link = safeHttps(p.url);
+return `<div class="mc-page"><div class="mc-tile">
+<h3>${esc(p.title || tradeHeading())}</h3>
+<p style="font-size:14px;color:var(--soft);margin-bottom:12px">${esc(p.summary || '本地服务暂未连接，以下为最近一次快照。点击上方「重连」即可实时操作。')}</p>
+${items.length ? boughtListHtml(items, { check: true }) : ''}
+<div class="mc-foot">
+${isCart ? '<button type="button" class="mc-main" data-chrome="cart">在购物车里管理</button>' : ''}
+${link ? `<a class="mc-minor" href="${esc(link)}" ${EXT}>在筛电打开 ↗</a>` : ''}
+</div>
+</div></div>`;
 }
 function renderSheet() {
-if (!state.sheet.open) { sheetHostEl.innerHTML = ''; return; }
+sheetHostEl.innerHTML = '';
+if (!SH.open) { renderChrome(); renderStage(); return; }
+renderChrome();
 const sh = state.sheet;
-let headHtml = '';
 let bodyHtml = '';
 let footHtml = '';
-const tabsHeader = `<div class="sheet-tabs" role="tablist">
-<button type="button" role="tab" data-sh-tab="cart" aria-selected="${sh.tab === 'cart'}">购物车</button>
-<button type="button" role="tab" data-sh-tab="bought" aria-selected="${sh.tab === 'bought'}">买过的</button>
-<button type="button" role="tab" data-sh-tab="me" aria-selected="${sh.tab === 'me'}">我的</button>
-</div><button type="button" class="round-key close-key" data-sh="close" aria-label="关闭">${IC.close}</button>`;
-const titleHeader = (title, backAct) => `${backAct ? `<button type="button" class="round-key" data-sh="${backAct}" aria-label="返回">${IC.back}</button>` : ''}<h2>${esc(title)}</h2><button type="button" class="round-key close-key" data-sh="close" aria-label="关闭">${IC.close}</button>`;
+const subTabs = `<div class="mc-tabs" role="tablist">
+<button type="button" role="tab" data-sh-tab="bought" aria-selected="${sh.tab === 'bought'}">我的订单</button>
+<button type="button" role="tab" data-sh-tab="address" aria-selected="${sh.tab === 'address'}">收货地址</button>
+<button type="button" role="tab" data-sh-tab="me" aria-selected="${sh.tab === 'me'}">账号</button>
+</div>`;
+if (!state.online && !state.connecting && state.rootTradeKind && !sh.cartLoaded && !sh.orders && !sh.bill && sh.stage !== 'customer_service') {
+stageEl.innerHTML = renderOfflineTradeSnapshot();
+return;
+}
 if (sh.stage === 'auth') {
-headHtml = titleHeader('登录筛电', '');
 const a = sh.auth;
 const qrUrl = a?.verification_url || a?.pc_url || '';
 const h5Url = safeHttps(a?.verification_url);
 const pcUrl = safeHttps(a?.pc_url);
-bodyHtml = a ? `<div class="qr-box">
-${sh.wantAdd ? '<p style="margin-bottom:6px;color:var(--hot-ink)">登录后会先核对价格与库存，无变动则自动加购</p>' : ''}
+bodyHtml = `<div class="mc-tile mc-auth">${sieveSvg('static')}<h2>登录筛电</h2>
+${sh.wantAdd ? '<p style="color:var(--hot-ink);font-size:13.5px">登录后会先核对价格与库存，无变动则自动加购</p>' : '<p style="color:var(--soft);font-size:14px">购物车、订单、收货地址和下单需要登录后使用</p>'}
+${a ? `<div class="qr-box">
 ${renderQrSvg(qrUrl, '登录筛电二维码')}
 ${a.user_code ? `<div class="user-code">${esc(a.user_code)}</div>` : ''}
 <p>使用手机扫码或打开下方链接完成筛电账号授权</p>
-<div class="links">
-${h5Url ? `<a href="${esc(h5Url)}" target="_blank" rel="noopener noreferrer">手机/H5 登录 ↗</a>` : ''}
-${pcUrl ? `<a href="${esc(pcUrl)}" target="_blank" rel="noopener noreferrer">电脑网页登录 ↗</a>` : ''}
+<div class="mc-links">
+${h5Url ? `<a href="${esc(h5Url)}" ${EXT}>手机/H5 登录 ↗</a>` : ''}
+${pcUrl ? `<a href="${esc(pcUrl)}" ${EXT}>电脑网页登录 ↗</a>` : ''}
 </div>
-</div>` : `<div class="sd-wait">${sieveSvg('spin')}<span>正在获取登录二维码…</span></div>`;
-footHtml = `<button type="button" class="main" data-sh="auth-poll"${sh.busy === 'auth_poll' ? ' disabled' : ''}>${sh.busy === 'auth_poll' ? `${sieveSvg('spin')}<span>正在核对…</span>` : '我登录好了'}</button>
-<div class="links"><button type="button" data-sh="auth-restart">刷新二维码</button><button type="button" data-sh="auth-cancel">取消登录</button></div>`;
+</div>` : waitHtml('正在获取登录二维码…')}
+<button type="button" class="mc-main" data-sh="auth-poll"${sh.busy === 'auth_poll' ? ' disabled' : ''}>${sh.busy === 'auth_poll' ? `${sieveSvg('spin')}<span>正在核对…</span>` : '我登录好了'}</button>
+<div class="mc-links"><button type="button" data-sh="auth-restart">刷新二维码</button>${state.pageStack.length ? '<button type="button" data-sh="auth-cancel">取消登录</button>' : ''}</div>
+</div>`;
+} else if (sh.stage === 'customer_service') {
+const p = state.payload || {};
+const raw = p.raw_data || {};
+const knownUrl = safeHttps(p.url || raw.url || raw.customer_service_url);
+bodyHtml = `<div class="mc-tile">
+<h3>${esc(p.title || '联系商家客服')}</h3>
+<p style="font-size:14px;color:var(--soft);margin-bottom:14px">${esc(p.summary || '点击下方按钮直接打开筛电商家客服会话窗口。')}</p>
+${raw.order_sn ? `<p style="font-size:13px;color:var(--soft);margin-bottom:10px">关联订单：${esc(raw.order_sn)}</p>` : ''}
+<div class="mc-foot">
+<button type="button" class="mc-main" data-sh="cs-open">打开商家客服</button>
+${knownUrl ? `<a class="mc-minor" href="${esc(knownUrl)}" ${EXT}>在筛电打开 ↗</a>` : ''}
+</div>
+${sh.serviceFallbackUrl ? `<p class="service-fallback" style="margin-top:12px"><a href="${esc(sh.serviceFallbackUrl)}" ${EXT}>点此直接打开商家客服</a></p>` : ''}
+</div>`;
 } else if (sh.stage === 'address_form') {
-headHtml = titleHeader('新增收货地址', 'addr-back');
 const f = sh.addressForm || { raw: '', name: '', mobile: '', detail: '', region: [], options: [], pickingRegion: true };
 const lvlPrompt = ['请选择省份', '请选择城市', '请选择区县', '请选择街道'][f.region.length] || '';
 const regionDone = f.region.length >= 3 && f.options.length === 0;
-bodyHtml = `<div class="where">
+bodyHtml = `<div class="mc-tile"><div class="where">
 <textarea rows="2" id="sd-addr-raw" placeholder="粘贴姓名、手机号、地址，自动识别">${esc(f.raw)}</textarea>
 <div class="split">
 <input id="sd-addr-name" placeholder="收件人" value="${esc(f.name)}" class="${f.tried && !f.name.trim() ? 'gap' : ''}">
@@ -2956,14 +2543,27 @@ ${f.loadingRegion ? `<div class="fetching">${sieveSvg('spin')}<span>读取地区
 </div>
 <input id="sd-addr-detail" class="wide${f.tried && !f.detail.trim() ? ' gap' : ''}" placeholder="详细地址（楼栋、门牌号）" value="${esc(f.detail)}">
 </div>
+</div>
+<div class="mc-foot" style="margin-top:14px">
+<button type="button" class="mc-minor" data-sh="addr-back">取消</button>
+<button type="button" class="mc-main" data-sh="addr-save"${sh.busy === 'addr_save' ? ' disabled' : ''}>${sh.busy === 'addr_save' ? `${sieveSvg('spin')}<span>正在保存…</span>` : '保存并使用'}</button>
+</div></div>`;
+} else if (sh.stage === 'address_pick') {
+const homes = sh.homes || [];
+const curId = String(sh.bill?.address_id || sh.bill?.address?.address_id || '');
+bodyHtml = `<div class="homes grid-two">
+${homes.map((a) => {
+const aid = String(a.address_id || a.addressId || '');
+const on = aid && aid === curId;
+const isDef = Boolean(a.is_default || a.isDefault);
+return `<button type="button" class="home${on ? ' on' : ''}" data-sh="pick-home" data-addr-id="${esc(aid)}"><b>${esc(a.name || a.recipient_name || '')}<span>${esc(hidePhone(a.mobile || a.mobile_display || ''))}</span><em>${on ? '本次已选中' : (isDef ? '默认' : '选择')}</em></b><p>${esc(whereTo(a))}</p></button>`;
+}).join('')}
+<button type="button" class="home new" data-sh="add-home-check">${IC.plus}<span>新增收货地址</span></button>
 </div>`;
-footHtml = `<button type="button" class="main" data-sh="addr-save"${sh.busy === 'addr_save' ? ' disabled' : ''}>${sh.busy === 'addr_save' ? `${sieveSvg('spin')}<span>正在保存…</span>` : '保存并使用'}</button>`;
 } else if (sh.stage === 'check') {
-headHtml = titleHeader('确认订单', 'back-cart');
 const bill = sh.bill || {};
 const homes = sh.homes || [];
 const curHome = homes.find((h) => String(h.address_id || h.addressId) === String(bill.address_id || '')) || bill.address || homes.find((h) => h.is_default || h.isDefault) || homes[0];
-const homeCard = (a, on, act) => `<button type="button" class="home${on ? ' on' : ''}" data-sh="${act}" data-addr-id="${esc(a.address_id || a.addressId || '')}"><b>${esc(a.name || a.recipient_name || '')}<span>${esc(hidePhone(a.mobile || a.mobile_display || ''))}</span></b><p>${esc(whereTo(a))}</p></button>`;
 const picks = Array.isArray(bill.items) ? bill.items : [];
 const amt = bill.amounts || bill;
 const totalCents = Number(amt.total_cents ?? 0);
@@ -2971,47 +2571,56 @@ const goodsCents = amt.goods_cents;
 const shipCents = amt.shipping_cents;
 const discCents = amt.discount_cents;
 const armed = isArmed('checkout_submit');
-bodyHtml = `<div class="bill">
-<div class="homes">
-${sh.pickHome ? `${homes.map((a) => homeCard(a, String(a.address_id || a.addressId) === String(curHome?.address_id || curHome?.addressId), 'pick-home')).join('')}<button type="button" class="home new" data-sh="add-home-check">${IC.plus}<span>新增收货地址</span></button>` : (curHome ? homeCard(curHome, true, 'toggle-pick-home') : `<button type="button" class="home new" data-sh="add-home-check">${IC.plus}<span>添加收货地址</span></button>`)}
+bodyHtml = sh.busy === 'checkout' && !sh.bill ? waitHtml('正在核对结算金额…') : `<div class="mc-two">
+<div style="display:grid;gap:12px">
+<div class="mc-tile">
+<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><h3>收货地址</h3><button type="button" class="mc-minor" style="min-height:30px;padding:0 12px;font-size:13px" data-sh="${curHome ? 'pick-address-page' : 'add-home-check'}">${curHome ? '更换地址' : '添加地址'}</button></div>
+${curHome ? `<p style="font-weight:600">${esc(curHome.name || curHome.recipient_name || '')} <span style="font-weight:400;color:var(--soft)">${esc(hidePhone(curHome.mobile || curHome.mobile_display || ''))}</span></p><p style="color:var(--soft);font-size:13.5px;margin-top:2px">${esc(whereTo(curHome))}</p>` : '<p style="color:var(--soft);font-size:13.5px">还没有收货地址，请先添加</p>'}
 </div>
-<ul class="bought">${picks.map((it) => `<li>${imgTag(it.thumbnail || it.image, '', it.title) || '<i class="thumb-ph"></i>'}<p>${esc(it.title)}${it.spec && it.spec !== '默认' ? `<small class="line-spec">${esc(it.spec)}</small>` : ''}</p><b>${esc(yuanOf((it.price_cents ?? toCents(it.price) ?? 0) * (it.quantity || 1)))}${it.quantity > 1 ? `<small>× ${it.quantity}</small>` : ''}</b></li>`).join('')}</ul>
+<div class="mc-tile">
+<h3>商品清单 (${picks.length})</h3>
+${boughtListHtml(picks, { cents: true })}
+</div>
+</div>
+<div class="mc-tile bill">
+<h3>费用明细</h3>
 <dl>
-${goodsCents != null ? `<div><dt>商品</dt><dd>${esc(yuanOf(goodsCents))}</dd></div>` : ''}
+${goodsCents != null ? `<div><dt>商品金额</dt><dd>${esc(yuanOf(goodsCents))}</dd></div>` : ''}
 ${shipCents != null ? `<div><dt>运费</dt><dd>${shipCents ? esc(yuanOf(shipCents)) : '免运费'}</dd></div>` : ''}
 ${discCents ? `<div><dt>优惠</dt><dd>−${esc(yuanOf(discCents))}</dd></div>` : ''}
-<div><dt>应付</dt><dd><strong>${esc(yuanOf(totalCents))}</strong></dd></div>
+<div style="margin-top:6px;padding-top:8px;border-top:1px solid var(--line)"><dt>应付</dt><dd><strong>${esc(yuanOf(totalCents))}</strong></dd></div>
 </dl>
+<button type="button" class="mc-main wide${armed ? ' armed' : ''}" style="margin-top:12px" data-sh="checkout-submit"${sh.busy || !curHome ? ' disabled' : ''}>${sh.busy === 'submit' ? `${sieveSvg('spin')}<span>正在提交…</span>` : (armed ? '再点一次，正式下单' : `提交订单 ${esc(yuanOf(totalCents))}`)}</button>
+</div>
 </div>`;
-footHtml = `<button type="button" class="main${armed ? ' armed' : ''}" data-sh="checkout-submit"${sh.busy || !curHome || sh.pickHome ? ' disabled' : ''}>${sh.busy === 'submit' ? `${sieveSvg('spin')}<span>正在提交…</span>` : (armed ? '再点一次，正式下单' : `提交订单 ${esc(yuanOf(totalCents))}`)}</button>`;
 } else if (sh.stage === 'pay') {
-headHtml = titleHeader(`付款 ${yuanOf(sh.order?.totalCents)}`, 'back-cart');
 const payUrl = safeHttps(sh.order?.payUrl);
-bodyHtml = `<div class="qr-box">
+bodyHtml = `<div class="mc-tile qr-box">
 <strong>${esc(yuanOf(sh.order?.totalCents))}</strong>
-${payUrl ? `${renderQrSvg(payUrl, '筛电收银台二维码')}<p>${sh.order?.detour ? '在订单页中点击「立即付款」' : '手机扫码或点击下方官方收银台链接完成支付'}</p><div class="links"><a href="${esc(payUrl)}" target="_blank" rel="noopener noreferrer">打开官方收银台 ↗</a></div>` : '<p class="hint">订单已建好，请前往订单页付款</p>'}
+${payUrl ? `${renderQrSvg(payUrl, '筛电收银台二维码')}<p>${sh.order?.detour ? '在订单页中点击「立即付款」' : '手机扫码或点击下方官方收银台链接完成支付'}</p><div class="mc-links" style="margin:8px 0"><a href="${esc(payUrl)}" target="_blank" rel="noopener noreferrer">打开官方收银台 ↗</a></div>` : '<p class="mc-hint">订单已建好，请前往订单页付款</p>'}
+<button type="button" class="mc-main" data-sh="pay-check"${sh.busy === 'ask_pay' ? ' disabled' : ''}>${sh.busy === 'ask_pay' ? `${sieveSvg('spin')}<span>正在查询…</span>` : '我付好了'}</button>
 </div>`;
-footHtml = `<button type="button" class="main" data-sh="pay-check"${sh.busy === 'ask_pay' ? ' disabled' : ''}>${sh.busy === 'ask_pay' ? `${sieveSvg('spin')}<span>正在查询…</span>` : '我付好了'}</button>`;
 } else if (sh.stage === 'paid' || sh.stage === 'closed' || sh.stage === 'unknown') {
 const sayMap = { paid: '付好了', closed: '这一单已关闭', unknown: '结果尚未确认，请先查看订单，避免重复下单' };
-headHtml = titleHeader('订单状态', 'back-cart');
-bodyHtml = `<div class="paying-end">${sieveSvg('static')}<strong>${esc(sayMap[sh.stage])}</strong>${sh.stage === 'paid' ? `<p>${esc(yuanOf(sh.order?.totalCents))}</p>` : ''}</div>`;
-footHtml = `<button type="button" class="main" data-sh="go-orders">${sh.stage === 'paid' ? '看看到哪了' : '去看订单'}</button>${sh.stage === 'unknown' ? '<button type="button" class="minor" data-sh="pay-check">再查一次付款状态</button>' : ''}`;
+bodyHtml = `<div class="mc-tile paying-end">${sieveSvg('static')}<strong>${esc(sayMap[sh.stage])}</strong>${sh.stage === 'paid' ? `<p>${esc(yuanOf(sh.order?.totalCents))}</p>` : ''}
+<div class="mc-links" style="margin-top:16px">
+<button type="button" class="mc-main" data-sh="go-orders">${sh.stage === 'paid' ? '看看到哪了' : '去看订单'}</button>
+${sh.stage === 'unknown' ? '<button type="button" class="mc-minor" data-sh="pay-check">再查一次付款状态</button>' : ''}
+</div></div>`;
 } else if (sh.tab === 'cart') {
-headHtml = tabsHeader;
 if (sh.busy === 'cart_load' && !sh.cartLoaded) {
-bodyHtml = `<div class="sd-wait">${sieveSvg('spin')}<span>正在读取购物车…</span></div>`;
+bodyHtml = waitHtml('正在读取购物车…');
 } else if (sh.cartError && !sh.cart.length) {
-bodyHtml = `<p class="hint">${esc(sh.cartError)}</p>`;
-footHtml = '<button type="button" class="main" data-sh="cart-reload">重新读取</button>';
+bodyHtml = `<div class="mc-tile"><p class="mc-hint">${esc(sh.cartError)}</p><div class="mc-links"><button type="button" class="mc-main" data-sh="cart-reload">重新读取</button></div></div>`;
 } else if (!sh.cart.length && !sh.cartInvalid.length) {
-bodyHtml = '<p class="hint">购物车还是空的</p>';
+bodyHtml = '<div class="mc-tile"><p class="mc-hint">购物车还是空的</p></div>';
 } else {
 const chosen = sh.cart.filter((i) => i.checked);
+const chosenQty = chosen.reduce((a, i) => a + (Number(i.quantity) || 0), 0);
 const sumCents = chosen.every((i) => i.priceCents != null) ? chosen.reduce((a, i) => a + i.priceCents * i.quantity, 0) : null;
 bodyHtml = `<ul class="lines">${sh.cart.map((it) => `<li class="${it.checked ? '' : 'off'}${sh.busy === `row:${it.skuId}` ? ' wait' : ''}">
 <button type="button" class="tick" role="checkbox" aria-checked="${it.checked}" aria-label="勾选 ${esc(it.title)}" data-cart-toggle="${esc(it.skuId)}"${sh.busy ? ' disabled' : ''}>${hexMark(it.checked ? 'yes' : 'no')}</button>
-${imgTag(it.image, '', it.title) || '<i class="thumb-ph"></i>'}
+${mcThumbHtml(it.image, it.title, false)}
 <div class="about">
 <p>${esc(it.title)}${it.spec && it.spec !== '默认' ? `<small class="line-spec">${esc(it.spec)}</small>` : ''}</p>
 <div><b>${esc(it.price || '待核价')}</b><span class="count">
@@ -3021,15 +2630,16 @@ ${imgTag(it.image, '', it.title) || '<i class="thumb-ph"></i>'}
 </span></div>
 </div>
 </li>`).join('')}</ul>
-${sh.cartInvalid.length ? `<div class="invalid-head"><span>失效/无货商品 (${sh.cartInvalid.length})</span></div><ul class="lines lines-invalid">${sh.cartInvalid.map((it) => `<li class="off">${imgTag(it.image, '', it.title) || '<i class="thumb-ph"></i>'}<div class="about"><p>${esc(it.title)}</p><small class="line-spec">${esc(it.reason || '已失效或无货')}</small></div><button type="button" class="round-key" data-cart-rm="${esc(it.skuId)}" aria-label="移除">${IC.bin}</button></li>`).join('')}</ul>` : ''}`;
-footHtml = `<button type="button" class="main" data-sh="start-checkout"${!chosen.length || sh.busy ? ' disabled' : ''}>${sh.busy === 'checkout' ? `${sieveSvg('spin')}<span>正在核对金额…</span>` : (!chosen.length ? '勾上要买的商品' : `结算 ${sumCents != null ? esc(yuanOf(sumCents)) : ''}`)}</button>`;
+${sh.cartInvalid.length ? `<div class="invalid-head"><span>失效/无货商品 (${sh.cartInvalid.length})</span></div><ul class="lines">${sh.cartInvalid.map((it) => `<li class="off">${mcThumbHtml(it.image, it.title, false)}<div class="about"><p>${esc(it.title)}</p><small class="line-spec">${esc(it.reason || '已失效或无货')}</small></div><button type="button" class="mc-minor" style="min-height:32px;padding:0 12px" data-cart-rm="${esc(it.skuId)}">删除</button></li>`).join('')}</ul>` : ''}`;
+footHtml = `<div class="mc-foot">
+<div class="mc-total">已选 ${chosenQty} 件<b>${sumCents != null ? esc(yuanOf(sumCents)) : '待核价'}</b></div>
+<button type="button" class="mc-main" data-sh="start-checkout"${!chosen.length || sh.busy ? ' disabled' : ''}>${sh.busy === 'checkout' ? `${sieveSvg('spin')}<span>正在核对金额…</span>` : (!chosen.length ? '勾上要买的商品' : '去结算')}</button>
+</div>`;
 }
 } else if (sh.tab === 'bought') {
 if (sh.activeOrderSn && sh.returning) {
-const listOrd = (sh.orders || []).find((o) => String(o.order_sn || o.orderSn) === sh.activeOrderSn) || {};
-const ord = { ...listOrd, ...(sh.orderDetails[sh.activeOrderSn] || {}) };
+const ord = findOrd(sh.activeOrderSn);
 const ordItems = Array.isArray(ord.items) ? ord.items : [];
-headHtml = titleHeader('申请售后', 'return-back');
 const rs = sh.returnState;
 const armed = isArmed('after_sale_create');
 const h5RetUrl = safeHttps(ord.order_detail_url || ord.order_url || ord.url);
@@ -3037,26 +2647,26 @@ const terms = rs.terms;
 const stuck = Boolean(terms && (terms.over || terms.lost));
 const allowGoods = terms ? terms.return_goods !== false : true;
 const allowMoney = terms ? terms.return_money !== false : true;
-bodyHtml = `<div class="back-out">
-${ordItems.length > 1 ? `<ul class="bought">${ordItems.map((it, idx) => `<li style="opacity:${idx === rs.itemIdx ? 1 : .45}"><button type="button" style="display:flex;align-items:center;gap:10px;width:100%;text-align:left" data-ret-item="${idx}">${imgTag(it.image || it.thumbnail, '', it.title) || '<i class="thumb-ph"></i>'}<p>${esc(it.title)}</p><b>${esc(yuanText(it.price || ord.amount))}</b></button></li>`).join('')}</ul>` : ''}
-${!terms ? `<div class="sd-wait">${sieveSvg('spin')}<span>正在核对售后条件…</span></div>` : (stuck ? `<p class="hint">${terms.over ? '这一单当前不能申请售后，有问题可先问商家' : '这一单请前往筛电订单页发起售后'}</p>` : `
+bodyHtml = `<div class="mc-tile back-out">
+${ordItems.length > 1 ? `<ul class="bought">${ordItems.map((it, idx) => `<li style="opacity:${idx === rs.itemIdx ? 1 : .45}"><button type="button" style="display:flex;align-items:center;gap:10px;width:100%;text-align:left" data-ret-item="${idx}">${mcThumbHtml(it.image || it.thumbnail, it.title, true)}<p>${esc(it.title)}</p><b>${esc(yuanText(it.price || ord.amount))}</b></button></li>`).join('')}</ul>` : ''}
+${!terms ? waitHtml('正在核对售后条件…') : (stuck ? `<p class="mc-hint">${terms.over ? '这一单当前不能申请售后，有问题可先问商家' : '这一单请前往筛电订单页发起售后'}</p>` : `
 <div class="homes two">
 ${allowGoods ? `<button type="button" class="home${rs.type === 'goods' ? ' on' : ''}" data-ret-type="goods"><b>退货退款</b><p>东西寄回去</p></button>` : ''}
 ${allowMoney ? `<button type="button" class="home${rs.type === 'money' ? ' on' : ''}" data-ret-type="money"><b>仅退款</b><p>不用寄回</p></button>` : ''}
 </div>
-${rs.reasons && rs.reasons.length ? `<div class="roads">${rs.reasons.map((r) => `<button type="button" class="chip${rs.reason === r ? ' on' : ''}" data-ret-reason="${esc(r)}">${esc(r)}</button>`).join('')}</div>` : (rs.type ? '<p class="hint">正在读取原因…</p>' : '')}
+${rs.reasons && rs.reasons.length ? `<div class="roads">${rs.reasons.map((r) => `<button type="button" class="chip${rs.reason === r ? ' on' : ''}" data-ret-reason="${esc(r)}">${esc(r)}</button>`).join('')}</div>` : (rs.type ? '<p class="mc-hint">正在读取原因…</p>' : '')}
 <textarea rows="2" id="sd-ret-words" placeholder="补充说明（可选）">${esc(rs.words)}</textarea>`)}
-</div>`;
-footHtml = stuck
-? (!terms.over && h5RetUrl ? `<a class="main" href="${esc(h5RetUrl)}" target="_blank" rel="noopener noreferrer">去筛电退 ↗</a>` : '')
-: `<button type="button" class="main${armed ? ' armed' : ''}" data-sh="ret-submit"${!terms || !rs.type || !rs.reason || sh.busy ? ' disabled' : ''}>${armed ? '再点一次，正式申请' : `提交售后申请${terms?.max_refund_text ? ` ${esc(terms.max_refund_text)}` : ''}`}</button>`;
+<div class="mc-foot">
+<button type="button" class="mc-minor" data-sh="return-back">返回订单</button>
+${stuck ? (!terms.over && h5RetUrl ? `<a class="mc-main" href="${esc(h5RetUrl)}" ${EXT}>去筛电退 ↗</a>` : '') : `<button type="button" class="mc-main${armed ? ' armed' : ''}" data-sh="ret-submit"${!terms || !rs.type || !rs.reason || sh.busy ? ' disabled' : ''}>${armed ? '再点一次，正式申请' : `提交售后申请${terms?.max_refund_text ? ` ${esc(terms.max_refund_text)}` : ''}`}</button>`}
+</div></div>`;
 } else if (sh.activeOrderSn) {
-const listOrd = (sh.orders || []).find((o) => String(o.order_sn || o.orderSn) === sh.activeOrderSn) || {};
-const ord = { ...listOrd, ...(sh.orderDetails[sh.activeOrderSn] || {}) };
+const ord = findOrd(sh.activeOrderSn);
 const sn = String(ord.order_sn || ord.orderSn || sh.activeOrderSn);
 const rawSt = String(ord.raw_status || ord.phase || '').toUpperCase();
 const isUnpaid = rawSt === 'UNPAID' || rawSt === 'PROCURE_UNPAID';
 const isCancelled = rawSt === 'CANCELLED';
+const isReceived = rawSt === 'COMPLETED' || rawSt === 'TAKE' || rawSt === 'RECEIVED';
 const sale = (sh.sales || []).find((s) => String(s.order_sn || s.orderSn) === sn && !['BUYER_CANCEL', 'withdrawn'].includes(String(s.service_status || s.state || '')));
 const sStat = String(sale?.service_status || sale?.state || '');
 const withGoods = sale ? (sale.service_type ? sale.service_type === 'RETURN_GOODS' : sale.with_goods !== false) : false;
@@ -3066,76 +2676,85 @@ const isBuyerReturn = Boolean(sale && ['BUYER_RETURN', 'PASS', 'returning', 'agr
 const steps = withGoods ? ['提了申请', '商家同意', '寄回商品', '退款完成'] : ['提了申请', '商家同意', '退款完成'];
 const stepIdx = sale ? Number(sale.step ?? ({ APPLY: 1, applied: 1, PASS: 2, agreed: 2, BUYER_RETURN: 2, returning: 2, SELLER_CONFIRM: 3, checking: 3, WAIT_REFUND: 3, refunding: 3, COMPLETE: 4, refunded: 4 }[sStat] || 1)) : 0;
 const h5FillUrl = safeHttps(sh.returnAddress?.h5_fill_url || ord.order_detail_url || ord.order_url || ord.url);
-headHtml = titleHeader(ord.status || ord.status_text || sale?.status_text || '订单详情', 'order-back');
 const retAddrText = sh.returnAddress ? (sh.returnAddress.copy_text || sh.returnAddress.full_text || [sh.returnAddress.consignee || sh.returnAddress.name, sh.returnAddress.mobile, sh.returnAddress.region, sh.returnAddress.detail || sh.returnAddress.address].filter(Boolean).join(' ')) : '';
-bodyHtml = `<div class="one">
-${sale ? `<ol class="steps" style="--n:${steps.length}">${steps.map((lbl, i) => `<li class="${i < stepIdx ? 'done' : i === stepIdx ? 'next' : ''}">${hexMark(i < stepIdx ? 'yes' : 'no')}${esc(lbl)}</li>`).join('')}</ol>
-<p style="font-size:13px;color:var(--soft);margin-bottom:10px">${sale.actual_refund_confirmed ? `实际到账：${esc(sale.actual_refund_text || yuanText(sale.actual_refund_amount))}` : '实际到账：尚未确认'}</p>` : ''}
-${isBuyerReturn ? `<div class="send-back">
-${sh.returnAddress ? (sh.returnAddress.failed ? '<p class="hint">没读到商家的退货地址，先问问商家</p>' : `<div class="home"><b>${esc(sh.returnAddress.consignee || sh.returnAddress.name || '商家退货地址')}<span>${esc(sh.returnAddress.mobile || '')}</span></b><p>${esc([sh.returnAddress.region, sh.returnAddress.detail || sh.returnAddress.address].filter(Boolean).join(' ') || retAddrText)}</p><button type="button" class="copy" data-copy-text="${esc(retAddrText)}">复制退货地址</button></div>`) : '<p class="hint">正在读取商家退货地址…</p>'}
-</div>` : ''}
-${pkgs.map((pkg) => {
+const cancelArmed = isArmed(`order_cancel:${sn}`);
+const dropSaleArmed = sale ? isArmed(`sale_cancel:${sale.after_sale_sn || sale.sn}`) : false;
+let mainBtn = '';
+const linkBtns = ['<button type="button" class="mc-minor" data-sh="order-service">问商家</button>'];
+if (isBuyerReturn && h5FillUrl) mainBtn = `<a class="mc-main" href="${esc(h5FillUrl)}" ${EXT}>去筛电填快递单号 ↗</a>`;
+else if (isUnpaid) {
+mainBtn = `<button type="button" class="mc-main" data-sh="order-pay">去付款 ${esc(yuanText(ord.amount))}</button>`;
+linkBtns.push(`<button type="button" class="mc-minor${cancelArmed ? ' armed' : ''}" data-sh="order-cancel">${cancelArmed ? '再点一次，取消这单' : '取消订单'}</button>`);
+} else if (isCancelled || isReceived) mainBtn = '<button type="button" class="mc-main" data-sh="order-buy-again">再买一次</button>';
+if (sale && (sStat === 'APPLY' || sStat === 'applied' || isBuyerReturn)) {
+linkBtns.push(`<button type="button" class="mc-minor${dropSaleArmed ? ' armed' : ''}" data-sh="sale-cancel">${dropSaleArmed ? '再点一次，撤回售后' : '撤回售后'}</button>`);
+} else if (!sale && !isUnpaid && !isCancelled) {
+linkBtns.push('<button type="button" class="mc-minor" data-sh="start-return">申请售后</button>');
+}
+bodyHtml = `<div class="mc-two one">
+<div style="display:grid;gap:12px">
+${pkgs.length ? `<div class="mc-tile"><h3>物流轨迹</h3>${pkgs.map((pkg) => {
 const trs = pkg.traces || [];
-const shown = sh.showAllTraces ? trs : trs.slice(0, 3);
-return `${pkg.logistics_no ? `<p style="font-size:12.5px;color:var(--soft);margin-bottom:4px">${esc(pkg.logistics_name || '快递')} <button type="button" class="copy" data-copy-text="${esc(pkg.logistics_no)}">${esc(pkg.logistics_no)}</button></p>` : ''}${shown.length ? `<ol class="way">${shown.map((tr) => `<li><p>${esc(tr.description || tr.text || '')}</p>${tr.time ? `<time>${esc(tr.time)}</time>` : ''}</li>`).join('')}</ol>` : ''}${!sh.showAllTraces && trs.length > 3 ? `<button type="button" class="copy" data-sh="more-traces" style="margin-bottom:10px">展开更早 ${trs.length - 3} 条轨迹</button>` : ''}`;
-}).join('')}
-<ul class="bought">${(ord.items || []).map((it) => `<li>${imgTag(it.image || it.thumbnail, '', it.title) || '<i class="thumb-ph"></i>'}<p>${esc(it.title)}${it.spec && it.spec !== '默认' ? `<small class="line-spec">${esc(it.spec)}</small>` : ''}</p><b>${esc(yuanText(it.price || ord.amount))}${it.quantity > 1 ? `<small>× ${it.quantity}</small>` : ''}</b></li>`).join('')}</ul>
+const shown = sh.showAllTraces ? trs : trs.slice(0, 4);
+return `${pkg.logistics_no ? `<p style="font-size:13px;color:var(--soft);margin-bottom:8px">${esc(pkg.logistics_name || '快递')} <button type="button" class="copy" data-copy-text="${esc(pkg.logistics_no)}">${esc(pkg.logistics_no)}</button></p>` : ''}${shown.length ? `<ol class="way">${shown.map((tr, i) => `<li>${hexMark(i ? 'no' : 'yes')}<p>${esc(tr.description || tr.text || '')}</p>${tr.time ? `<time>${esc(tr.time)}</time>` : ''}</li>`).join('')}</ol>` : '<p style="font-size:13px;color:var(--soft)">暂无物流轨迹</p>'}${!sh.showAllTraces && trs.length > 4 ? `<button type="button" class="copy" data-sh="more-traces" style="margin-top:8px">展开更早 ${trs.length - 4} 条轨迹</button>` : ''}`;
+}).join('')}</div>` : ''}
+<div class="mc-tile">
+<h3>商品与订单信息</h3>
+${boughtListHtml(ord.items || [], { fallbackAmt: ord.amount })}
 <dl>
 ${ord.address ? `<div><dt>收货人</dt><dd>${esc([ord.address.name, hidePhone(ord.address.mobile)].filter(Boolean).join(' '))}<br>${esc(ord.address.region_display ? `${ord.address.region_display} ${ord.address.detail || ''}`.trim() : whereTo(ord.address))}</dd></div>` : ''}
 <div><dt>金额</dt><dd>${esc(yuanText(ord.amount || ord.total_amount))}</dd></div>
 <div><dt>订单号</dt><dd><button type="button" class="copy" data-copy-text="${esc(sn)}">${esc(sn)}</button></dd></div>
 </dl>
+</div>
+</div>
+<div style="display:grid;gap:12px">
+<div class="mc-tile">
+<h3>${esc(ord.status || ord.status_text || sale?.status_text || '订单状态')}</h3>
+${sale ? `<ol class="steps" style="--n:${steps.length}">${steps.map((lbl, i) => `<li class="${i < stepIdx ? 'done' : i === stepIdx ? 'next' : ''}">${hexMark(i < stepIdx ? 'yes' : 'no')}${esc(lbl)}</li>`).join('')}</ol>
+<p style="font-size:13px;color:var(--soft);margin-bottom:10px">${sale.actual_refund_confirmed ? `实际到账：${esc(sale.actual_refund_text || yuanText(sale.actual_refund_amount))}` : '实际到账：尚未确认'}</p>` : ''}
+${isBuyerReturn ? `<div class="send-back">${sh.returnAddress ? (sh.returnAddress.failed ? '<p style="font-size:13.5px;color:var(--soft)">没读到商家的退货地址，先问问商家</p>' : `<div class="home" style="background:var(--card)"><b>${esc(sh.returnAddress.consignee || sh.returnAddress.name || '商家退货地址')}<span>${esc(sh.returnAddress.mobile || '')}</span></b><p>${esc([sh.returnAddress.region, sh.returnAddress.detail || sh.returnAddress.address].filter(Boolean).join(' ') || retAddrText)}</p><button type="button" class="copy" data-copy-text="${esc(retAddrText)}">复制退货地址</button></div>`) : '<p style="font-size:13px;color:var(--soft)">正在读取商家退货地址…</p>'}</div>` : ''}
+<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">${mainBtn}${linkBtns.join('')}</div>
+${sh.serviceFallbackUrl ? `<p class="service-fallback" style="margin-top:10px"><a href="${esc(sh.serviceFallbackUrl)}" ${EXT}>点此直接打开商家客服</a></p>` : ''}
+</div>
+</div>
 </div>`;
-const cancelArmed = isArmed(`order_cancel:${sn}`);
-const dropSaleArmed = sale ? isArmed(`sale_cancel:${sale.after_sale_sn || sale.sn}`) : false;
-let mainBtn = '';
-const linkBtns = ['<button type="button" data-sh="order-service">问商家</button>'];
-const isReceived = rawSt === 'COMPLETED' || rawSt === 'TAKE' || rawSt === 'RECEIVED';
-if (isBuyerReturn && h5FillUrl) {
-mainBtn = `<a class="main" href="${esc(h5FillUrl)}" target="_blank" rel="noopener noreferrer">去筛电填快递单号 ↗</a>`;
-} else if (isUnpaid) {
-mainBtn = `<button type="button" class="main" data-sh="order-pay">去付款 ${esc(yuanText(ord.amount))}</button>`;
-linkBtns.push(`<button type="button" class="${cancelArmed ? 'armed' : ''}" data-sh="order-cancel">${cancelArmed ? '再点一次，取消这单' : '取消订单'}</button>`);
-} else if (isCancelled || isReceived) {
-mainBtn = '<button type="button" class="main" data-sh="order-buy-again">再买一次</button>';
-}
-if (sale && (sStat === 'APPLY' || sStat === 'applied' || isBuyerReturn)) {
-linkBtns.push(`<button type="button" class="${dropSaleArmed ? 'armed' : ''}" data-sh="sale-cancel">${dropSaleArmed ? '再点一次，撤回售后' : '撤回售后'}</button>`);
-} else if (!sale && !isUnpaid && !isCancelled) {
-linkBtns.push('<button type="button" data-sh="start-return">申请售后</button>');
-}
-footHtml = `${mainBtn}<div class="links">${linkBtns.join('')}</div>${sh.serviceFallbackUrl ? `<div class="links service-fallback"><a href="${esc(sh.serviceFallbackUrl)}" target="_blank" rel="noopener noreferrer">点此直接打开商家客服</a></div>` : ''}`;
 } else {
-headHtml = tabsHeader;
-const buckets = [['all', '全部'], ['unpaid', '待付款'], ['paid', '待发货'], ['delivered', '待收货']];
+const buckets = [['all', '全部'], ['unpaid', '待付款'], ['paid', '待发货'], ['delivered', '待收货'], ['completed', '已完成'], ['after_sale', '售后']];
 const allList = sh.orders || [];
 const isCancelRow = (o) => String(o.raw_status || o.phase || '').toUpperCase() === 'CANCELLED';
+const saleOrderSns = new Set((sh.sales || []).map((s) => String(s.order_sn || s.orderSn || '')));
+const filtered = sh.orderBucket === 'after_sale'
+? allList.filter((o) => saleOrderSns.has(String(o.order_sn || o.orderSn || '')))
+: (sh.orderBucket === 'completed'
+? allList.filter((o) => ['COMPLETED', 'TAKE', 'RECEIVED'].includes(String(o.raw_status || o.phase || '').toUpperCase()))
+: allList.filter((o) => sh.showCancelled || !isCancelRow(o)));
 const cancelled = allList.filter(isCancelRow);
-const visible = allList.filter((o) => sh.showCancelled || !isCancelRow(o));
-bodyHtml = `<div class="bucket-bar">${buckets.map(([k, lbl]) => `<button type="button" class="${sh.orderBucket === k ? 'on' : ''}" data-bucket="${k}">${lbl}</button>`).join('')}</div>
-${sh.busy === 'orders' && !sh.orders ? `<div class="sd-wait">${sieveSvg('spin')}<span>正在读取订单…</span></div>` : (!visible.length ? '<p class="hint">暂无订单</p>' : `<ul class="orders">${visible.map((o) => {
+bodyHtml = `${subTabs}<div class="bucket-bar">${buckets.map(([k, lbl]) => `<button type="button" class="${sh.orderBucket === k ? 'on' : ''}" data-bucket="${k}">${lbl}</button>`).join('')}</div>
+${sh.busy === 'orders' && !sh.orders ? waitHtml('正在读取订单…') : (!filtered.length ? '<div class="mc-tile"><p class="mc-hint">暂无订单</p></div>' : `<div class="mc-order-list">${filtered.map((o) => {
 const sn = String(o.order_sn || o.orderSn || '');
 const first = (o.items || [])[0] || {};
 const stU = String(o.raw_status || o.phase || '').toUpperCase();
-return `<li><button type="button" class="${stU === 'UNPAID' ? 'act' : (stU === 'CANCELLED' || stU === 'COMPLETED' ? 'past' : '')}" data-open-order="${esc(sn)}">
-<span class="pics">${imgTag(first.image || first.thumbnail, '', first.title) || '<i></i>'}</span>
+const isUnp = stU === 'UNPAID' || stU === 'PROCURE_UNPAID';
+const isPast = stU === 'CANCELLED' || stU === 'COMPLETED';
+return `<article class="mc-order-card${isUnp ? ' act' : (isPast ? ' past' : '')}">
+<button type="button" class="mc-order-top" data-open-order="${esc(sn)}">
+${mcThumbHtml(first.image || first.thumbnail, first.title, false)}
 <span class="tell"><b>${esc(o.status || o.status_text || stU || '处理中')}</b><span>${esc(first.title || '商品')}${(o.items || []).length > 1 ? ` 等 ${o.items.length} 件` : ''}</span></span>
 <span class="cost">${esc(yuanText(o.amount || o.total_amount))}</span>
-</button></li>`;
-}).join('')}</ul>`)}
-<div class="links">${!sh.showCancelled && cancelled.length ? `<button type="button" data-sh="show-cancelled">显示已取消 (${cancelled.length})</button>` : ''}${sh.ordersMore ? '<button type="button" data-sh="orders-more">加载更早订单</button>' : ''}</div>`;
-}
-} else if (sh.tab === 'me') {
-headHtml = tabsHeader;
-const c = sh.mineCounts;
-const homes = sh.homes || [];
-const outArmed = isArmed('auth_logout');
-bodyHtml = `<div class="mine">
-<div class="tally">
-${[['unpaid', '待付款'], ['paid', '待发货'], ['delivered', '在路上'], ['back', '售后中']].map(([k, lbl]) => `<button type="button" class="${/^[1-9]/.test(c[k] || '') ? 'has' : ''}" data-mine-bucket="${k}"><b>${esc(c[k] ?? '—')}</b><span>${lbl}</span></button>`).join('')}
+</button>
+<div class="mc-order-acts">
+<button type="button" class="mc-minor" data-open-order="${esc(sn)}">查看详情</button>
+${isUnp ? `<button type="button" class="mc-main" style="min-width:96px;min-height:36px;padding:0 16px;font-size:13.5px" data-ord-pay="${esc(sn)}">去支付</button>` : `<button type="button" class="mc-minor" data-open-order="${esc(sn)}">查看物流</button>`}
+<button type="button" class="mc-minor" data-ord-service="${esc(sn)}">问商家</button>
 </div>
-<h3>收货地址</h3>
-<div class="homes">
+</article>`;
+}).join('')}</div>`)}
+<div class="mc-links">${!sh.showCancelled && cancelled.length ? `<button type="button" data-sh="show-cancelled">显示已取消 (${cancelled.length})</button>` : ''}${sh.ordersMore ? '<button type="button" data-sh="orders-more">加载更早订单</button>' : ''}</div>`;
+}
+} else if (sh.tab === 'address') {
+const homes = sh.homes || [];
+bodyHtml = `${subTabs}${sh.busy === 'mine' && !sh.homes ? waitHtml('正在读取收货地址…') : `<div class="homes grid-two">
 ${homes.map((a) => {
 const aid = String(a.address_id || a.addressId || '');
 const isDef = Boolean(a.is_default || a.isDefault);
@@ -3143,41 +2762,28 @@ const delArmed = isArmed(`addr_del:${aid}`);
 return `<div class="home${isDef ? ' on' : ''}"><b>${esc(a.name || a.recipient_name || '')}<span>${esc(hidePhone(a.mobile || a.mobile_display || ''))}</span><em>${isDef ? '默认' : ''}</em></b><p>${esc(whereTo(a))}</p><div class="home-acts">${!isDef ? `<button type="button" data-addr-def="${esc(aid)}">设为默认</button>` : ''}<button type="button" class="${delArmed ? 'armed' : ''}" data-addr-del="${esc(aid)}">${delArmed ? '再点一次删除' : '删除'}</button></div></div>`;
 }).join('')}
 <button type="button" class="home new" data-sh="add-home-me">${IC.plus}<span>新增收货地址</span></button>
+</div>`}`;
+} else if (sh.tab === 'me') {
+const c = sh.mineCounts;
+const outArmed = isArmed('auth_logout');
+bodyHtml = `${subTabs}<div class="tally">
+${[['unpaid', '待付款'], ['paid', '待发货'], ['delivered', '在路上'], ['back', '售后中']].map(([k, lbl]) => `<button type="button" class="${/^[1-9]/.test(c[k] || '') ? 'has' : ''}" data-mine-bucket="${k}"><b>${esc(c[k] ?? '—')}</b><span>${lbl}</span></button>`).join('')}
 </div>
-</div>`;
-footHtml = `<div class="leave"><span>已登录筛电账号${state.memberTail ? `（尾号 ${esc(state.memberTail)}）` : ''}</span><button type="button" class="${outArmed ? 'armed' : ''}" data-sh="logout">${outArmed ? '再点一次，退出' : '退出登录'}</button></div>`;
+<div class="leave"><span>已登录筛电账号${state.memberTail ? `（尾号 ${esc(state.memberTail)}）` : ''}</span><button type="button" class="${outArmed ? 'armed' : ''}" data-sh="logout">${outArmed ? '再点一次，退出' : '退出登录'}</button></div>`;
 }
-const viewKey = `${sh.tab}:${sh.stage}:${sh.activeOrderSn}:${sh.returning ? 1 : 0}`;
-const footerHtml = `<p class="notice" role="status">${esc(sh.notice)}</p>${footHtml}`;
-const existing = sheetHostEl.querySelector('.sd-basket');
-if (existing) {
-const hEl = existing.querySelector(':scope > header');
-const pEl = existing.querySelector(':scope > .page');
-const fEl = existing.querySelector(':scope > footer');
-if (hEl && pEl && fEl) {
-const keepScroll = existing.dataset.view === viewKey;
-const prevTop = keepScroll ? pEl.scrollTop : 0;
-existing.dataset.view = viewKey;
-hEl.innerHTML = headHtml;
-pEl.innerHTML = bodyHtml;
-fEl.innerHTML = footerHtml;
-pEl.scrollTop = keepScroll ? prevTop : 0;
-return;
-}
-}
-sheetHostEl.innerHTML = `<div class="sd-veil" data-sh="close"></div>
-<aside class="sd-basket" data-view="${esc(viewKey)}" role="dialog" aria-modal="true" aria-label="筛电购物面板">
-<header>${headHtml}</header>
-<div class="page">${bodyHtml}</div>
-<footer>${footerHtml}</footer>
-</aside>`;
+stageEl.innerHTML = `<div class="mc-page">${sh.notice ? `<p class="mc-notice" role="status">${esc(sh.notice)}</p>` : ''}${bodyHtml}${footHtml}</div>`;
 }
 document.addEventListener('click', async (ev) => {
 const t = ev.target;
 if (!(t instanceof Element)) return;
+const mcBtn = t.closest('[data-mc]');
+if (mcBtn) {
+if (ga(mcBtn, 'data-mc') === 'back') popPage();
+return;
+}
 const chromeBtn = t.closest('[data-chrome]');
 if (chromeBtn) {
-const act = chromeBtn.getAttribute('data-chrome');
+const act = ga(chromeBtn, 'data-chrome');
 if (act === 'toggle-hist') { state.historyOpen = !state.historyOpen; renderChrome(); return; }
 state.historyOpen = false;
 if (act === 'latest') { state.historyIdx = -1; state.trioOpen = -1; state.exp.idx = -1; renderChrome(); renderStage(); prefetchRecommendations(); return; }
@@ -3190,7 +2796,7 @@ return;
 }
 const histBtn = t.closest('[data-hist]');
 if (histBtn) {
-state.historyIdx = Number(histBtn.getAttribute('data-hist'));
+state.historyIdx = Number(ga(histBtn, 'data-hist'));
 state.historyOpen = false;
 state.trioOpen = -1;
 state.exp.idx = -1;
@@ -3202,21 +2808,21 @@ return;
 }
 const promptBtn = t.closest('[data-copy-prompt]');
 if (promptBtn) {
-const text = promptBtn.getAttribute('data-copy-prompt') || '';
+const text = ga(promptBtn, 'data-copy-prompt') || '';
 await copyText(text);
 showToast(`已复制「${text}」，可粘贴到左侧对话发送`);
 return;
 }
 const copyBtn = t.closest('[data-copy-text]');
 if (copyBtn) {
-const text = copyBtn.getAttribute('data-copy-text') || '';
+const text = ga(copyBtn, 'data-copy-text') || '';
 await copyText(text);
 showToast('已复制到剪贴板');
 return;
 }
 const expSku = t.closest('[data-exp-sku]');
 if (expSku && !expSku.disabled) {
-const nextSku = expSku.getAttribute('data-exp-sku');
+const nextSku = ga(expSku, 'data-exp-sku');
 if (nextSku && nextSku !== state.exp.selectedSkuId) {
 state.exp.selectedSkuId = nextSku;
 state.exp.galleryIdx = 0;
@@ -3226,17 +2832,17 @@ loadExpandedData(gId, nextSku);
 return;
 }
 const expImg = t.closest('[data-exp-img]');
-if (expImg) { state.exp.galleryIdx = Number(expImg.getAttribute('data-exp-img')); patchExpandedSections(); return; }
+if (expImg) { state.exp.galleryIdx = Number(ga(expImg, 'data-exp-img')); patchExpandedSections(); return; }
 const expQty = t.closest('[data-exp-qty]');
 if (expQty) {
 const skuId = state.exp.selectedSkuId;
-const cur = (state.sheet.cart || []).find((c) => c.skuId === String(skuId));
-if (cur) mutateCart(skuId, { quantity: cur.quantity + Number(expQty.getAttribute('data-exp-qty')) });
+const cur = (SH.cart || []).find((c) => c.skuId === String(skuId));
+if (cur) mutateCart(skuId, { quantity: cur.quantity + Number(ga(expQty, 'data-exp-qty')) });
 return;
 }
 const expBtn = t.closest('[data-exp]');
 if (expBtn) {
-const act = expBtn.getAttribute('data-exp');
+const act = ga(expBtn, 'data-exp');
 if (act === 'add') {
 const { item, spu, sku, selectedSkuId } = state.exp;
 const specs = normalizeSpecs(spu?.skus || []);
@@ -3259,12 +2865,12 @@ return;
 }
 const trioBtn = t.closest('[data-trio]');
 if (trioBtn) {
-const act = trioBtn.getAttribute('data-trio');
+const act = ga(trioBtn, 'data-trio');
 if (act === 'close') { closeTrioItem(); return; }
 if (act === 'open-cart') { openSheet('cart', 'cart'); return; }
 const snap = activeSnap();
 const items = Array.isArray(snap.payload?.items) ? snap.payload.items : [];
-const idx = Number(trioBtn.getAttribute('data-idx'));
+const idx = Number(ga(trioBtn, 'data-idx'));
 const item = items[idx];
 if (!item) return;
 if (act === 'open') {
@@ -3280,19 +2886,19 @@ return;
 }
 const cmpDet = t.closest('[data-cmp-detail]');
 if (cmpDet) {
-const item = (activeSnap().payload?.items || [])[Number(cmpDet.getAttribute('data-cmp-detail'))];
+const item = (activeSnap().payload?.items || [])[Number(ga(cmpDet, 'data-cmp-detail'))];
 if (item) openDetail(item, cmpDet);
 return;
 }
 const cmpAdd = t.closest('[data-cmp-add]');
 if (cmpAdd) {
-const item = (activeSnap().payload?.items || [])[Number(cmpAdd.getAttribute('data-cmp-add'))];
+const item = (activeSnap().payload?.items || [])[Number(ga(cmpAdd, 'data-cmp-add'))];
 if (item) addToCart(item.sku_id || item.skuId, item.goods_id || item.goodsId, item.title, item.price);
 return;
 }
 const studyCand = t.closest('[data-study-cand]');
 if (studyCand) {
-const idx = Number(studyCand.getAttribute('data-study-cand'));
+const idx = Number(ga(studyCand, 'data-study-cand'));
 const item = (activeSnap().payload?.items || [])[idx];
 if (!item) return;
 if (!state.online && !(await probeOnline(1200))) return offlineFallback(`就看第 ${item.no || idx + 1} 个：${item.title}`);
@@ -3300,12 +2906,32 @@ studyCand.disabled = true;
 studyCand.textContent = '分析中…';
 showToast('正在深度查资料与口碑，约需 1 分钟，完成后自动更新卡片', { ms: 6000 });
 api('study_candidate', { no: item.no || idx + 1, title: item.title, url: item.url || '', shop: item.shop || '', price: item.price || '', code: item.code || '' }, { timeout: 90000 })
+.then((res) => {
+const nextSt = res?.state;
+if (nextSt && typeof nextSt === 'object') {
+state.pageStack.push({ kind: 'candidates', payload: state.payload });
+state.view = String(nextSt.view || 'analysis');
+state.payload = nextSt.payload || nextSt;
+state.studyFolds = { whole: false, sources: false };
+state.activeCite = 0;
+renderChrome();
+renderStage();
+} else {
+studyCand.disabled = false;
+studyCand.textContent = '分析这个';
+if (res?.a2a_auth_url) {
+state.a2aAuthUrl = safeHttps(res.a2a_auth_url);
+state.a2aDismissed = false;
+renderChrome();
+}
+}
+})
 .catch(() => { studyCand.disabled = false; studyCand.textContent = '分析这个'; showToast('分析请求失败，请重试或直接发链接'); });
 return;
 }
 const foldBtn = t.closest('[data-study-fold]');
 if (foldBtn) {
-const name = foldBtn.getAttribute('data-study-fold');
+const name = ga(foldBtn, 'data-study-fold');
 if (name === 'whole' || name === 'sources') {
 state.studyFolds[name] = !state.studyFolds[name];
 state.activeCite = 0;
@@ -3315,7 +2941,7 @@ return;
 }
 const citeBtn = t.closest('[data-cite-no]');
 if (citeBtn) {
-const no = Number(citeBtn.getAttribute('data-cite-no'));
+const no = Number(ga(citeBtn, 'data-cite-no'));
 state.studyFolds.sources = true; // opens sources WITHOUT closing whole!
 state.activeCite = no;
 renderStage();
@@ -3330,7 +2956,7 @@ return;
 }
 const detSku = t.closest('[data-det-sku]');
 if (detSku && !detSku.disabled) {
-const nextSku = detSku.getAttribute('data-det-sku');
+const nextSku = ga(detSku, 'data-det-sku');
 if (nextSku && nextSku !== state.detail.selectedSkuId) {
 state.detail.selectedSkuId = nextSku;
 state.detail.galleryIdx = 0;
@@ -3340,17 +2966,17 @@ loadDetailData(gId, nextSku);
 return;
 }
 const detImg = t.closest('[data-det-img]');
-if (detImg) { state.detail.galleryIdx = Number(detImg.getAttribute('data-det-img')); renderDetail(); return; }
+if (detImg) { state.detail.galleryIdx = Number(ga(detImg, 'data-det-img')); renderDetail(); return; }
 const detQty = t.closest('[data-det-qty]');
 if (detQty) {
 const skuId = state.detail.selectedSkuId;
-const cur = (state.sheet.cart || []).find((c) => c.skuId === String(skuId));
-if (cur) mutateCart(skuId, { quantity: cur.quantity + Number(detQty.getAttribute('data-det-qty')) });
+const cur = (SH.cart || []).find((c) => c.skuId === String(skuId));
+if (cur) mutateCart(skuId, { quantity: cur.quantity + Number(ga(detQty, 'data-det-qty')) });
 return;
 }
 const detBtn = t.closest('[data-det]');
 if (detBtn) {
-const act = detBtn.getAttribute('data-det');
+const act = ga(detBtn, 'data-det');
 if (act === 'close') { closeDetail(); return; }
 if (act === 'add') {
 const { item, spu, sku, selectedSkuId } = state.detail;
@@ -3373,47 +2999,47 @@ return;
 }
 const tabBtn = t.closest('[data-sh-tab]');
 if (tabBtn) {
-const tab = tabBtn.getAttribute('data-sh-tab');
-state.sheet.tab = tab;
-state.sheet.stage = 'cart';
-state.sheet.activeOrderSn = '';
-state.sheet.returning = false;
-state.sheet.notice = '';
+const tab = ga(tabBtn, 'data-sh-tab');
+SH.tab = tab;
+SH.stage = 'cart';
+SH.activeOrderSn = '';
+SH.returning = false;
+SH.notice = '';
 if (tab === 'cart') loadCart();
-else if (tab === 'bought') loadOrders(state.sheet.orderBucket || 'all', 1);
-else if (tab === 'me') loadMine();
+else if (tab === 'bought') loadOrders(SH.orderBucket || 'all', 1);
+else if (tab === 'address' || tab === 'me') loadMine();
 return;
 }
 const cartToggle = t.closest('[data-cart-toggle]');
 if (cartToggle) {
-const id = cartToggle.getAttribute('data-cart-toggle');
-const row = state.sheet.cart.find((c) => c.skuId === id);
+const id = ga(cartToggle, 'data-cart-toggle');
+const row = SH.cart.find((c) => c.skuId === id);
 if (row) mutateCart(id, { checked: !row.checked });
 return;
 }
 const cartQty = t.closest('[data-cart-qty]');
 if (cartQty) {
-const id = cartQty.getAttribute('data-cart-qty');
-const delta = Number(cartQty.getAttribute('data-delta'));
-const row = state.sheet.cart.find((c) => c.skuId === id);
+const id = ga(cartQty, 'data-cart-qty');
+const delta = Number(ga(cartQty, 'data-delta'));
+const row = SH.cart.find((c) => c.skuId === id);
 if (row) mutateCart(id, { quantity: row.quantity + delta });
 return;
 }
 const cartRm = t.closest('[data-cart-rm]');
 if (cartRm) {
-const id = cartRm.getAttribute('data-cart-rm');
+const id = ga(cartRm, 'data-cart-rm');
 api('cart_remove', { sku_id: id, client_req_id: reqId() }).then(() => loadCart()).catch(() => loadCart());
 return;
 }
 const regPick = t.closest('[data-reg-pick]');
-if (regPick && state.sheet.addressForm) {
-const id = regPick.getAttribute('data-reg-pick');
-const name = regPick.getAttribute('data-reg-name');
-const next = [...state.sheet.addressForm.region, { id, name }];
+if (regPick && SH.addressForm) {
+const id = ga(regPick, 'data-reg-pick');
+const name = ga(regPick, 'data-reg-name');
+const next = [...SH.addressForm.region, { id, name }];
 if (next.length >= 4) {
-state.sheet.addressForm.region = next;
-state.sheet.addressForm.options = [];
-state.sheet.addressForm.pickingRegion = false;
+SH.addressForm.region = next;
+SH.addressForm.options = [];
+SH.addressForm.pickingRegion = false;
 renderSheet();
 } else {
 loadRegionLevel(next);
@@ -3421,145 +3047,149 @@ loadRegionLevel(next);
 return;
 }
 const regBack = t.closest('[data-reg-back]');
-if (regBack && state.sheet.addressForm) {
-loadRegionLevel(state.sheet.addressForm.region.slice(0, Number(regBack.getAttribute('data-reg-back'))));
+if (regBack && SH.addressForm) {
+loadRegionLevel(SH.addressForm.region.slice(0, Number(ga(regBack, 'data-reg-back'))));
 return;
 }
 const bucketBtn = t.closest('[data-bucket]');
-if (bucketBtn) { loadOrders(bucketBtn.getAttribute('data-bucket'), 1); return; }
+if (bucketBtn) {
+const bk = ga(bucketBtn, 'data-bucket');
+if (bk === 'completed' || bk === 'after_sale') { SH.orderBucket = bk; loadOrders('all', 1).then(() => { SH.orderBucket = bk; renderSheet(); }); }
+else loadOrders(bk, 1);
+return;
+}
 const mineBucket = t.closest('[data-mine-bucket]');
 if (mineBucket) {
-const b = mineBucket.getAttribute('data-mine-bucket');
-state.sheet.tab = 'bought';
-state.sheet.activeOrderSn = '';
-loadOrders(b === 'back' ? 'all' : b, 1);
+const b = ga(mineBucket, 'data-mine-bucket');
+SH.tab = 'bought';
+SH.activeOrderSn = '';
+if (b === 'back') { SH.orderBucket = 'after_sale'; loadOrders('all', 1).then(() => { SH.orderBucket = 'after_sale'; renderSheet(); }); }
+else loadOrders(b, 1);
 return;
 }
 const openOrd = t.closest('[data-open-order]');
-if (openOrd) { openOrderDetail(openOrd.getAttribute('data-open-order')); return; }
+if (openOrd) { pushCurrentPage(); openOrderDetail(ga(openOrd, 'data-open-order')); return; }
+const ordPayBtn = t.closest('[data-ord-pay]');
+if (ordPayBtn) { startOrderPay(ga(ordPayBtn, 'data-ord-pay'), true); return; }
+const ordSvcBtn = t.closest('[data-ord-service]');
+if (ordSvcBtn) {
+const sn = ga(ordSvcBtn, 'data-ord-service');
+const ord = SH.orderDetails[sn] || {};
+const parcel = SH.parcels[sn] || {};
+openCustomerService({ scene: 'order', order_sn: sn }, ord.customer_service_url || parcel.customer_service_url, state.sheet);
+return;
+}
 const addrDef = t.closest('[data-addr-def]');
 if (addrDef) {
-const aid = addrDef.getAttribute('data-addr-def');
-api('address_update', { address_id: aid, is_default: true, client_req_id: reqId() }).then(() => loadMine()).catch((e) => { state.sheet.notice = e.message || '设置默认地址失败'; renderSheet(); });
+const aid = ga(addrDef, 'data-addr-def');
+api('address_update', { address_id: aid, is_default: true, client_req_id: reqId() }).then(() => loadMine()).catch((e) => { SH.notice = e.message || '设置默认地址失败'; renderSheet(); });
 return;
 }
 const addrDel = t.closest('[data-addr-del]');
 if (addrDel) {
-const aid = addrDel.getAttribute('data-addr-del');
+const aid = ga(addrDel, 'data-addr-del');
 handleTwice(`addr_del:${aid}`, () => {
-api('address_delete', { address_id: aid, confirm: true, client_req_id: reqId() }).then(() => loadMine()).catch((e) => { state.sheet.notice = e.message || '删除失败'; renderSheet(); });
+api('address_delete', { address_id: aid, confirm: true, client_req_id: reqId() }).then(() => loadMine()).catch((e) => { SH.notice = e.message || '删除失败'; renderSheet(); });
 });
 return;
 }
 const retItem = t.closest('[data-ret-item]');
 if (retItem) {
-const idx = Number(retItem.getAttribute('data-ret-item'));
-const sn = state.sheet.activeOrderSn;
-const ord = { ...((state.sheet.orders || []).find((o) => String(o.order_sn || o.orderSn) === sn) || {}), ...(state.sheet.orderDetails[sn] || {}) };
-state.sheet.returnState = { itemIdx: idx, type: '', terms: null, reasons: null, reason: '', words: '' };
+const idx = Number(ga(retItem, 'data-ret-item'));
+const ord = findOrd(SH.activeOrderSn);
+SH.returnState = { itemIdx: idx, type: '', terms: null, reasons: null, reason: '', words: '' };
 renderSheet();
 const it = (ord.items || [])[idx] || {};
-const itemSn = it.order_item_sn || it.orderItemSn || '';
-if (!itemSn) { state.sheet.returnState.terms = { lost: true }; renderSheet(); return; }
-api('after_sale_apply_info', { order_item_sn: itemSn }).then((info) => {
-state.sheet.returnState.terms = info || { lost: true };
-renderSheet();
-}).catch((e) => {
-state.sheet.returnState.terms = /not_allowed/i.test(e.code || e.message || '') ? { over: true } : { lost: true };
-renderSheet();
-});
+loadReturnInfo(it.order_item_sn || it.orderItemSn || '');
 return;
 }
 const retType = t.closest('[data-ret-type]');
 if (retType) {
-const tp = retType.getAttribute('data-ret-type');
-state.sheet.returnState.type = tp;
-state.sheet.returnState.reason = '';
-state.sheet.returnState.reasons = null;
+const tp = ga(retType, 'data-ret-type');
+SH.returnState.type = tp;
+SH.returnState.reason = '';
+SH.returnState.reasons = null;
 renderSheet();
 api('after_sale_reasons', { service_type: tp === 'goods' ? 'RETURN_GOODS' : 'RETURN_MONEY' }).then((r) => {
-state.sheet.returnState.reasons = r?.reasons || r?.items || [];
+SH.returnState.reasons = r?.reasons || r?.items || [];
 renderSheet();
-}).catch(() => { state.sheet.returnState.reasons = ['不想要了', '与描述不符', '质量问题']; renderSheet(); });
+}).catch(() => { SH.returnState.reasons = ['不想要了', '与描述不符', '质量问题']; renderSheet(); });
 return;
 }
 const retReason = t.closest('[data-ret-reason]');
-if (retReason) { state.sheet.returnState.reason = retReason.getAttribute('data-ret-reason'); renderSheet(); return; }
+if (retReason) { SH.returnState.reason = ga(retReason, 'data-ret-reason'); renderSheet(); return; }
 const shBtn = t.closest('[data-sh]');
 if (shBtn) {
-const act = shBtn.getAttribute('data-sh');
+const act = ga(shBtn, 'data-sh');
 if (act === 'close') { closeSheet(); return; }
-if (act === 'back-cart') { stopPayPoll(); state.sheet.stage = 'cart'; state.sheet.notice = ''; renderSheet(); return; }
+if (act === 'back-cart') { stopPayPoll(); SH.stage = 'cart'; SH.notice = ''; renderSheet(); return; }
 if (act === 'cart-reload') { loadCart(); return; }
-if (act === 'start-checkout') { startCheckout(); return; }
-if (act === 'toggle-pick-home') { state.sheet.pickHome = !state.sheet.pickHome; renderSheet(); return; }
-if (act === 'pick-home') { selectCheckoutHome(shBtn.getAttribute('data-addr-id')); return; }
-if (act === 'add-home-check') { openAddressForm('check'); return; }
-if (act === 'add-home-me') { openAddressForm('me'); return; }
-if (act === 'addr-back') { state.sheet.stage = state.sheet.addressReturnTo === 'check' ? 'check' : 'cart'; renderSheet(); return; }
-if (act === 'addr-reopen' && state.sheet.addressForm) { loadRegionLevel([]); return; }
+if (act === 'start-checkout') { pushCurrentPage(); startCheckout(); return; }
+if (act === 'pick-address-page') { pushCurrentPage(); SH.stage = 'address_pick'; renderSheet(); return; }
+if (act === 'toggle-pick-home') { pushCurrentPage(); SH.stage = 'address_pick'; renderSheet(); return; }
+if (act === 'pick-home') { SH.stage = 'check'; if (state.pageStack.length && state.pageStack[state.pageStack.length - 1].stage === 'check') state.pageStack.pop(); selectCheckoutHome(ga(shBtn, 'data-addr-id')); return; }
+if (act === 'add-home-check') { pushCurrentPage(); openAddressForm('check'); return; }
+if (act === 'add-home-me') { pushCurrentPage(); openAddressForm(SH.tab === 'address' ? 'address' : 'me'); return; }
+if (act === 'addr-back') { popPage(); return; }
+if (act === 'cs-open') {
+const raw = state.payload?.raw_data || {};
+const params = raw.order_sn ? { scene: 'order', order_sn: String(raw.order_sn) } : (raw.goods_id ? { scene: 'product', goods_id: String(raw.goods_id), sku_id: String(raw.sku_id || '') } : { scene: 'general', store_id: String(raw.store_id || '') });
+openCustomerService(params, state.payload?.url || raw.url || raw.customer_service_url, state.sheet);
+return;
+}
+if (act === 'addr-reopen' && SH.addressForm) { loadRegionLevel([]); return; }
 if (act === 'addr-save') { saveAddressForm(); return; }
 if (act === 'checkout-submit') { handleTwice('checkout_submit', submitCheckout); return; }
 if (act === 'pay-check') { checkPayStatus(false); return; }
-if (act === 'go-orders') { stopPayPoll(); state.sheet.stage = 'cart'; state.sheet.tab = 'bought'; loadOrders('all', 1); return; }
+if (act === 'go-orders') { stopPayPoll(); SH.stage = 'cart'; SH.tab = 'bought'; loadOrders('all', 1); return; }
 if (act === 'auth-poll') { pollAuth(true); return; }
 if (act === 'auth-restart') { openAuthView(); return; }
 if (act === 'auth-cancel') { stopAuthPoll(); api('auth_cancel', {}).catch(() => {}); closeSheet(); return; }
-if (act === 'order-back') { state.sheet.activeOrderSn = ''; renderSheet(); return; }
-if (act === 'return-back') { state.sheet.returning = false; renderSheet(); return; }
-if (act === 'more-traces') { state.sheet.showAllTraces = true; renderSheet(); return; }
-if (act === 'show-cancelled') { state.sheet.showCancelled = true; renderSheet(); return; }
-if (act === 'orders-more') { loadOrders(state.sheet.orderBucket, state.sheet.ordersPage + 1); return; }
+if (act === 'order-back') { SH.activeOrderSn = ''; renderSheet(); return; }
+if (act === 'return-back') { SH.returning = false; renderSheet(); return; }
+if (act === 'more-traces') { SH.showAllTraces = true; renderSheet(); return; }
+if (act === 'show-cancelled') { SH.showCancelled = true; renderSheet(); return; }
+if (act === 'orders-more') { loadOrders(SH.orderBucket, SH.ordersPage + 1); return; }
 if (act === 'start-return') {
-const sn = state.sheet.activeOrderSn;
-const ord = { ...((state.sheet.orders || []).find((o) => String(o.order_sn || o.orderSn) === sn) || {}), ...(state.sheet.orderDetails[sn] || {}) };
+const ord = findOrd(SH.activeOrderSn);
 const it = (ord.items || [])[0] || {};
 const itemSn = it.order_item_sn || it.orderItemSn || '';
-state.sheet.returning = true;
-state.sheet.returnState = { itemIdx: 0, type: '', terms: itemSn ? null : { lost: true }, reasons: null, reason: '', words: '' };
+SH.returning = true;
+SH.returnState = { itemIdx: 0, type: '', terms: itemSn ? null : { lost: true }, reasons: null, reason: '', words: '' };
 renderSheet();
-if (itemSn) {
-api('after_sale_apply_info', { order_item_sn: itemSn }).then((info) => {
-state.sheet.returnState.terms = info || { lost: true };
-renderSheet();
-}).catch((e) => {
-state.sheet.returnState.terms = /not_allowed/i.test(e.code || e.message || '') ? { over: true } : { lost: true };
-renderSheet();
-});
-}
+if (itemSn) loadReturnInfo(itemSn);
 return;
 }
 if (act === 'order-buy-again') {
-const sn = state.sheet.activeOrderSn;
-const ord = { ...((state.sheet.orders || []).find((o) => String(o.order_sn || o.orderSn) === sn) || {}), ...(state.sheet.orderDetails[sn] || {}) };
+const ord = findOrd(SH.activeOrderSn);
 const skus = (ord.items || []).filter((it) => it && (it.sku_id || it.skuId));
-if (!skus.length) { state.sheet.notice = '这一单的商品规格找不到了'; renderSheet(); return; }
-state.sheet.busy = 'buy_again';
+if (!skus.length) { SH.notice = '这一单的商品规格找不到了'; renderSheet(); return; }
+SH.busy = 'buy_again';
 renderSheet();
 (async () => {
 try {
 for (const it of skus) {
 await api('cart_add', { sku_id: String(it.sku_id || it.skuId), goods_id: String(it.goods_id || it.goodsId || ''), quantity: Number(it.quantity || 1), cover: false, client_req_id: reqId() });
 }
-state.sheet.activeOrderSn = '';
-state.sheet.tab = 'cart';
-state.sheet.stage = 'cart';
+SH.activeOrderSn = '';
+SH.tab = 'cart';
+SH.stage = 'cart';
 await loadCart();
 showToast('已重新加入购物车');
 } catch (e) {
-state.sheet.notice = e.message || '再买一次失败，请检查购物车';
-} finally { state.sheet.busy = ''; renderSheet(); }
+SH.notice = e.message || '再买一次失败，请检查购物车';
+} finally { SH.busy = ''; renderSheet(); }
 })();
 return;
 }
 if (act === 'ret-submit') {
 handleTwice('after_sale_create', async () => {
-const sn = state.sheet.activeOrderSn;
-const ord = { ...((state.sheet.orders || []).find((o) => String(o.order_sn || o.orderSn) === sn) || {}), ...(state.sheet.orderDetails[sn] || {}) };
-const rs = state.sheet.returnState;
+const sn = SH.activeOrderSn;
+const ord = findOrd(sn);
+const rs = SH.returnState;
 const it = (ord.items || [])[rs.itemIdx || 0] || {};
 const terms = rs.terms || {};
-state.sheet.busy = 'ret_sub';
+SH.busy = 'ret_sub';
 renderSheet();
 try {
 const payload = {
@@ -3577,52 +3207,40 @@ if (terms.max_refund_cents) payload.apply_refund_price = (terms.max_refund_cents
 if (terms.refund_way) payload.refund_way = terms.refund_way;
 if (terms.account_type) payload.account_type = terms.account_type;
 await api('after_sale_create', payload);
-state.sheet.returning = false;
-await loadOrders(state.sheet.orderBucket, 1);
+SH.returning = false;
+await loadOrders(SH.orderBucket, 1);
 await openOrderDetail(sn);
 } catch (e) {
-state.sheet.notice = e.message || '售后申请提交失败，请核对订单状态';
-} finally { state.sheet.busy = ''; renderSheet(); }
+SH.notice = e.message || '售后申请提交失败，请核对订单状态';
+} finally { SH.busy = ''; renderSheet(); }
 });
 return;
 }
-if (act === 'order-pay') {
-const sn = state.sheet.activeOrderSn;
-const ord = state.sheet.orderDetails[sn] || (state.sheet.orders || []).find((o) => String(o.order_sn || o.orderSn) === sn) || {};
-state.sheet.busy = 'pay';
-renderSheet();
-api('order_pay', { order_sn: sn }).then((res) => {
-state.sheet.order = { sn, id: res.checkout_session_id || '', payUrl: safeHttps(res.payment_url || res.pay_url || res.payUrl), totalCents: Number(res.total_cents || ord.amount_cents || toCents(ord.amount) || 0), detour: Boolean(res.detour) };
-state.sheet.stage = 'pay';
-savePendingTrade();
-if (state.sheet.order.payUrl) startPayPoll();
-}).catch((e) => { state.sheet.notice = e.message || '暂时拿不到付款入口'; }).finally(() => { state.sheet.busy = ''; renderSheet(); });
-return;
-}
+if (act === 'order-pay') { startOrderPay(SH.activeOrderSn, false); return; }
 if (act === 'order-cancel') {
-const sn = state.sheet.activeOrderSn;
+const sn = SH.activeOrderSn;
 handleTwice(`order_cancel:${sn}`, () => {
 api('order_cancel', { order_sn: sn, confirm: true, client_req_id: reqId() }).then(() => {
-state.sheet.activeOrderSn = '';
-loadOrders(state.sheet.orderBucket, 1);
-}).catch((e) => { state.sheet.notice = e.message || '取消失败'; renderSheet(); });
+SH.activeOrderSn = '';
+loadOrders(SH.orderBucket, 1);
+}).catch((e) => { SH.notice = e.message || '取消失败'; renderSheet(); });
 });
 return;
 }
 if (act === 'sale-cancel') {
-const sn = state.sheet.activeOrderSn;
-const sale = (state.sheet.sales || []).find((s) => String(s.order_sn || s.orderSn) === sn && !['BUYER_CANCEL', 'withdrawn'].includes(String(s.service_status || s.state || '')));
+const sn = SH.activeOrderSn;
+const sale = (SH.sales || []).find((s) => String(s.order_sn || s.orderSn) === sn && !['BUYER_CANCEL', 'withdrawn'].includes(String(s.service_status || s.state || '')));
 if (!sale) return;
 const asn = sale.after_sale_sn || sale.sn;
 handleTwice(`sale_cancel:${asn}`, () => {
-api('after_sale_cancel', { after_sale_sn: asn, confirm: true, client_req_id: reqId() }).then(() => loadOrders(state.sheet.orderBucket, 1)).then(() => openOrderDetail(sn)).catch((e) => { state.sheet.notice = e.message || '撤回失败'; renderSheet(); });
+api('after_sale_cancel', { after_sale_sn: asn, confirm: true, client_req_id: reqId() }).then(() => loadOrders(SH.orderBucket, 1)).then(() => openOrderDetail(sn)).catch((e) => { SH.notice = e.message || '撤回失败'; renderSheet(); });
 });
 return;
 }
 if (act === 'order-service') {
-const sn = state.sheet.activeOrderSn;
-const ord = state.sheet.orderDetails[sn] || {};
-const parcel = state.sheet.parcels[sn] || {};
+const sn = SH.activeOrderSn;
+const ord = SH.orderDetails[sn] || {};
+const parcel = SH.parcels[sn] || {};
 openCustomerService({ scene: 'order', order_sn: sn }, ord.customer_service_url || parcel.customer_service_url, state.sheet);
 return;
 }
@@ -3631,10 +3249,10 @@ handleTwice('auth_logout', () => {
 api('auth_logout', {}).catch(() => {}).finally(() => {
 state.mcpSigned = false;
 state.memberTail = '';
-state.sheet.cart = [];
-state.sheet.homes = null;
-state.sheet.orders = null;
-state.sheet.order = null;
+SH.cart = [];
+SH.homes = null;
+SH.orders = null;
+SH.order = null;
 savePendingTrade();
 renderChrome();
 openAuthView();
@@ -3648,23 +3266,24 @@ let pasteTimer = null;
 document.addEventListener('input', (ev) => {
 const t = ev.target;
 if (!(t instanceof Element)) return;
-if (t.id === 'sd-addr-raw' && state.sheet.addressForm) {
-state.sheet.addressForm.raw = t.value;
+if (t.id === 'sd-addr-raw' && SH.addressForm) {
+SH.addressForm.raw = t.value;
 clearTimeout(pasteTimer);
 pasteTimer = setTimeout(() => smartParseAddress(t.value), 420);
-} else if (t.id === 'sd-addr-name' && state.sheet.addressForm) state.sheet.addressForm.name = t.value;
-else if (t.id === 'sd-addr-mobile' && state.sheet.addressForm) state.sheet.addressForm.mobile = t.value;
-else if (t.id === 'sd-addr-detail' && state.sheet.addressForm) state.sheet.addressForm.detail = t.value;
-else if (t.id === 'sd-ret-words') state.sheet.returnState.words = t.value;
+} else if (t.id === 'sd-addr-name' && SH.addressForm) SH.addressForm.name = t.value;
+else if (t.id === 'sd-addr-mobile' && SH.addressForm) SH.addressForm.mobile = t.value;
+else if (t.id === 'sd-addr-detail' && SH.addressForm) SH.addressForm.detail = t.value;
+else if (t.id === 'sd-ret-words') SH.returnState.words = t.value;
 });
 document.addEventListener('keydown', (ev) => {
 if (ev.key === 'Escape') {
-if (state.sheet.open) closeSheet();
-else if (state.detail.open) closeDetail();
+if (state.detail.open) closeDetail();
+else if (state.pageStack.length) popPage();
 else if (state.trioOpen >= 0) closeTrioItem();
 else if (state.historyOpen) { state.historyOpen = false; renderChrome(); }
 }
 });
+bootRootTradeView();
 renderChrome();
 renderStage();
 connectLive();

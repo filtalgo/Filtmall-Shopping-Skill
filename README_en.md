@@ -90,9 +90,9 @@ Available capabilities depend on the target Agent configuration, business servic
 ## Boundaries & Safety
 
 - **No autonomous payment**: Payment is always completed by the user on the official checkout page (official cashier link + locally rendered SVG QR, zero third-party QR CDNs).
-- **Confirm before writes**: Chat-driven cart, address, order, and after-sales changes summarize key details and ask for confirmation first; WorkBuddy single-card irreversible actions (order submit/cancel, after-sales submit/cancel, logout) enforce two-tap confirmation.
+- **Confirm before writes**: Chat-driven cart, address, order, and after-sales changes summarize key details and ask for confirmation first; WorkBuddy per-turn independent cards (with full-width cart/checkout/order/address/login pages rather than a corner popup) enforce two-tap confirmation for irreversible actions (order submit/cancel, after-sales submit/cancel, logout).
 - **Local isolation & dual OAuth**: Control A2A delegation (`state.json`) and WorkBuddy direct-MCP member OAuth Device Flow (`member-auth.json`, scoped by `(auth_origin, gateway_origin, client_id)`) are kept in a private local state directory (`0700`/`0600`, symlinks rejected) and never written to HTML, SSE, chat, or logs.
-- **Localhost daemon (WorkBuddy only)**: `scripts/live.py` binds strictly to `127.0.0.1` with a 192-bit path key, strict `Host`/`Origin` allowlist (no wildcard `*` CORS), 64 KB body limit, and automatic idle (30 min) / hard ceiling (3 h) shutdown. Non-WorkBuddy hosts emit zero-JS static/text outputs and never launch a background daemon.
+- **Shared localhost daemon (WorkBuddy only)**: Every WorkBuddy turn writes an isolated independent HTML card (`turns/turn-<stamp>/<title>.html`) that shares a single conversation-scoped `scripts/live.py` daemon for direct `/gateway/mcp` access. It binds strictly to `127.0.0.1` with a 192-bit path key, strict `Host`/`Origin` allowlist (no wildcard `*` CORS), 64 KB body limit, and automatic idle (30 min) / hard ceiling (3 h) shutdown. Non-WorkBuddy hosts emit zero-JS static/text outputs and never launch a background daemon.
 - **Idempotent recovery**: On uncertain network outcomes, the Skill checks status first rather than blindly re-sending write requests.
 
 ## About Filtmall

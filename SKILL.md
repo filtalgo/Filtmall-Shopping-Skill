@@ -61,10 +61,10 @@ python3 "<skill-dir>/scripts/service.py" --once --format md
 
 ## 正文呈现要求
 
-- **【必做：每轮调用宿主预览工具打开 HTML 卡片（WorkBuddy 单卡已推送时免重开）】**：只要应答 JSON 返回了 `html_file`、`page_file`、`welcome_file`、`detail_file`、`compare_file`、`analysis_file`、`candidates_file`、`cart_file`、`orders_file`、`checkout_file`、`address_file`、`logistics_file`、`after_sale_file`、`customer_service_file`、`login_file` 中的任意一个（且 `host_profile.cards != "none"`）：
-  - 若 `card_pushed` 为 `true`（WorkBuddy 单卡模式后续轮次）：右侧已打开的 `筛电购物.html` 单卡已通过本机 SSE/轮询实时刷新至 `card_rev`，**不要重复调用预览工具新开标签页**（仅用户反馈已手动关闭预览时再重新打开同一 `html_file`）。
-  - 其余情况（首轮开卡 `card_pushed` 为 `false`、未接通本机服务或非 WorkBuddy 宿主）：**无论开箱欢迎卡还是推荐/对比/详情/分析/交易卡，都必须在回复用户前先调用宿主实际的网页/产物预览工具在侧栏或预览面板打开该 HTML 文件**，再输出聊天正文（`brief_file` 或 `display_file`），严禁只发文字漏掉预览工具调用。
-- **让卡片能直接操作**：**只要应答带非空 `live_command`（`service.py` 仅在探测到本机守护未运行时返回该字段，此时 `card_pushed` 为 `false`），即使前面轮次已经运行过同一条命令，也必须在打开卡片的同一步里用宿主的后台任务重新原样运行它**（旧后台任务可能已被停止或超时退出），不等它结束，也不用查看输出。它启动仅监听 `127.0.0.1` 的本机守护进程（带 192-bit 随机路径密钥、严格 `Host`/`Origin` 白名单校验，30 分钟无操作或最长 3 小时自动退出清理），让用户在单卡里直连公开/会员 MCP 完成选规格、加购、改购物车、增改地址、结算下单、支付轮询、查订单/物流/售后、联系商家客服、点击「问问它」复制商品名到对话，以及触发站外深度分析。仅当应答**没有** `live_command`（含 `card_pushed: true`）时跳过，不要自己拼命令。宿主没有后台任务时跳过，不要用前台运行。这条后台任务自己结束时，不用告诉用户。
+- **【必做：每轮调用宿主预览工具打开本轮新生成的 HTML 卡片】**：只要应答 JSON 返回了 `html_file`、`page_file`、`welcome_file`、`detail_file`、`compare_file`、`analysis_file`、`candidates_file`、`cart_file`、`orders_file`、`checkout_file`、`address_file`、`logistics_file`、`after_sale_file`、`customer_service_file`、`login_file` 中的任意一个（且 `host_profile.cards != "none"`）：
+  - 在 WorkBuddy 中，每轮对话都会在独立目录生成一张全新的独立 HTML 卡片（如 `筛电推荐-*.html`、`购物车-*.html`、`我的订单-*.html`、`登录筛电-*.html`，`card_pushed` 恒为 `false`，不会覆盖或重载之前已打开的卡片）。
+  - **无论开箱欢迎卡还是推荐/对比/详情/分析/交易/登录卡，每一轮都必须在回复用户前调用宿主实际的网页/产物预览工具打开本轮新生成的 `html_file`**，再输出聊天正文（`brief_file` 或 `display_file`），严禁跳过预览工具调用或沿用上一轮路径。
+- **让多张卡片共享直连能力**：**只要应答带非空 `live_command`（`service.py` 仅在探测到本机守护未运行时返回该字段），即使前面轮次已经运行过同一条命令，也必须在打开卡片的同一步里用宿主的后台任务原样运行它**（旧后台任务可能已被停止或超时退出），不等它结束，也不用查看输出。该后台任务在同一会话的多张独立卡片间共享一个仅监听 `127.0.0.1` 的本机守护进程（带 192-bit 随机路径密钥、严格 `Host`/`Origin` 白名单校验，30 分钟无操作或最长 3 小时自动退出清理），让用户在每张卡片里直连公开/会员 `/gateway/mcp` 完成选规格、加购、点开购物车/确认订单/收货地址/我的订单/物流/售后/客服/登录等全宽独立卡片页、点击「问问它」复制商品名回到对话，以及触发站外深度分析。仅当应答**没有** `live_command`（说明同一会话的共享守护已在运行）时跳过，不要自己拼命令。宿主没有后台任务时跳过，不要用前台运行。这条后台任务自己结束时，不用告诉用户。
 - **卡片已打开就不在聊天里重复**：应答里有 `brief_file`，并且本轮卡片**已经真的在预览面板打开**，聊天正文只呈现 `brief_file`（选哪款、为什么、什么情况换另一款），不再把商品逐款列一遍，也不加“卡片已打开”这类说明。预览打不开、没有预览工具、手机端看不到侧栏，或应答里没有 `brief_file` 时，照常完整呈现 `display_file`。先尝试打开，再决定用哪一份；不要两份都发。用户要求在聊天里看完整信息时，用 `display_file`。购物车、订单、地址、结算、物流、售后和授权永远没有 `brief_file`，一律用 `display_file`。
 - **电脑与手机双入口**：服务在写入 Markdown 产物前，匿名调用公开 Gateway 的 `shopping.navigation.resolve_url_link`，将严格匹配 `https://m.filtalgo.com/` 的业务文字链接转换为电脑 H5 与手机小程序双入口。完整展示 `display_file` 中已经生成的入口，不再转换、改写或追加入口说明；转换成功时，以下“目标保持原值”要求允许由该步骤替换。失败保留原 H5 链接，不编造小程序地址。授权链接、图片与代码不转换；同轮相同链接只解析一次，最多 10 个不同链接，完整双入口重复处理保持不变。可选 HTML 卡片继续使用原 H5 入口。
 
@@ -91,7 +91,7 @@ python3 "<skill-dir>/scripts/service.py" --once --format md
 | 开发集成或精确排查底层字段契约 | [references/protocol.md](references/protocol.md) 对应章节 |
 | 明确选用小艺 `/a2a/xiaoyi` 专用渠道 | [references/xiaoyi.md](references/xiaoyi.md) |
 
-连接环境由可信宿主固定：默认生产（`defaults.json` 为 `prod`）；非生产测试由宿主设置 `FILTALGO_ENVIRONMENT=pre`，并成对注入 `FILTALGO_CONTROL_URL` 与 `FILTALGO_AGENT_ID`（自动推导 `pre-home.filtalgo.com` / `pre-service.filtalgo.com` / `pre-m.filtalgo.com` / `pre-buyer.filtalgo.com`，跨环境混配直接以 `ENVIRONMENT_CONFLICT` 中止）。模型不得在命令中追加、修改或覆盖任何 `FILTALGO_*` 变量，也不得自行传入 `--control-url` / `--agent-id` 切换目标。对话发现/站外分析沿用 Control 委托授权，单卡直连交易使用独立会员 OAuth Device Flow（按 `(auth_origin, gateway_origin, client_id)` 隔离存储于本机私有状态目录，`logout` 一并清理）。买家 H5、收银台路径、地区快照与双入口开关随环境自动切换；非生产环境保留单入口，并把正文中的生产商品/收银台链接归一到当前买家 H5 域（如 `m.filtalgo.com`、`buyer.filtalgo.com/payment/cashier` → `pre-m.filtalgo.com`），避免测试点到生产页；生产环境不做该改写。
+连接环境由可信宿主固定：默认生产（`defaults.json` 为 `prod`）；非生产测试由宿主设置 `FILTALGO_ENVIRONMENT=pre`，并成对注入 `FILTALGO_CONTROL_URL` 与 `FILTALGO_AGENT_ID`（自动推导 `pre-home.filtalgo.com` / `pre-service.filtalgo.com` / `pre-m.filtalgo.com` / `pre-buyer.filtalgo.com`，跨环境混配直接以 `ENVIRONMENT_CONFLICT` 中止）。模型不得在命令中追加、修改或覆盖任何 `FILTALGO_*` 变量，也不得自行传入 `--control-url` / `--agent-id` 切换目标。对话发现/站外分析沿用 Control 委托授权，独立交互卡片直连交易使用独立会员 OAuth Device Flow（按 `(auth_origin, gateway_origin, client_id)` 隔离存储于本机私有状态目录，`logout` 一并清理）。买家 H5、收银台路径、地区快照与双入口开关随环境自动切换；非生产环境保留单入口，并把正文中的生产商品/收银台链接归一到当前买家 H5 域（如 `m.filtalgo.com`、`buyer.filtalgo.com/payment/cashier` → `pre-m.filtalgo.com`），避免测试点到生产页；生产环境不做该改写。
 
 ## 不可移走的安全底线
 

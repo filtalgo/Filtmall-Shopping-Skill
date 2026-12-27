@@ -228,7 +228,10 @@ class LiveTests(unittest.TestCase):
                 html_text = Path(out['cart_file']).read_text('utf8')
                 self.assertEqual('<script' in html_text, expected)
                 if expected:
-                    self.assertTrue(out['html_file'].endswith('筛电购物.html'))
+                    card_p = Path(out['html_file'])
+                    self.assertTrue(card_p.name.startswith('购物车-'))
+                    self.assertTrue(card_p.name.endswith('.html'))
+                    self.assertEqual(card_p.parent.parent.name, 'turns')
                     self.assertEqual(out['card_pushed'], False)
                     self.assertEqual(out['card_rev'], 1)
                 else:

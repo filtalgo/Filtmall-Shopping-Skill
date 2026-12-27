@@ -607,21 +607,69 @@ def render(result, fmt, max_cards, all_cards=False, host_profile=None, cached_ca
             customer_service_md if fmt == 'md'
             else customer_service_cards.render(result['customer_service_snapshots'], fmt)[2]
         )
-        single_commerce['customer_service'] = {'summary': customer_service_md.strip()[:320], 'items': [], 'url': ''}
+        cs_raw, cs_url = {}, ''
+        if isinstance(result.get('customer_service_snapshots'), list):
+            for snap in result['customer_service_snapshots']:
+                if not isinstance(snap, dict):
+                    continue
+                q = snap.get('query') if isinstance(snap.get('query'), dict) else {}
+                entry = snap.get('entry') if isinstance(snap.get('entry'), dict) else {}
+                for k in ('scene', 'order_sn', 'after_sale_sn', 'goods_id', 'sku_id', 'store_id'):
+                    val = entry.get(k) or q.get(k)
+                    if isinstance(val, str) and val.strip() and k not in cs_raw:
+                        cs_raw[k] = val.strip()
+                if isinstance(entry.get('store_name'), str) and entry['store_name'].strip() and 'store_name' not in cs_raw:
+                    cs_raw['store_name'] = entry['store_name'].strip()
+                if 'order_sn' in cs_raw and 'order_id' not in cs_raw:
+                    cs_raw['order_id'] = cs_raw['order_sn']
+                channels = entry.get('channels') if isinstance(entry.get('channels'), dict) else {}
+                if not cs_url:
+                    def_ch = entry.get('default_channel')
+                    cand = (channels.get(def_ch) or {}).get('url') if isinstance(channels.get(def_ch), dict) else ''
+                    if not cand:
+                        for ch_key in ('mobile_h5', 'pc_web'):
+                            ch_obj = channels.get(ch_key)
+                            if isinstance(ch_obj, dict) and isinstance(ch_obj.get('url'), str) and ch_obj['url'].startswith('https://'):
+                                cand = ch_obj['url']
+                                break
+                    if isinstance(cand, str) and cand.startswith('https://'):
+                        cs_url = cand
+        single_commerce['customer_service'] = {'summary': customer_service_md.strip()[:320], 'items': [], 'url': cs_url, 'raw_data': cs_raw}
     if 'logistics_snapshots' in result:
         out['logistics_status'], out['logistics_count'], logistics_md = logistics_cards.render(result['logistics_snapshots'], 'md')
         out['logistics_content'] = (
             logistics_md if fmt == 'md'
             else logistics_cards.render(result['logistics_snapshots'], fmt)[2]
         )
-        single_commerce['logistics'] = {'summary': logistics_md.strip()[:320], 'items': [], 'url': ''}
+        log_raw, log_items = {}, []
+        if isinstance(result.get('logistics_snapshots'), list):
+            for snap in result['logistics_snapshots']:
+                if not isinstance(snap, dict):
+                    continue
+                q = snap.get('query') if isinstance(snap.get('query'), dict) else {}
+                if isinstance(q.get('order_sn'), str) and q['order_sn'].strip() and 'order_sn' not in log_raw:
+                    log_raw['order_sn'] = q['order_sn'].strip()
+                    log_raw['order_id'] = q['order_sn'].strip()
+                if isinstance(q.get('package_no'), str) and q['package_no'].strip() and 'package_no' not in log_raw:
+                    log_raw['package_no'] = q['package_no'].strip()
+                for pkg in (snap.get('packages') or [])[:10]:
+                    if isinstance(pkg, dict):
+                        log_items.append({
+                            'package_no': str(pkg.get('package_no') or ''),
+                            'logistics_name': str(pkg.get('logistics_name') or ''),
+                            'logistics_no': str(pkg.get('logistics_no') or ''),
+                            'trace_status': str(pkg.get('trace_status') or ''),
+                        })
+        single_commerce['logistics'] = {'summary': logistics_md.strip()[:320], 'items': log_items, 'url': '', 'raw_data': log_raw}
     if 'address_snapshots' in result:
         out['address_status'], address_md = address_cards.render(result['address_snapshots'], 'md')
         out['address_content'] = (
             address_md if fmt == 'md'
             else address_cards.render(result['address_snapshots'], fmt)[1]
         )
-        single_commerce['address'] = {'summary': address_md.strip()[:320], 'items': [], 'url': ''}
+        chosen_addr = address_cards.chosen(result.get('address_snapshots'))
+        addr_raw = {'chosen': list(chosen_addr)} if chosen_addr else {}
+        single_commerce['address'] = {'summary': address_md.strip()[:320], 'items': [], 'url': '', 'raw_data': addr_raw}
     orders_md = ''
     if result.get('orders'):
         try:
@@ -634,17 +682,31 @@ def render(result, fmt, max_cards, all_cards=False, host_profile=None, cached_ca
                 elif not cards_none and o_html:
                     out['orders_content'] = o_html
                 order_items = []
-                for doc in (result.get('orders') or [])[:order_limit]:
+                first_order_sn = ''
+                for doc in (result.get('orders') or []):
                     val = doc.get('value') if isinstance(doc, dict) and isinstance(doc.get('value'), dict) else (doc if isinstance(doc, dict) else {})
-                    order_items.append({
-                        'order_sn': str(val.get('order_sn') or val.get('sn') or ''),
-                        'status': str(val.get('status_label') or val.get('status') or ''),
-                        'total': str(val.get('total_display') or val.get('total') or ''),
-                    })
+                    nested = val.get('orders') if isinstance(val.get('orders'), list) else [val]
+                    for o in nested:
+                        if not isinstance(o, dict):
+                            continue
+                        sn = str(o.get('order_sn') or o.get('sn') or o.get('orderId') or o.get('order_id') or '').strip()
+                        if sn and not first_order_sn:
+                            first_order_sn = sn
+                        order_items.append({
+                            'order_sn': sn,
+                            'status': str(o.get('status_label') or o.get('status') or ''),
+                            'total': str(o.get('total_display') or o.get('payable') or o.get('total') or ''),
+                        })
+                        if len(order_items) >= order_limit:
+                            break
+                    if len(order_items) >= order_limit:
+                        break
+                orders_raw = {'order_sn': first_order_sn, 'order_id': first_order_sn} if first_order_sn else {}
                 single_commerce['orders'] = {
                     'summary': ('共 %d 笔订单' % o_cnt) if not orders_md.strip() else orders_md.strip()[:320],
                     'items': order_items,
                     'url': '',
+                    'raw_data': orders_raw,
                 }
         except Exception:
             out['presentation_status'] = 'failed'
@@ -695,6 +757,12 @@ def render(result, fmt, max_cards, all_cards=False, host_profile=None, cached_ca
                 'summary': c_summary,
                 'items': norm_cart_items,
                 'url': c_url,
+                'raw_data': {
+                    'status': c_status,
+                    'checked_count': checked_count,
+                    'checked_qty': checked_qty,
+                    'total_count': len(norm_cart_items),
+                },
             }
         except Exception:
             out['presentation_status'] = 'failed'
@@ -719,10 +787,38 @@ def render(result, fmt, max_cards, all_cards=False, host_profile=None, cached_ca
             out[field + '_count'] = len(ordered)
             if field == 'checkout':
                 out['payment_links'] = list(dict.fromkeys(url for _, url, rel in links if rel == 'payment'))
+            field_raw = {}
+            if ordered:
+                first_val = _checkout_value(ordered[0][0])
+                if field == 'checkout':
+                    for k in ('checkout_id', 'order_sn', 'trade_sn', 'checkout_status', 'payment_status', 'mode'):
+                        v = first_val.get(k)
+                        if isinstance(v, str) and v.strip():
+                            field_raw[k] = v.strip()
+                    if 'order_sn' in field_raw and 'order_id' not in field_raw:
+                        field_raw['order_id'] = field_raw['order_sn']
+                elif field == 'after_sale':
+                    for k in ('after_sale_id', 'after_sale_sn', 'order_sn', 'order_id', 'service_status', 'service_type'):
+                        v = first_val.get(k)
+                        if isinstance(v, str) and v.strip():
+                            field_raw[k] = v.strip()
+                    if 'after_sale_id' in field_raw and 'after_sale_sn' not in field_raw:
+                        field_raw['after_sale_sn'] = field_raw['after_sale_id']
+                    if not field_raw and isinstance(first_val.get('records'), list) and first_val['records']:
+                        rec0 = first_val['records'][0] if isinstance(first_val['records'][0], dict) else {}
+                        for k in ('after_sale_id', 'after_sale_sn', 'order_sn', 'order_id', 'service_status', 'service_type'):
+                            v = rec0.get(k)
+                            if isinstance(v, str) and v.strip():
+                                field_raw[k] = v.strip()
+                        if 'after_sale_id' in field_raw and 'after_sale_sn' not in field_raw:
+                            field_raw['after_sale_sn'] = field_raw['after_sale_id']
+                    if 'order_sn' in field_raw and 'order_id' not in field_raw:
+                        field_raw['order_id'] = field_raw['order_sn']
             single_commerce[field] = {
                 'summary': md_combined.strip()[:320],
                 'items': [],
                 'url': (out.get('payment_links') or [''])[0] if field == 'checkout' else '',
+                'raw_data': field_raw,
             }
             if fmt == 'md':
                 out[field + '_content'] = md_combined
@@ -900,16 +996,42 @@ PAGE_NAMES = {'page.html': '筛电推荐', 'products-compare.html': '筛电对�
               'candidates.html': '确认商品', 'welcome.html': '筛电', 'login.html': '登录筛电'}
 
 
-SINGLE_CARD_FILENAME = '筛电购物.html'
 _COMMERCE_TITLES = {
     'cart': '购物车',
     'orders': '我的订单',
-    'checkout': '结算',
+    'checkout': '确认订单',
     'after_sale': '售后',
     'address': '收货地址',
     'logistics': '物流',
     'customer_service': '联系客服',
 }
+_MULTI_CARD_VIEW_NAMES = {
+    'recommendations': '筛电推荐',
+    'detail': '商品详情',
+    'compare': '筛电对比',
+    'analysis': '选购分析',
+    'candidates': '确认商品',
+    'welcome': '欢迎使用筛电',
+}
+_MULTI_CARD_COMMERCE_NAMES = {
+    'cart': '购物车',
+    'orders': '我的订单',
+    'address': '收货地址',
+    'checkout': '确认订单',
+    'logistics': '物流',
+    'after_sale': '售后',
+    'customer_service': '联系客服',
+    'auth': '登录筛电',
+}
+
+
+def _multi_card_name(state):
+    """每轮独立 HTML 卡片的中文文件名主干。"""
+    view = str((state or {}).get('view') or '')
+    if view == 'standalone_commerce':
+        kind = str(((state or {}).get('payload') or {}).get('kind') or '')
+        return _MULTI_CARD_COMMERCE_NAMES.get(kind, '筛电购物')
+    return _MULTI_CARD_VIEW_NAMES.get(view, '筛电购物')
 
 
 def _mcp_auth_snapshot(client):
@@ -1049,6 +1171,9 @@ def _select_single_card(
                 items=snap_items,
                 url=snap_url,
             )
+            raw_data = snap.get('raw_data')
+            if isinstance(raw_data, dict) and raw_data:
+                view_payload['raw_data'] = dict(raw_data)
             history_title = _COMMERCE_TITLES.get(primary, '购物服务')
             for f in commerce_present:
                 alias_keys.append(f + '_file')
@@ -1061,6 +1186,8 @@ def _select_single_card(
                 summary=str(payload.get('message') or '请前往筛电完成授权'),
                 url=a2a_auth_url,
             )
+            if a2a_auth_url:
+                view_payload['raw_data'] = {'a2a_auth_url': a2a_auth_url}
             history_title = '登录筛电'
             alias_keys.append('login_file')
 
@@ -1089,6 +1216,7 @@ def _select_single_card(
         history_title=history_title,
         member_tail=member_tail,
     )
+    state['cardMode'] = 'multi'
     return state, alias_keys
 
 
@@ -1131,7 +1259,7 @@ def write_outputs(payload, request, default_out_dir, *, client=None, live_ctx=No
     overwritable = {Path(value).expanduser().resolve() for value in custom.values()}
     stamp = time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex
     single_mode = isinstance(live_ctx, dict)
-    turns_dir = (directory / 'turns') if single_mode else directory
+    md_dir = (directory / 'md') if single_mode else directory
     def target_path(key, suffix):
         if key in custom:
             return Path(custom[key]).expanduser().resolve()
@@ -1139,7 +1267,7 @@ def write_outputs(payload, request, default_out_dir, *, client=None, live_ctx=No
         named = PAGE_NAMES.get(suffix) if fmt == 'html' else None
         if named:
             return directory / ('%s-%s-%s.html' % (named, time.strftime('%m%d-%H%M'), stamp[-8:]))
-        return turns_dir / ('turn-%s.%s' % (stamp, suffix))
+        return md_dir / ('turn-%s.%s' % (stamp, suffix))
     display_content = payload.pop('display_content', '')
     brief_content = payload.pop('brief_content', '')
     answer = payload.pop('answer', '')
@@ -1163,7 +1291,6 @@ def write_outputs(payload, request, default_out_dir, *, client=None, live_ctx=No
             payload['_single_card_state'] = live_state
 
     if single_mode:
-        card_path = directory / 'card' / SINGLE_CARD_FILENAME
         state_dir = live_ctx['state_dir']
         conf = live_ctx['conf']
         single_state, alias_keys = _select_single_card(
@@ -1185,45 +1312,19 @@ def write_outputs(payload, request, default_out_dir, *, client=None, live_ctx=No
             payload.pop(drop_key, None)
 
         if single_state is not None:
-            if (
-                single_state.get('view') == 'standalone_commerce'
-                and (single_state.get('payload') or {}).get('kind') == 'auth'
-                and single_state.get('a2aAuthUrl')
-            ):
-                prev_state = live.read_state(state_dir, conversation)
-                if isinstance(prev_state, dict) and prev_state.get('view') and not (
-                    prev_state.get('view') == 'standalone_commerce'
-                    and (prev_state.get('payload') or {}).get('kind') == 'auth'
-                ):
-                    single_state = {
-                        **single_state,
-                        'view': prev_state['view'],
-                        'payload': prev_state.get('payload') if isinstance(prev_state.get('payload'), dict) else {},
-                        'historyTitle': prev_state.get('historyTitle') or single_state.get('historyTitle') or '',
-                    }
             written_state = live.write_state(state_dir, conversation, single_state)
             rev = int(written_state['rev'])
-            pushed = False
-            attempted_push = False
-            if live_ctx.get('running') and card_path.is_file():
-                attempted_push = True
-                pushed = live.push_state(conf, rev, stamp)
-            if pushed:
+            card_name = _multi_card_name(written_state)
+            card_path = directory / 'turns' / ('turn-' + stamp) / ('%s-%s.html' % (card_name, time.strftime('%m%d-%H%M')))
+            shell_html = card_kit.build_single_card_shell(written_state, title=card_name)
+            if save(card_path, shell_html):
                 payload['html_file'] = str(card_path)
-                payload['card_pushed'] = True
+                payload['card_pushed'] = False
                 payload['card_rev'] = rev
-                live_ctx['live_command'] = None
-            else:
-                shell_html = card_kit.build_single_card_shell(written_state, title='筛电购物')
-                if save(card_path, shell_html, allow_replace=True):
-                    payload['html_file'] = str(card_path)
-                    payload['card_pushed'] = False
-                    payload['card_rev'] = rev
-                    if attempted_push or not live_ctx.get('running') or not live.running(conf):
-                        live_ctx['live_command'] = live.command(conversation, getattr(client, 'user_key', 'local') or 'local')
-                    else:
-                        live_ctx['live_command'] = None
-            if payload.get('html_file'):
+                if not live_ctx.get('running') or not live.running(conf):
+                    live_ctx['live_command'] = live.command(conversation, getattr(client, 'user_key', 'local') or 'local')
+                else:
+                    live_ctx['live_command'] = None
                 for alias in alias_keys:
                     payload[alias] = str(card_path)
                 if single_state.get('view') == 'welcome':
@@ -1340,16 +1441,14 @@ def handle(client, request, default_format, default_out_dir=None, update_checker
 
 
 def _go_live(client, conversation, host, fmt, request, default_out_dir):
-    """WorkBuddy 单卡实时模式：预留本机服务端口并返回 live_ctx，非 WorkBuddy 恒返回 None。"""
+    """WorkBuddy 多卡共享本机实时服务：预留端口并返回 live_ctx，非 WorkBuddy 恒返回 None。"""
     if request.get('_from_live'):
         return None
     directory = getattr(getattr(client, 'store', None), 'directory', None)
     if host != 'workbuddy' or fmt != 'html' or directory is None or os.environ.get('FILTALGO_NO_LIVE') == '1':
         return None
-    out_root = Path(request.get('out_dir') or default_out_dir or Path.home() / '.local/state/filtalgo-agent/output')
-    card_path = out_root / hashlib.sha256(conversation.encode()).hexdigest()[:16] / 'card' / SINGLE_CARD_FILENAME
     try:
-        conf, on = live.reserve(directory, conversation, environment=client_environment(client), card_path=str(card_path))
+        conf, on = live.reserve(directory, conversation, environment=client_environment(client))
     except OSError:
         return None  # 接不上就照旧给静态卡片
     try:

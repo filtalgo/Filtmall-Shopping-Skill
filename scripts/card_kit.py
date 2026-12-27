@@ -425,6 +425,7 @@ def build_single_card_state(
     chat_summary='',
     history_title='',
     member_tail='',
+    card_mode='multi',
 ):
     """Build canonical sanitized state envelope consumed by scripts/card_app.txt."""
     return sanitize_state_value({
@@ -440,30 +441,36 @@ def build_single_card_state(
         'chatSummary': str(chat_summary or ''),
         'historyTitle': str(history_title or ''),
         'memberTail': str(member_tail or ''),
+        'cardMode': str(card_mode or 'multi'),
     })
 
 
-def standalone_commerce_state(kind, title='', summary='', items=(), url=''):
+def standalone_commerce_state(kind, title='', summary='', items=(), url='', raw_data=None):
     """Structured state payload for standalone commerce snapshots (view='standalone_commerce')."""
-    return {
+    out = {
         'kind': str(kind or 'commerce'),
         'title': str(title or '购物服务'),
         'summary': str(summary or ''),
         'items': list(items or ()),
         'url': str(url or ''),
     }
+    if isinstance(raw_data, dict) and raw_data:
+        out['raw_data'] = sanitize_state_value(raw_data)
+    return out
 
 
 def build_single_card_shell(initial_state, title='筛电购物'):
-    """Build self-contained WorkBuddy single-card SPA HTML loading card_style.txt + card_app.txt."""
+    """Build self-contained WorkBuddy SPA HTML loading card_style.txt + card_app.txt."""
     style_text = (_SCRIPTS_DIR / 'card_style.txt').read_text(encoding='utf-8')
     app_text = (_SCRIPTS_DIR / 'card_app.txt').read_text(encoding='utf-8')
-    state_json = safe_json_for_script(initial_state if isinstance(initial_state, dict) else {})
+    state_obj = initial_state if isinstance(initial_state, dict) else {}
+    state_json = safe_json_for_script(state_obj)
+    mode_cls = 'sd-multi-card' if state_obj.get('cardMode') == 'multi' else 'sd-single-card'
     return (
         '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         '<title>%s</title><style>%s</style></head>'
-        '<body><div id="sd-root" class="sd sd-single-card"></div>'
+        '<body><div id="sd-root" class="sd %s"></div>'
         '<script id="sd-initial-state" type="application/json">%s</script>'
         '<script>%s</script></body></html>'
-    ) % (esc(title or '筛电购物'), style_text, state_json, app_text)
+    ) % (esc(title or '筛电购物'), style_text, mode_cls, state_json, app_text)

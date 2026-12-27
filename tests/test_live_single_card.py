@@ -1,4 +1,4 @@
-"""End-to-end single-card isolation, SSE/Poll/push, direct MCP API, security CORS, and Windows/POSIX tests."""
+"""End-to-end multi-card per-turn isolation, shared daemon, direct MCP API, inline study_candidate, CORS, and Windows/POSIX tests."""
 import http.client
 import json
 import os
@@ -136,99 +136,139 @@ class SingleCardIntegrationTests(unittest.TestCase):
         )
         t.start()
         self.assertTrue(ready.wait(5), 'daemon failed to start')
-        self.addCleanup(lambda: box.get('server') and box['server'].shutdown())
+        def _stop():
+            desk.close_all_sse()
+            if box.get('server'):
+                box['server'].shutdown()
+            t.join(timeout=3)
+        self.addCleanup(_stop)
         return box['server'], box['conf']
 
-    def test_directory_isolation_and_turn1_shell_then_turn2_push_sse_poll(self):
+    def test_directory_isolation_and_per_turn_independent_cards_share_daemon(self):
         client = StubClient(self.state_dir, sends=[
             _product_reply('第一轮面膜', 49, '1001', '2001'),
             _product_reply('第二轮精华', 89, '1002', '2002'),
         ])
         conv = 'conv-isolation'
 
-        # Turn 1: daemon not yet running -> writes card/筛电购物.html and turns/*.display.md
+        # Turn 1: daemon not yet running -> writes turns/turn-<stamp>/筛电推荐-<mmdd-HHMM>.html and md/turn-<stamp>.display.md
         out1 = service.handle(client, {'op': 'send', 'conversation': conv, 'text': '推荐面膜', 'host': 'workbuddy'}, 'md', str(self.out_dir))
-        card_path = Path(out1['html_file'])
-        self.assertEqual(card_path.name, '筛电购物.html')
-        self.assertEqual(card_path.parent.name, 'card')
+        card1 = Path(out1['html_file'])
+        self.assertTrue(card1.name.startswith('筛电推荐-'))
+        self.assertTrue(card1.name.endswith('.html'))
+        self.assertTrue(card1.parent.name.startswith('turn-'))
+        self.assertEqual(card1.parent.parent.name, 'turns')
         self.assertEqual(out1['card_pushed'], False)
         self.assertEqual(out1['card_rev'], 1)
         self.assertIn('live_command', out1)
-        self.assertEqual(Path(out1['display_file']).parent.name, 'turns')
-        self.assertEqual(list(card_path.parent.iterdir()), [card_path])
-        shell1_bytes = card_path.read_bytes()
-        shell1_mtime = card_path.stat().st_mtime_ns
+        self.assertEqual(Path(out1['display_file']).parent.name, 'md')
+        self.assertEqual(list(card1.parent.iterdir()), [card1])
+        shell1_bytes = card1.read_bytes()
+        shell1_mtime = card1.stat().st_mtime_ns
         self.assertIn(b'id="sd-initial-state"', shell1_bytes)
+        self.assertIn(b'"cardMode":"multi"', shell1_bytes)
         self.assertIn('第一轮面膜'.encode('utf-8'), shell1_bytes)
 
-        # Start daemon using reserved conf
+        # Start ONE shared daemon using reserved conf
         conf, running_before = live.reserve(self.state_dir, conv)
         self.assertFalse(running_before)
         desk = live.Desk(client, conv, self.state_dir)
         _srv, active_conf = self._start_daemon(desk, conf, conversation=conv)
 
-        # Open an SSE connection listening for rev > 1
-        sse_events = []
-        sse_connected = threading.Event()
+        # Subscribe to SSE (must receive ready, and MUST NOT receive cross-card state overwrite from Turn 2)
+        sse_q = desk.subscribe_sse()
+        self.addCleanup(desk.unsubscribe_sse, sse_q)
 
-        def read_sse():
-            conn = http.client.HTTPConnection('127.0.0.1', active_conf['port'], timeout=5)
-            try:
-                conn.request('GET', '/%s/events?since=1' % active_conf['key'], headers={'Origin': 'null'})
-                resp = conn.getresponse()
-                self.assertEqual(resp.status, 200)
-                self.assertEqual(resp.getheader('Access-Control-Allow-Origin'), 'null')
-                self.assertEqual(resp.getheader('Vary'), 'Origin')
-                sse_connected.set()
-                got_ready = False
-                while True:
-                    line = resp.fp.readline()
-                    if not line:
-                        break
-                    text = line.decode('utf-8', errors='replace')
-                    if text.startswith('event: ready'):
-                        got_ready = True
-                    elif text.startswith('data: '):
-                        payload_ev = json.loads(text[6:])
-                        if got_ready and 'busy_jobs' in payload_ev and 'view' not in payload_ev:
-                            got_ready = False
-                            continue
-                        sse_events.append(payload_ev)
-                        break
-            finally:
-                conn.close()
-
-        sse_thread = threading.Thread(target=read_sse, daemon=True)
-        sse_thread.start()
-        self.assertTrue(sse_connected.wait(3), 'SSE failed to connect')
-
-        # Turn 2 while daemon is online -> pushes via /internal/push, DOES NOT overwrite card/筛电购物.html!
+        # Turn 2 while daemon is online -> emits a BRAND-NEW isolated card, omits live_command, NEVER overwrites Turn 1!
         out2 = service.handle(client, {'op': 'send', 'conversation': conv, 'text': '推荐精华', 'host': 'workbuddy'}, 'md', str(self.out_dir))
-        self.assertEqual(out2['html_file'], str(card_path))
-        self.assertEqual(out2['card_pushed'], True)
+        card2 = Path(out2['html_file'])
+        self.assertNotEqual(card2, card1)
+        self.assertNotEqual(card2.parent, card1.parent)
+        self.assertTrue(card2.name.startswith('筛电推荐-'))
+        self.assertTrue(card2.parent.name.startswith('turn-'))
+        self.assertEqual(card2.parent.parent.name, 'turns')
+        self.assertEqual(out2['card_pushed'], False)
         self.assertEqual(out2['card_rev'], 2)
         self.assertNotIn('live_command', out2)
-        self.assertEqual(Path(out2['display_file']).parent.name, 'turns')
-        # card/ directory MUST still contain ONLY 筛电购物.html and its bytes/mtime MUST be untouched!
-        self.assertEqual(list(card_path.parent.iterdir()), [card_path])
-        self.assertEqual(card_path.read_bytes(), shell1_bytes)
-        self.assertEqual(card_path.stat().st_mtime_ns, shell1_mtime)
+        self.assertEqual(Path(out2['display_file']).parent.name, 'md')
+        # Turn 1's isolated directory & bytes/mtime MUST remain completely untouched!
+        self.assertEqual(list(card1.parent.iterdir()), [card1])
+        self.assertEqual(card1.read_bytes(), shell1_bytes)
+        self.assertEqual(card1.stat().st_mtime_ns, shell1_mtime)
+        # Turn 2's isolated directory contains ONLY card2 with cardMode=='multi' and same liveBase!
+        self.assertEqual(list(card2.parent.iterdir()), [card2])
+        shell2_text = card2.read_text('utf-8')
+        self.assertIn('"cardMode":"multi"', shell2_text)
+        self.assertIn('第二轮精华', shell2_text)
+        self.assertIn(live.base(active_conf), shell2_text)
+        # Zero cross-card SSE state push broadcast
+        self.assertTrue(sse_q.empty())
 
-        # Verify SSE client received rev 2 immediately
-        sse_thread.join(timeout=4)
-        self.assertEqual(len(sse_events), 1)
-        self.assertEqual(sse_events[0]['rev'], 2)
-        self.assertEqual(sse_events[0]['view'], 'recommendations')
-        self.assertEqual(sse_events[0]['payload']['items'][0]['title'], '第二轮精华')
+    def test_chinese_card_filenames_and_standalone_raw_data(self):
+        conv = 'conv-names'
+        logistics_reply = {
+            'ok': True,
+            'status': 'completed',
+            'answer': {'value': {'content': '包裹运输中。'}},
+            'logistics_snapshots': [{
+                'status': 'current',
+                'query': {'order_sn': 'FT20261227001', 'package_no': 'PKG1', 'include_items': False, 'include_traces': True},
+                'fetched_at': 1766793600000,
+                'empty_reason': None,
+                'reason': None,
+                'packages': [{
+                    'package_no': 'PKG1',
+                    'logistics_name': '顺丰速运',
+                    'logistics_no': 'SF123456789',
+                    'logistics_time': '2026-12-27 10:00:00',
+                    'items': [],
+                    'trace_status': 'available',
+                    'trace_order': 'source',
+                    'traces': [{'time': '2026-12-27 10:00', 'occurred_at': None, 'description': '已揽收', 'location': '北京', 'status': 'COLLECTED'}],
+                }],
+            }],
+        }
+        client = StubClient(self.state_dir, sends=[logistics_reply])
 
-        # Verify Poll /state?since=2 returns changed: False, and /state?since=1 returns changed: True
-        with self.opener.open(live.base(active_conf) + 'state?since=2', timeout=2) as r:
-            self.assertEqual(json.load(r), {'changed': False, 'rev': 2})
-        with self.opener.open(live.base(active_conf) + 'state?since=1', timeout=2) as r:
-            polled = json.load(r)
-            self.assertTrue(polled['changed'])
-            self.assertEqual(polled['rev'], 2)
-            self.assertEqual(polled['payload']['items'][0]['title'], '第二轮精华')
+        out_w = service.handle(client, {'op': 'welcome', 'conversation': conv, 'host': 'workbuddy'}, 'md', str(self.out_dir))
+        w_path = Path(out_w['html_file'])
+        self.assertTrue(w_path.name.startswith('欢迎使用筛电-'))
+        self.assertEqual(out_w['welcome_file'], str(w_path))
+        self.assertEqual(out_w['card_pushed'], False)
+
+        out_l = service.handle(client, {'op': 'send', 'conversation': conv, 'text': '查物流', 'host': 'workbuddy'}, 'md', str(self.out_dir))
+        l_path = Path(out_l['html_file'])
+        self.assertTrue(l_path.name.startswith('物流-'))
+        self.assertEqual(out_l['logistics_file'], str(l_path))
+        self.assertNotEqual(l_path.parent, w_path.parent)
+        state_l = live.read_state(self.state_dir, conv)
+        self.assertEqual(state_l['cardMode'], 'multi')
+        self.assertEqual(state_l['view'], 'standalone_commerce')
+        self.assertEqual(state_l['payload']['kind'], 'logistics')
+        self.assertEqual(state_l['payload']['raw_data']['order_sn'], 'FT20261227001')
+        self.assertEqual(state_l['payload']['raw_data']['order_id'], 'FT20261227001')
+
+        # Verify all mapping names match Branch B contract
+        for view_name, expected_cn in (
+            ('recommendations', '筛电推荐'),
+            ('detail', '商品详情'),
+            ('compare', '筛电对比'),
+            ('analysis', '选购分析'),
+            ('candidates', '确认商品'),
+            ('welcome', '欢迎使用筛电'),
+        ):
+            self.assertEqual(service._multi_card_name({'view': view_name}), expected_cn)
+        for kind_name, expected_cn in (
+            ('cart', '购物车'),
+            ('orders', '我的订单'),
+            ('address', '收货地址'),
+            ('checkout', '确认订单'),
+            ('logistics', '物流'),
+            ('after_sale', '售后'),
+            ('customer_service', '联系客服'),
+            ('auth', '登录筛电'),
+        ):
+            self.assertEqual(service._multi_card_name({'view': 'standalone_commerce', 'payload': {'kind': kind_name}}), expected_cn)
 
     def test_strict_cors_options_403_and_413_body_limit(self):
         conf, _ = live.reserve(self.state_dir, 'conv-sec')
@@ -293,13 +333,15 @@ class SingleCardIntegrationTests(unittest.TestCase):
             self.opener.open(req_big, timeout=2)
         self.assertEqual(caught.exception.code, 413)
 
-    def test_async_study_candidate_pushes_analysis_state(self):
+    def test_inline_study_candidate_returns_state_directly_without_sse_overwrite(self):
         client = StubClient(self.state_dir, sends=[_analysis_reply('珀莱雅红宝石面霜')])
         conv = 'conv-study'
         conf, _ = live.reserve(self.state_dir, conv)
         live.write_state(self.state_dir, conv, card_kit.build_single_card_state('candidates', {'items': []}, rev=1, live_base=live.base(conf)))
         desk = live.Desk(client, conv, self.state_dir)
         _srv, active_conf = self._start_daemon(desk, conf, conversation=conv)
+        sse_q = desk.subscribe_sse()
+        self.addCleanup(desk.unsubscribe_sse, sse_q)
 
         req = urllib.request.Request(
             live.base(active_conf) + 'api/study_candidate',
@@ -307,23 +349,20 @@ class SingleCardIntegrationTests(unittest.TestCase):
             headers={'Content-Type': 'application/json', 'Origin': 'null'},
             method='POST',
         )
-        with self.opener.open(req, timeout=3) as resp:
-            ack = json.load(resp)
-            self.assertTrue(ack['ok'])
-            self.assertTrue(ack['data']['accepted'])
+        with self.opener.open(req, timeout=5) as resp:
+            res = json.load(resp)
+            self.assertTrue(res['ok'])
+            self.assertTrue(res['data']['accepted'])
+            state_out = res['data']['state']
+            self.assertEqual(state_out['view'], 'analysis')
+            self.assertEqual(state_out['cardMode'], 'multi')
+            self.assertEqual(state_out['payload']['title'], '珀莱雅红宝石面霜')
 
-        # Poll /state?since=1 until async study completes and writes rev 2
-        polled = None
-        for _ in range(50):
-            with self.opener.open(live.base(active_conf) + 'state?since=1', timeout=2) as r:
-                polled = json.load(r)
-            if polled.get('changed'):
-                break
-            time.sleep(0.05)
-        self.assertIsNotNone(polled)
-        self.assertTrue(polled.get('changed'))
-        self.assertEqual(polled.get('view'), 'analysis')
-        self.assertEqual(polled['payload']['title'], '珀莱雅红宝石面霜')
+        # Must NOT broadcast cross-card SSE state or overwrite unrelated stored state
+        self.assertTrue(sse_q.empty())
+        disk_state = live.read_state(self.state_dir, conv)
+        self.assertEqual(disk_state['rev'], 1)
+        self.assertEqual(disk_state['view'], 'candidates')
 
     def test_sse_cap_evicts_oldest_client(self):
         desk = live.Desk(StubClient(self.state_dir), 'conv-cap', self.state_dir)
@@ -430,42 +469,56 @@ class SingleCardIntegrationTests(unittest.TestCase):
         self.assertEqual(client.logged_out, 1)
         self.assertFalse((self.state_dir / 'member-auth.json').exists())
 
-    def test_push_failure_fallback_rewrites_shell_and_emits_live_command(self):
-        conv = 'conv-push-fail'
+    def test_daemon_stopped_between_turns_reemits_live_command(self):
+        conv = 'conv-daemon-drop'
         client = StubClient(self.state_dir, sends=[
             _product_reply('首轮面膜', 49, '1001', '2001'),
             _product_reply('次轮精华', 89, '1002', '2002'),
         ])
         out1 = service.handle(client, {'op': 'send', 'conversation': conv, 'text': '推荐面膜', 'host': 'workbuddy'}, 'md', str(self.out_dir))
-        card_path = Path(out1['html_file'])
-        self.assertTrue(card_path.is_file())
+        card1 = Path(out1['html_file'])
+        self.assertTrue(card1.is_file())
 
         conf, _ = live.reserve(self.state_dir, conv)
-        # Simulate daemon alive during _go_live() then crashing before push_state()
+        # Simulate daemon alive during _go_live() then crashing before write_outputs() checks live.running(conf)
         with patch.object(live, 'reserve', return_value=(conf, True)), \
-                patch.object(live, 'push_state', return_value=False):
+                patch.object(live, 'running', return_value=False):
             out2 = service.handle(client, {'op': 'send', 'conversation': conv, 'text': '推荐精华', 'host': 'workbuddy'}, 'md', str(self.out_dir))
+        card2 = Path(out2['html_file'])
+        self.assertNotEqual(card2, card1)
         self.assertEqual(out2['card_pushed'], False)
         self.assertEqual(out2['card_rev'], 2)
         self.assertIn('live_command', out2)
-        self.assertIn('次轮精华', card_path.read_text('utf-8'))
+        self.assertIn('次轮精华', card2.read_text('utf-8'))
+        self.assertIn('首轮面膜', card1.read_text('utf-8'))
 
-    def test_turn2_a2a_auth_preserves_active_stage_and_detail_state_skus(self):
+    def test_turn2_a2a_auth_emits_independent_login_card_and_detail_state_skus(self):
         import p3_cards
-        conv = 'conv-a2a-preserve'
+        conv = 'conv-a2a-independent'
         auth_url = 'https://buyer.filtalgo.com/oauth/device?user_code=A2A9'
         client = StubClient(self.state_dir, sends=[
             _product_reply('保留的商品卡', 59, '1009', '2009'),
             {'ok': True, 'status': 'authorization_required', 'authorization_url': auth_url, 'message': '请完成授权'},
         ])
         out1 = service.handle(client, {'op': 'send', 'conversation': conv, 'text': '推荐面膜', 'host': 'workbuddy'}, 'md', str(self.out_dir))
+        card1 = Path(out1['html_file'])
         self.assertEqual(out1['card_rev'], 1)
+        self.assertTrue(card1.name.startswith('筛电推荐-'))
         out2 = service.handle(client, {'op': 'send', 'conversation': conv, 'text': '看看购物车', 'host': 'workbuddy'}, 'md', str(self.out_dir))
+        card2 = Path(out2['html_file'])
         self.assertEqual(out2['card_rev'], 2)
+        self.assertEqual(out2['card_pushed'], False)
+        self.assertNotEqual(card2, card1)
+        self.assertNotEqual(card2.parent, card1.parent)
+        self.assertTrue(card2.name.startswith('登录筛电-'))
+        self.assertEqual(out2['login_file'], str(card2))
         state2 = live.read_state(self.state_dir, conv)
-        self.assertEqual(state2['view'], 'recommendations')
-        self.assertEqual(state2['payload']['items'][0]['title'], '保留的商品卡')
+        self.assertEqual(state2['cardMode'], 'multi')
+        self.assertEqual(state2['view'], 'standalone_commerce')
+        self.assertEqual(state2['payload']['kind'], 'auth')
         self.assertEqual(state2['a2aAuthUrl'], auth_url)
+        # Turn 1 card remains untouched
+        self.assertIn('保留的商品卡', card1.read_text('utf-8'))
 
         # Verify build_card_state('detail') preserves sku_id/spec/price/quantity and exposes specs
         det = p3_cards.build_card_state('detail', {
@@ -561,10 +614,14 @@ class SingleCardIntegrationTests(unittest.TestCase):
             environment='pre',
             buyer_origin='https://pre-m.filtalgo.com',
         )
-        service.handle(client, {'op': 'send', 'conversation': conv, 'text': '推荐面膜', 'host': 'workbuddy'}, 'md', str(self.out_dir))
+        out1 = service.handle(client, {'op': 'send', 'conversation': conv, 'text': '推荐面膜', 'host': 'workbuddy'}, 'md', str(self.out_dir))
         out2 = service.handle(client, {'op': 'send', 'conversation': conv, 'text': '查看我的筛电购物车', 'host': 'workbuddy'}, 'md', str(self.out_dir))
         self.assertEqual(out2['card_rev'], 2)
+        self.assertEqual(out2['card_pushed'], False)
+        self.assertNotEqual(out2['html_file'], out1['html_file'])
+        self.assertTrue(Path(out2['html_file']).name.startswith('购物车-'))
         state2 = live.read_state(self.state_dir, conv)
+        self.assertEqual(state2['cardMode'], 'multi')
         self.assertEqual(state2['view'], 'standalone_commerce')
         self.assertTrue(state2['chatSummary'])
         self.assertIn('购物车', state2['chatSummary'])
@@ -575,6 +632,7 @@ class SingleCardIntegrationTests(unittest.TestCase):
         self.assertEqual(payload['items'][0]['sku_id'], 'SKU-1')
         self.assertEqual(payload['items'][0]['quantity'], 2)
         self.assertEqual(payload['url'], 'https://pre-m.filtalgo.com/pages/tabbar/cart')
+        self.assertEqual(payload['raw_data']['checked_qty'], 2)
 
     def test_sku_detail_deduplicates_matching_record_param(self):
         import shop_actions

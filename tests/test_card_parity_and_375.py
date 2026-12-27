@@ -222,8 +222,12 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
         self.assertRegex(self.css, r'@media\s*\(max-width:380px\)\{[^}]*\.region-grid\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)\}')
 
     def test_pitfall_6_single_screen_sheet_and_qr_cap(self):
-        self.assertIn('max-height:calc(100dvh - 24px)', self.css)
-        self.assertIn('display:flex;flex-direction:column;overflow:hidden', self.css)
+        # Branch B uses full-width .mc-page independent trade cards (no floating .sd-basket/.sd-veil overlay) + QR cap
+        self.assertNotIn('.sd-basket{', self.css)
+        self.assertNotIn('.sd-veil{', self.css)
+        self.assertIn('.mc-page{', self.css)
+        self.assertIn('.mc-two{', self.css)
+        self.assertIn('grid-template-columns:1.15fr 1fr', self.css)
         self.assertIn('min(208px,45dvh)', self.css)
 
     def test_pitfall_7_reduced_motion_css_and_js(self):
@@ -354,10 +358,26 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
             "typeof r.other_spec === 'boolean' ? r.other_spec : (typeof r.other === 'boolean' ? r.other : null)",
             "typeof v.other_spec === 'boolean' ? v.other_spec : Boolean(spec && curSpecStr && !/^默认(?:规格)?$/.test(curSpecStr)",
             'shape-rendering="crispEdges" stroke="none" stroke-width="0"',
-            "const existing = sheetHostEl.querySelector('.sd-basket');",
             "const detTitle = spu?.title || item.title || '商品';",
+            # Branch B multi-card invariants: cardMode, pageStack, standalone trade boot, SSE isolation, local study_candidate state
+            "cardMode: String(boot.cardMode || boot.card_mode || 'multi')",
+            'pageStack: []',
+            'function hydrateRootTrade(',
+            'function bootRootTradeView(',
+            'if (isMulti()) return;',
+            'const nextSt = res?.state;',
+            "document.addEventListener('visibilitychange'",
         ):
             self.assertIn(token, self.app)
+        self.assertNotIn('class="sd-basket"', self.app)
+        self.assertNotIn('class="sd-veil"', self.app)
+        # Branch B card_kit.py multi-card contract
+        st_multi = card_kit.build_single_card_state('recommendations', {'items': []})
+        self.assertEqual(st_multi['cardMode'], 'multi')
+        shell_multi = card_kit.build_single_card_shell(st_multi, title='筛电推荐')
+        self.assertIn('sd-multi-card', shell_multi)
+        sc = card_kit.standalone_commerce_state('logistics', title='物流', raw_data={'order_sn': 'O123'})
+        self.assertEqual(sc['raw_data']['order_sn'], 'O123')
         for css_tok in (
             'grid-template-columns:minmax(0,50%) minmax(0,50%)',
             '.fold-text .cut',

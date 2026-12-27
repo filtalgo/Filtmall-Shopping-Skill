@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""WorkBuddy single-card local daemon (127.0.0.1 only, SSE + Poll + Direct MCP API).
+"""WorkBuddy multi-card shared local daemon (127.0.0.1 only, SSE ready + Direct MCP API).
 
 Run as a host background task:
     python scripts/live.py --conversation <conversation_id> [--user-key <user_key>]
 
 Endpoints under http://127.0.0.1:<port>/<key>/:
   - GET  /<key>/ping           Daemon health & auth status
-  - GET  /<key>/state?since=N  Latest single-card state snapshot (poll fallback)
-  - GET  /<key>/events?since=N Server-Sent Events stream (<= 4 clients, 20s heartbeat)
-  - POST /<key>/internal/push  Reload live/<conv_hash>.state.json & broadcast SSE
-  - POST /<key>/api/<action>   Direct MCP ShopActions dispatch (plus async study_candidate)
+  - GET  /<key>/state?since=N  Latest state snapshot (diagnostic / poll fallback)
+  - GET  /<key>/events?since=N Server-Sent Events stream (<= 4 clients, event: ready + 20s heartbeat)
+  - POST /<key>/internal/push  Reload live/<conv_hash>.state.json & broadcast SSE (legacy compat)
+  - POST /<key>/api/<action>   Direct MCP ShopActions dispatch (plus inline study_candidate)
   - OPTIONS /<key>/*           Strict CORS preflight (no wildcard '*')
 """
 from __future__ import annotations
@@ -428,6 +428,10 @@ class Desk:
         return {'ok': True, 'clients': clients, 'rev': rev}
 
     def _start_study_candidate(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Run outside-candidate analysis inline and return data.state directly (no cross-card SSE overwrite)."""
+        import outside
+        import service
+
         number = str(body.get('no') or '').strip()
         title = _clean_title(body.get('title'))
         if number and not re.fullmatch(r'[1-6]', number):
@@ -449,60 +453,89 @@ class Desk:
             'open': '打开商品页' if str(body.get('url') or '').strip().startswith('https://') else '',
             'code': str(body.get('code') or '').strip()[:80],
         }
+        tmp_out = Path(self.out_dir) / job_id
         with self.lock:
             self._busy_jobs[job_id] = {'job_id': job_id, 'action': 'study_candidate', 'started_at': time.time()}
-
-        def worker() -> None:
-            import outside
-            import service
-            tmp_out = Path(self.out_dir) / job_id
-            try:
-                saved = service.load_offers(self.client, self.conversation)
-                picked = outside.picked((saved or {}).get('offers'), '就看第 %s 个：%s' % (number, title)) if number else None
-                text = outside.ask_about(picked or candidate, (saved or {}).get('question') or '')
-                out = service.handle(
-                    self.client,
-                    {
-                        'op': 'send',
-                        'conversation': self.conversation,
-                        'text': text,
-                        'host': 'workbuddy',
-                        '_from_live': True,
+        try:
+            saved = service.load_offers(self.client, self.conversation)
+            picked = outside.picked((saved or {}).get('offers'), '就看第 %s 个：%s' % (number, title)) if number else None
+            text = outside.ask_about(picked or candidate, (saved or {}).get('question') or '')
+            out = service.handle(
+                self.client,
+                {
+                    'op': 'send',
+                    'conversation': self.conversation,
+                    'text': text,
+                    'host': 'workbuddy',
+                    '_from_live': True,
+                },
+                'html',
+                str(tmp_out),
+            )
+            prev = self._reload_state()
+            next_state = out.get('_single_card_state')
+            if isinstance(next_state, dict):
+                merged = dict(next_state)
+                if not merged.get('liveBase') and prev.get('liveBase'):
+                    merged['liveBase'] = prev['liveBase']
+                merged['cardMode'] = 'multi'
+                clean_state = card_kit.sanitize_state_value(merged)
+                return {
+                    'ok': True,
+                    'action': 'study_candidate',
+                    'data': {
+                        'accepted': True,
+                        'job_id': job_id,
+                        'state': clean_state,
                     },
-                    'html',
-                    str(tmp_out),
-                )
-                prev = self._reload_state()
-                next_state = out.get('_single_card_state')
-                if isinstance(next_state, dict):
-                    merged = dict(next_state)
-                    if not merged.get('liveBase') and prev.get('liveBase'):
-                        merged['liveBase'] = prev['liveBase']
-                    written = write_state(self.state_dir, self.conversation, merged)
-                    with self.lock:
-                        self._latest_state = written
-                    self.broadcast_state(written)
-                elif out.get('authorization_url'):
-                    merged = dict(prev)
-                    merged['a2aAuthUrl'] = str(out['authorization_url'])
-                    written = write_state(self.state_dir, self.conversation, merged)
-                    with self.lock:
-                        self._latest_state = written
-                    self.broadcast_state(written)
-            except Exception as exc:
-                print('live study_candidate: %s' % type(exc).__name__, file=sys.stderr)
-            finally:
-                shutil.rmtree(tmp_out, ignore_errors=True)
-                with self.lock:
-                    self._busy_jobs.pop(job_id, None)
-
-        threading.Thread(target=worker, daemon=True).start()
-        return {
-            'ok': True,
-            'action': 'study_candidate',
-            'data': {'accepted': True, 'job_id': job_id},
-            'mcp_signed': bool(self.mcp_status().get('signed')),
-        }
+                    'mcp_signed': bool(self.mcp_status().get('signed')),
+                }
+            if out.get('authorization_url'):
+                return {
+                    'ok': True,
+                    'action': 'study_candidate',
+                    'data': {
+                        'accepted': True,
+                        'job_id': job_id,
+                        'a2a_auth_url': str(out['authorization_url']),
+                    },
+                    'auth_required': True,
+                    'mcp_signed': bool(self.mcp_status().get('signed')),
+                }
+            return {
+                'ok': False,
+                'action': 'study_candidate',
+                'code': 'STUDY_EMPTY',
+                'message': str(out.get('message') or '暂未生成商品分析，请稍后重试'),
+                'retryable': True,
+                'auth_required': False,
+                'mcp_signed': bool(self.mcp_status().get('signed')),
+            }
+        except service.ClientError as exc:
+            return {
+                'ok': False,
+                'action': 'study_candidate',
+                'code': exc.code,
+                'message': str(exc),
+                'retryable': True,
+                'auth_required': False,
+                'mcp_signed': bool(self.mcp_status().get('signed')),
+            }
+        except Exception as exc:
+            print('live study_candidate: %s' % type(exc).__name__, file=sys.stderr)
+            return {
+                'ok': False,
+                'action': 'study_candidate',
+                'code': 'STUDY_FAILED',
+                'message': '站外深度分析暂时失败，请稍后重试',
+                'retryable': True,
+                'auth_required': False,
+                'mcp_signed': bool(self.mcp_status().get('signed')),
+            }
+        finally:
+            shutil.rmtree(tmp_out, ignore_errors=True)
+            with self.lock:
+                self._busy_jobs.pop(job_id, None)
 
     def dispatch_action(self, action: str, body: dict[str, Any]) -> dict[str, Any]:
         canonical = str(action or '').strip().replace('-', '_')
