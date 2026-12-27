@@ -892,7 +892,8 @@ a2aAuthUrl: safeHttps(boot.a2aAuthUrl || boot.a2a_auth_url || ''),
 a2aDismissed: false,
 memberTail: String(boot.memberTail || boot.member_tail || ''),
 chatSummary: String(boot.chatSummary || boot.chat_summary || ''),
-online: Boolean(boot.liveBase || boot.live_base),
+online: false,
+connecting: Boolean(boot.liveBase || boot.live_base),
 history: [],
 historyIdx: -1,
 historyOpen: false,
@@ -902,6 +903,8 @@ studyFolds: { whole: false, sources: false },
 activeCite: 0,
 detail: {
 open: false,
+closing: false,
+sourceEl: null,
 item: null,
 spu: null,
 sku: null,
@@ -1063,9 +1066,10 @@ throw err;
 return await res.json();
 } catch (err) {
 if (err && (err.name === 'TypeError' || err.name === 'AbortError')) {
-if (err.name === 'TypeError') {
+if (err.name === 'TypeError' && !state.connecting) {
 state.online = false;
 renderChrome();
+schedulePingRetry(5000);
 }
 err.network = true;
 }
@@ -1089,6 +1093,72 @@ return res.data !== undefined ? res.data : res;
 let es = null;
 let sseErrors = 0;
 let pollTimer = null;
+let pingRetryTimer = null;
+let pingAttempts = 0;
+function markOnline(p) {
+const wasOnline = state.online;
+state.online = true;
+state.connecting = false;
+clearTimeout(pingRetryTimer);
+pingRetryTimer = null;
+if (p && typeof p === 'object') {
+const mcp = p.mcp_signed ?? p.mcpSigned;
+const a2a = p.a2a_signed ?? p.a2aSigned;
+if (typeof mcp === 'boolean') state.mcpSigned = mcp;
+if (typeof a2a === 'boolean') {
+state.a2aSigned = a2a;
+if (a2a) state.a2aAuthUrl = '';
+}
+const tail = p.member_tail ?? p.memberTail;
+if (tail) state.memberTail = String(tail);
+}
+renderChrome();
+if (!wasOnline) {
+if (state.mcpSigned) refreshCartQuiet();
+if (state.detail.open && !state.detail.spu && !state.detail.sku) {
+const it = state.detail.item || {};
+const gId = String(it.goods_id || it.goodsId || '');
+const sId = String(state.detail.selectedSkuId || it.sku_id || it.skuId || '');
+if (gId || sId) loadDetailData(gId, sId);
+}
+}
+}
+function schedulePingRetry(delay) {
+clearTimeout(pingRetryTimer);
+if (!state.liveBase || state.online) return;
+pingRetryTimer = setTimeout(tryPing, delay);
+}
+async function tryPing() {
+if (!state.liveBase || state.online) return;
+pingAttempts += 1;
+try {
+const p = await rawFetch('ping', undefined, 2000);
+markOnline(p);
+if (p && Number(p.rev || 0) > state.rev) {
+rawFetch(`state?since=${state.rev}`, undefined, 5000).then((r) => { if (r && r.changed) applyIncomingState(r); }).catch(() => {});
+}
+} catch {
+if (pingAttempts < 12) {
+schedulePingRetry(800);
+} else {
+state.connecting = false;
+state.online = false;
+renderChrome();
+schedulePingRetry(5000);
+}
+}
+}
+async function probeOnline(timeoutMs = 1200) {
+if (state.online) return true;
+if (!state.liveBase) return false;
+try {
+const p = await rawFetch('ping', undefined, timeoutMs);
+markOnline(p);
+return true;
+} catch {
+return false;
+}
+}
 function applyIncomingState(data) {
 if (!data || typeof data !== 'object') return;
 const mcp = data.mcp_signed ?? data.mcpSigned;
@@ -1135,7 +1205,7 @@ if (!state.liveBase) return;
 const tick = async () => {
 try {
 const res = await rawFetch(`state?since=${state.rev}`, undefined, 5000);
-if (!state.online) { state.online = true; renderChrome(); }
+if (!state.online) markOnline(res);
 if (res && res.changed) applyIncomingState(res);
 } catch {
 if (state.online) { state.online = false; renderChrome(); }
@@ -1145,29 +1215,45 @@ pollTimer = setTimeout(tick, document.hidden ? 10000 : 2000);
 pollTimer = setTimeout(tick, 1200);
 }
 function connectLive() {
-if (!state.liveBase) { state.online = false; renderChrome(); return; }
-rawFetch('ping', undefined, 4000).then((p) => {
-state.online = true;
-if (typeof p.mcp_signed === 'boolean') state.mcpSigned = p.mcp_signed;
-if (typeof p.a2a_signed === 'boolean') state.a2aSigned = p.a2a_signed;
-if (p.member_tail) state.memberTail = p.member_tail;
+if (es) { try { es.close(); } catch {} es = null; }
+clearTimeout(pollTimer);
+clearTimeout(pingRetryTimer);
+if (!state.liveBase) { state.online = false; state.connecting = false; renderChrome(); return; }
+state.connecting = !state.online;
+pingAttempts = 0;
+sseErrors = 0;
 renderChrome();
-if (state.mcpSigned) refreshCartQuiet();
-}).catch(() => {
-state.online = false;
-renderChrome();
-});
+tryPing();
 if (typeof EventSource !== 'function') { startPoll(); return; }
 try {
 es = new EventSource(`${state.liveBase}events?since=${state.rev}`);
+es.onopen = () => {
+sseErrors = 0;
+markOnline(null);
+rawFetch('ping', undefined, 2500).then((p) => {
+markOnline(p);
+if (p && Number(p.rev || 0) > state.rev) {
+rawFetch(`state?since=${state.rev}`, undefined, 5000).then((r) => { if (r && r.changed) applyIncomingState(r); }).catch(() => {});
+}
+}).catch(() => {});
+};
+es.addEventListener('ready', (ev) => {
+sseErrors = 0;
+let p = null;
+try { p = JSON.parse(ev.data); } catch {}
+markOnline(p);
+if (p && Number(p.rev || 0) > state.rev) {
+rawFetch(`state?since=${state.rev}`, undefined, 5000).then((r) => { if (r && r.changed) applyIncomingState(r); }).catch(() => {});
+}
+});
 es.addEventListener('state', (ev) => {
 sseErrors = 0;
-if (!state.online) { state.online = true; renderChrome(); }
+if (!state.online) markOnline(null);
 try { applyIncomingState(JSON.parse(ev.data)); } catch {}
 });
 es.onmessage = (ev) => {
 sseErrors = 0;
-if (!state.online) { state.online = true; renderChrome(); }
+if (!state.online) markOnline(null);
 try { applyIncomingState(JSON.parse(ev.data)); } catch {}
 };
 es.onerror = () => {
@@ -1238,7 +1324,7 @@ chromeEl.innerHTML = `
 <div class="sd-brand">
 ${viewingOld ? `<button type="button" class="sd-back-btn" data-chrome="latest" aria-label="回到最新">${IC.back}</button>` : sieveSvg('static')}
 <h1>${esc(snap.title)}</h1>
-${!state.online ? '<span class="sd-offline-pill" role="status">本地服务已断开</span>' : ''}
+${state.online ? '' : (state.connecting ? '<span class="sd-conn-pill" role="status">连接中…</span>' : '<button type="button" class="sd-offline-pill" data-chrome="reconnect" role="status">本地服务已断开 · 重连</button>')}
 </div>
 <div class="sd-chrome-right">
 ${state.history.length > 1 ? `
@@ -1264,6 +1350,93 @@ return `<button type="button" data-copy-prompt="${esc(line)}"><b>${esc(line)}</b
 }).join('');
 return `<section class="sd-welcome">${sieveSvg('static')}<h2>${esc(p.title || '筛电购物助手')}</h2><p>${esc(p.intro || '按你的要求筛商品、核对成分参数、比价，也可以直接在卡片里选规格、加购、结算和查单。')}</p>${tries ? `<div class="tries">${tries}</div>` : ''}</section>`;
 }
+function formatAvailability(raw) {
+const s = String(raw || '').trim();
+const lo = s.toLowerCase();
+if (!s || ['in_stock', 'available', '有货', '现货', '有库存'].includes(lo)) return '';
+if (lo === 'low_stock' || lo === 'limited' || lo === 'scarce') return '库存紧张';
+if (lo === 'out_of_stock' || lo === 'sold_out' || lo === 'unavailable') return '暂时无货';
+if (lo === 'off_shelf') return '已下架';
+return s;
+}
+function shortPeekingTag(item) {
+const goods = Array.isArray(item.good) ? item.good : (Array.isArray(item.hit_tags) ? item.hit_tags : []);
+for (const cand of [item.tag, item.who, ...goods]) {
+const t = String(cand || '').trim();
+if (t && t.length <= 8) return t;
+}
+for (const cand of [...goods, item.who]) {
+const raw = String(cand || '').trim();
+if (!raw) continue;
+const segs = raw.split(/[、，,；;·\s]+/).map((s) => s.trim()).filter(Boolean);
+const short = segs.find((s) => s.length > 1 && s.length <= 8);
+if (short) return short;
+return raw.slice(0, 6);
+}
+return '';
+}
+const FOLD_LONG = 96;
+const foldText = (text) => {
+const s = String(text || '').trim();
+return s.length > FOLD_LONG ? `<details class="fold-text"><summary><span class="cut">${esc(s)}</span><u>展开</u></summary></details>` : esc(s);
+};
+let deckAnims = [];
+const FLIP_PROPS = ['left', 'top', 'width', 'height', 'marginLeft', 'marginTop', 'opacity'];
+function syncDeckDom(wrap, deck, panes) {
+deck.classList.toggle('open', state.deckSpread);
+panes.forEach((pane, idx) => {
+const active = idx === state.deckActive;
+const left = idx < state.deckActive;
+const k = (state.deckSpread || active) ? 1 : 0;
+pane.classList.toggle('on', active);
+pane.classList.toggle('left', left);
+pane.style.setProperty('--k', String(k));
+pane.style.zIndex = String(10 - Math.abs(idx - state.deckActive));
+const pick = pane.querySelector('.pick');
+const grow = pane.querySelector('.grow');
+if (pick) pick.hidden = active || state.deckSpread;
+if (grow) grow.hidden = !active && !state.deckSpread;
+});
+const spreadBtn = wrap.querySelector('[data-deck="toggle-spread"]');
+if (spreadBtn) {
+spreadBtn.setAttribute('aria-pressed', String(state.deckSpread));
+spreadBtn.innerHTML = `${state.deckSpread ? IC.deck : IC.grid}<span>${state.deckSpread ? '叠起来' : '并排看'}</span>`;
+}
+}
+function morphDeck(change) {
+const wrap = document.getElementById('sd-deckwrap');
+const deck = wrap && wrap.querySelector('.deck');
+if (!wrap || !deck) { change(); renderStage(); return; }
+const panes = [...deck.querySelectorAll('.pane')];
+const nodes = [deck, ...panes, ...panes.flatMap((p) => [p.querySelector('.photo'), p.querySelector('.body')].filter(Boolean))];
+const look = (el) => { const c = getComputedStyle(el); const o = {}; FLIP_PROPS.forEach((k) => { o[k] = c[k]; }); return o; };
+const before = nodes.map(look);
+deckAnims.forEach((a) => { try { a.cancel(); } catch {} });
+deckAnims = [];
+wrap.classList.add('moving');
+change();
+syncDeckDom(wrap, deck, panes);
+const after = nodes.map(look);
+if (REDUCED()) { wrap.classList.remove('moving'); return; }
+deckAnims = nodes.map((node, i) => {
+if (typeof node.animate !== 'function') return { finished: Promise.resolve() };
+const from = {};
+const to = {};
+let any = false;
+FLIP_PROPS.forEach((k) => {
+if (before[i][k] === after[i][k] || before[i][k] === 'auto' || after[i][k] === 'auto') return;
+from[k] = before[i][k];
+to[k] = after[i][k];
+any = true;
+});
+if (!any) return { finished: Promise.resolve() };
+return node.animate([from, to], { duration: 360, easing: 'cubic-bezier(.3,.9,.25,1)' });
+});
+const mine = deckAnims;
+Promise.allSettled(mine.map((a) => a.finished)).then(() => {
+if (mine === deckAnims) wrap.classList.remove('moving');
+});
+}
 function renderDeckPane(item, idx, total) {
 const active = idx === state.deckActive;
 const left = idx < state.deckActive;
@@ -1284,14 +1457,15 @@ const cartRow = (state.sheet.cart || []).find((c) => String(c.skuId) === String(
 const buyLabel = item.sold ? '暂时没货' : (cartRow ? `已在购物车 (${cartRow.quantity})` : (kindsCount > 1 || !hasSku ? '选规格' : '加入购物车'));
 const buyAction = item.sold ? '' : (cartRow ? 'open-cart' : (kindsCount > 1 || !hasSku ? 'expand' : 'quick-add'));
 const photoHtml = imgTag(item.image || item.thumbnail, 'hero', item.title) || '<div class="photo-empty">暂无图片</div>';
-const tagShort = item.tag || item.who || (item.good && item.good[0]) || '';
+const tagShort = shortPeekingTag(item);
+const availText = formatAvailability(item.availability);
 return `<article class="pane${active ? ' on' : ''}${left ? ' left' : ''}" style="--i:${idx};--k:${k};z-index:${10 - Math.abs(idx - state.deckActive)}" data-pane-idx="${idx}">
 <div class="roll">
 <div class="photo" data-deck="expand" data-idx="${idx}"><div class="film">${photoHtml}</div></div>
 <div class="body">
 <div class="words">
 <h3 data-deck="expand" data-idx="${idx}">${esc(item.title || item.name || '商品')}</h3>
-<p class="price">${esc(price)}${item.unit_price ? `<small>${esc(item.unit_price)}</small>` : ''}${item.origin_price ? `<small><s>${esc(yuanText(item.origin_price))}</s></small>` : ''}${item.availability ? `<small class="gone">${esc(item.availability)}</small>` : ''}</p>
+<p class="price">${esc(price)}${item.unit_price ? `<small>${esc(item.unit_price)}</small>` : ''}${item.origin_price ? `<small><s>${esc(yuanText(item.origin_price))}</s></small>` : ''}${availText ? `<small class="gone">${esc(availText)}</small>` : ''}</p>
 <p class="save">${save ? `<b>预计可省 ${esc(save.diff)}</b>${esc(save.platform)}同款 ${esc(save.compText)}` : ''}</p>
 <p class="kinds">${esc(specLine)}</p>
 <div class="know">${badKnows.map((x) => `<p class="${x.bad ? 'bad' : ''}">${esc(x.brief)}</p>`).join('')}</div>
@@ -1434,15 +1608,19 @@ return `<li data-no="${no}" class="${state.activeCite === no ? 'on' : ''}"><i>${
 </section>`;
 }
 function renderStandaloneCommerce(p) {
+const isCart = p.kind === 'cart';
 const summary = p.summary || '请点击右上角「购物车」或「订单·我的」直接操作，或登录后查看最新状态。';
 const items = Array.isArray(p.items) ? p.items : [];
 const link = safeHttps(p.url);
 return `<section class="standalone-box">
-<h2 style="font-size:18px;font-weight:600;margin-bottom:8px">${esc(p.title || '购物服务')}</h2>
+<h2 style="font-size:18px;font-weight:600;margin-bottom:8px">${esc(p.title || (isCart ? '购物车' : '购物服务'))}</h2>
 <p style="font-size:14px;color:var(--soft);margin-bottom:14px">${esc(summary)}</p>
-${items.length ? `<ul class="bought">${items.map((it) => `<li>${imgTag(it.image || it.thumbnail, '', it.title) || '<i class="thumb-ph"></i>'}<p>${esc(it.title)}${it.spec ? `<small class="line-spec">${esc(it.spec)}</small>` : ''}</p><b>${esc(yuanText(it.price))}${it.quantity > 1 ? `<small>× ${it.quantity}</small>` : ''}</b></li>`).join('')}</ul>` : ''}
+${items.length ? `<ul class="bought">${items.map((it) => {
+const tag = typeof it.checked === 'boolean' ? `<small style="color:${it.checked ? 'var(--hot-ink)' : 'var(--soft)'};margin-right:6px">${it.checked ? '已选' : '未选'}</small>` : '';
+return `<li>${imgTag(it.image || it.thumbnail, '', it.title) || '<i class="thumb-ph"></i>'}<p>${tag}${esc(it.title)}${it.spec ? `<small class="line-spec">${esc(it.spec)}</small>` : ''}</p><b>${esc(yuanText(it.price))}${it.quantity > 1 ? `<small>× ${it.quantity}</small>` : ''}</b></li>`;
+}).join('')}</ul>` : ''}
 <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:14px">
-<button type="button" class="sd-pill-btn hot" data-chrome="cart">打开购物车</button>
+<button type="button" class="sd-pill-btn hot" data-chrome="cart">${isCart ? '在购物车里管理' : '打开购物车'}</button>
 <button type="button" class="sd-pill-btn" data-chrome="bought">查看订单</button>
 ${link ? `<a class="sd-pill-btn" href="${esc(link)}" target="_blank" rel="noopener noreferrer">在筛电打开 ↗</a>` : ''}
 </div>
@@ -1490,6 +1668,68 @@ fetchSku(s.skuId, goodsId, false).catch(() => {});
 }
 });
 }
+const PARAM_NAMES = {
+'箱包外部尺寸': '尺寸', '箱包外部材质': '面料', '容纳电脑尺寸': '电脑', '内部结构': '里面有', '颜色分类': '颜色', '闭合方式': '开口',
+'是否有水壶预留仓': '水壶', '自重': '重量', '防水程度': '防水', '配料表': '配料', '营养成分表': '每 100 克', '保质期（月）': '保质期',
+'生产企业名称': '生产商', '生产许可证编号': '生产许可', '产品标准号': '执行标准', '食品工艺': '做法', '食用方法': '吃法', '储存方法': '存放',
+'备案/批准文号/注册证号': '备案', '使用方法': '用法', '产品形态': '质地', '鞋垫材质': '鞋垫', '鞋面内里材质': '内里', '鞋制作工艺': '做工', '鞋头款式': '鞋头',
+};
+const PARAM_ORDER = ['功效', '适合肤质', '尺寸', '重量', '电脑', '容量', '面料', '鞋面材质', '鞋底材质', '鞋跟高度', '配料', '每 100 克', '成分', '其余', '使用部位', '面膜类型', '净含量', '保质期', '生产日期', '吃法', '用法', '存放', '备案'];
+const PARAM_MAKER = ['生产商', '生产许可', '产地'];
+const PARAM_SKIP = new Set(['吊牌价（元）', '有无夹层', '是否为有机食品', '箱包外袋种类', '包装类型', '适用场景', '货号', '商品条形码', '产品标准号', '产品执行的标准编号', '注册人/备案人的名称', '注册人/备案人的地址', '生产企业地址', '规格类型', '是否临期', '是否为特殊用途化妆品', '使用注意事项']);
+function parseRawParam(p) {
+if (Array.isArray(p)) return [String(p[0] || '').trim(), String(p[1] || '').trim()];
+if (p && typeof p === 'object') {
+const k = String(p.label || p.name || '').trim();
+const v = Array.isArray(p.values) ? p.values.join('、') : String(p.value || p.text || '').trim();
+return [k, v];
+}
+const s = String(p || '').trim();
+if (!s) return ['', ''];
+const m = s.match(/^([^\s:：]{1,16})[\s:：]+(.+)$/);
+return m ? [m[1].trim(), m[2].trim()] : ['', s];
+}
+function cleanParamVal(rawKey, rawVal) {
+let v = String(rawVal || '').trim();
+if (rawKey === '保质期（月）' && /^\d+$/.test(v)) return `${v} 个月`;
+if (rawKey === '自重') return v.replace(/^([\d.]+)\s*g$/i, '$1 克');
+if (rawKey === '箱包外部尺寸' && /^[\d.]+(\*[\d.]+)+$/.test(v)) return `${v.replace(/\*/g, ' × ')} 厘米`;
+return v.replace(/^配料[：:]/, '').replace(/^\[|\]$/g, '').replace(/"/g, '').replace(/,(?!\d-)/g, '、');
+}
+function normalizeDetailParams(rawList, rec) {
+const seen = new Map();
+const maker = [];
+for (const entry of (Array.isArray(rawList) ? rawList : [])) {
+const [rawK, rawV] = parseRawParam(entry);
+if (!rawV || (rawK && PARAM_SKIP.has(rawK))) continue;
+const k = PARAM_NAMES[rawK] || rawK || '说明';
+const v = cleanParamVal(rawK, rawV);
+if (!v) continue;
+if (PARAM_MAKER.includes(k)) {
+maker.push([k, v]);
+} else if (!seen.has(k)) {
+seen.set(k, v);
+}
+}
+const orderOf = (name) => {
+const i = PARAM_ORDER.indexOf(name);
+return i >= 0 ? i : PARAM_ORDER.indexOf('其余');
+};
+const main = [...seen.entries()].sort(([a], [b]) => orderOf(a) - orderOf(b));
+const recNo = String(rec?.record_no || rec?.number || rec?.no || '').trim();
+const recUrl = safeHttps(rec?.url || rec?.public_url || (Array.isArray(rec?.items) ? (rec.items.find((x) => x && (x.public_url || x.url))?.public_url || rec.items.find((x) => x && (x.public_url || x.url))?.url || '') : ''));
+const recCode = String(rec?.record_no_origin || rec?.origin || '').trim();
+const recOrigin = recCode === 'EVIDENCE' ? '官方核验' : (recCode === 'MERCHANT' ? '商家申报' : String(rec?.origin_label || ''));
+const recIdx = main.findIndex(([k]) => k === '备案' || k === '备案/许可');
+if (recNo || recUrl) {
+const val = recNo || (recIdx >= 0 ? main[recIdx][1] : '药监局备案信息');
+const row = ['备案', val, recUrl, recUrl ? '去药监局核对' : '', recOrigin];
+if (recIdx >= 0) main[recIdx] = row;
+else main.push(row);
+}
+maker.sort(([a], [b]) => PARAM_MAKER.indexOf(a) - PARAM_MAKER.indexOf(b));
+return { main, maker: maker.map(([, v]) => v) };
+}
 function openDetail(item, sourceEl) {
 if (!item || state.detail.open) return; // shared deepDetail mutex lock!
 const goodsId = String(item.goods_id || item.goodsId || '');
@@ -1497,35 +1737,44 @@ const skuId = String(item.sku_id || item.skuId || '');
 const srcRect = sourceEl ? sourceEl.getBoundingClientRect() : null;
 state.detail = {
 open: true,
+closing: false,
+sourceEl: sourceEl || null,
 item: { ...item },
 spu: null,
 sku: null,
 selectedSkuId: skuId,
 initialSkuId: skuId,
 galleryIdx: 0,
-loading: Boolean(state.online && (goodsId || skuId)),
+loading: Boolean((state.online || state.liveBase) && (goodsId || skuId)),
 error: '',
 serviceFallbackUrl: '',
 };
-const show = () => {
 renderDetail();
 const box = detailHostEl.querySelector('.sd-detail-shell');
-if (box && srcRect && !REDUCED() && typeof box.animate === 'function') {
+const scrim = detailHostEl.querySelector('.scrim');
+if (box && !REDUCED() && typeof box.animate === 'function') {
+if (scrim && typeof scrim.animate === 'function') scrim.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 280, easing: 'ease-out' });
+if (srcRect) {
 const end = box.getBoundingClientRect();
 const dx = srcRect.left - end.left;
 const dy = srcRect.top - end.top;
 const sx = Math.max(0.25, srcRect.width / Math.max(1, end.width));
 const sy = Math.max(0.25, srcRect.height / Math.max(1, end.height));
 box.animate(
-[{ transformOrigin: 'top left', transform: `translate(${dx}px,${dy}px) scale(${sx},${sy})`, opacity: 0.7 }, { transformOrigin: 'top left', transform: 'none', opacity: 1 }],
-{ duration: 320, easing: 'cubic-bezier(.2,.85,.25,1)' }
+[{ transformOrigin: 'top left', transform: `translate(${dx}px,${dy}px) scale(${sx},${sy})`, opacity: 0.72 }, { transformOrigin: 'top left', transform: 'none', opacity: 1 }],
+{ duration: 360, easing: 'cubic-bezier(.3,.9,.25,1)' }
 );
 }
-};
-if (document.startViewTransition && !REDUCED()) {
-try { document.startViewTransition(show); } catch { show(); }
-} else show();
-if (state.online && (goodsId || skuId)) loadDetailData(goodsId, skuId);
+}
+if (goodsId || skuId) {
+if (state.online) loadDetailData(goodsId, skuId);
+else if (state.liveBase) {
+probeOnline(1200).then((ok) => {
+if (ok && state.detail.open && !state.detail.spu && !state.detail.sku) loadDetailData(goodsId, skuId);
+else if (!ok && state.detail.open) { state.detail.loading = false; renderDetail(); }
+});
+}
+}
 }
 async function loadDetailData(goodsId, skuId) {
 const mySku = String(skuId || '');
@@ -1554,13 +1803,39 @@ renderDetail();
 }
 }
 function closeDetail() {
-if (!state.detail.open) return;
+if (!state.detail.open || state.detail.closing) return;
+const box = detailHostEl.querySelector('.sd-detail-shell');
+const scrim = detailHostEl.querySelector('.scrim');
+const finish = () => {
 state.detail.open = false;
+state.detail.closing = false;
+state.detail.sourceEl = null;
 detailHostEl.innerHTML = '';
+};
+if (!box || REDUCED() || typeof box.animate !== 'function') { finish(); return; }
+state.detail.closing = true;
+const srcEl = state.detail.sourceEl;
+const srcRect = srcEl && srcEl.isConnected ? srcEl.getBoundingClientRect() : null;
+const end = box.getBoundingClientRect();
+const anims = [];
+if (scrim && typeof scrim.animate === 'function') anims.push(scrim.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 240, easing: 'ease-in', fill: 'forwards' }).finished);
+if (srcRect && srcRect.width > 10 && srcRect.height > 10) {
+const dx = srcRect.left - end.left;
+const dy = srcRect.top - end.top;
+const sx = Math.max(0.25, srcRect.width / Math.max(1, end.width));
+const sy = Math.max(0.25, srcRect.height / Math.max(1, end.height));
+anims.push(box.animate(
+[{ transformOrigin: 'top left', transform: 'none', opacity: 1 }, { transformOrigin: 'top left', transform: `translate(${dx}px,${dy}px) scale(${sx},${sy})`, opacity: 0.25 }],
+{ duration: 280, easing: 'cubic-bezier(.3,.9,.25,1)', fill: 'forwards' }
+).finished);
+} else {
+anims.push(box.animate([{ transform: 'none', opacity: 1 }, { transform: 'scale(.95)', opacity: 0 }], { duration: 220, easing: 'ease-in', fill: 'forwards' }).finished);
+}
+Promise.allSettled(anims).then(finish);
 }
 function renderDetail() {
 if (!state.detail.open) { detailHostEl.innerHTML = ''; return; }
-const { item, spu, sku, selectedSkuId, initialSkuId, galleryIdx, loading, error } = state.detail;
+const { item, spu, sku, selectedSkuId, initialSkuId, loading, error } = state.detail;
 const specs = normalizeSpecs(spu?.skus || item.specs || []);
 const activeSpec = specs.find((s) => s.skuId === String(selectedSkuId)) || specs[0] || null;
 const currentPrice = activeSpec?.price || yuanText(sku?.price ?? item.price) || '待核价';
@@ -1572,8 +1847,7 @@ const gallery = [
 ...(Array.isArray(sku?.gallery_images) ? sku.gallery_images : []),
 ...(item.image || item.thumbnail ? [item.image || item.thumbnail] : []),
 ].map(photoOf).filter((u, i, arr) => u && arr.indexOf(u) === i);
-const mainImg = gallery[Math.min(galleryIdx, Math.max(0, gallery.length - 1))] || '';
-const detailImages = (Array.isArray(spu?.detail_images) ? spu.detail_images : (Array.isArray(sku?.detail_images) ? sku.detail_images : [])).map(photoOf).filter(Boolean);
+const detailImages = (Array.isArray(spu?.detail_images) ? spu.detail_images : (Array.isArray(sku?.detail_images) ? sku.detail_images : [])).map(photoOf).filter((u, i, arr) => u && arr.indexOf(u) === i && !gallery.includes(u));
 let pickerHtml = '';
 if (specs.length > 1 && activeSpec && activeSpec.values.length) {
 const dimNames = activeSpec.values.map(([k]) => k);
@@ -1581,7 +1855,7 @@ pickerHtml = `<div class="picker">${dimNames.map((dimName, rowIdx) => {
 const vals = [...new Set(specs.map((o) => o.values[rowIdx] && o.values[rowIdx][1]).filter(Boolean))];
 if (vals.length < 2 && dimNames.length > 1) return '';
 const lbl = /默认|规格/.test(dimName) || !dimName ? '规格' : dimName;
-return `<div class="specs" role="radiogroup" aria-label="${esc(lbl)}"><em>${esc(lbl)}</em><span>${vals.map((val) => {
+return `<div class="specs" role="radiogroup" aria-label="${esc(lbl)}">${dimNames.length > 1 ? `<em>${esc(lbl)}</em>` : ''}<span>${vals.map((val) => {
 const hit = pickSpecTarget(specs, activeSpec, rowIdx, val);
 const checked = activeSpec.values[rowIdx] && activeSpec.values[rowIdx][1] === val;
 return `<button type="button" role="radio" data-det-sku="${esc(hit.skuId)}" aria-checked="${checked}"${hit.stock === 0 ? ' disabled title="暂时没货"' : ''}>${esc(val)}</button>`;
@@ -1593,6 +1867,12 @@ const variantNote = (initialSkuId && selectedSkuId && String(selectedSkuId) !== 
 : '';
 const knows = knowListOf(item, spu, sku);
 const knowHtml = knows.length ? `<div class="know">${knows.map((k) => `<p class="${k.bad ? 'bad' : ''}">${esc(k.full)}</p>`).join('')}</div>` : '';
+const fullCaveats = item.caveat ? String(item.caveat).split(/[；;\n]+/).map((s) => s.trim()).filter(Boolean) : (item.but || []);
+const detFactsHtml = [
+...(item.good || item.hit_tags || []).map((t) => `<li class="yes">${hexMark('yes')}<span>${esc(t)}</span></li>`),
+...(item.off || []).map((t) => `<li class="ask">${hexMark('ask')}<span>${esc(t)}</span></li>`),
+...fullCaveats.map((t) => `<li class="no">${hexMark('no')}<span>${esc(t)}</span></li>`),
+].join('');
 const rawSamples = sku?.comparisons || sku?.samples || sku?.price_samples || item.samples || item.price_samples || [];
 const usable = filterSamples(rawSamples, currentPrice);
 const cmpRows = usable.map((s) => {
@@ -1603,7 +1883,7 @@ const diff = (!expired && nowCents && compCents && compCents > nowCents && s.spe
 const plat = s.platform_name || s.platformName || '';
 const url = safeHttps(s.source_url || s.sourceUrl || s.url);
 const txt = `${plat}同款同规格 ${yuanOf(compCents)}${diff}${expired ? '（历史参考）' : ''}`;
-return url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(txt)} ↗</a>` : esc(txt);
+return url ? `${esc(txt)}　<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">看来源</a>` : esc(txt);
 });
 const spuBrandId = String(spu?.brand_id || sku?.brand_id || item.brand_id || '');
 const authList = Array.isArray(sku?.trust?.brand_authorizations) ? sku.trust.brand_authorizations : (Array.isArray(sku?.brand_authorizations) ? sku.brand_authorizations : []);
@@ -1617,31 +1897,34 @@ storeName,
 (sku?.license_verified || sku?.trust?.license_verified || item.trust?.license_verified) ? '营业执照已核验' : '',
 approvedBrand ? `已获「${approvedBrand}」授权` : '',
 ].filter(Boolean).join(' · ');
-const params = Array.isArray(sku?.params) ? sku.params : (Array.isArray(item.params) ? item.params : (Array.isArray(item.dimensions) ? item.dimensions.map((d) => (Array.isArray(d) ? d : ['参数', d])) : []));
-const paramRows = params.map((p) => {
-const k = Array.isArray(p) ? p[0] : (p.label || p.name || '参数');
-const rawV = Array.isArray(p) ? p[1] : (Array.isArray(p.values) ? p.values.join('、') : (p.value || p.text || ''));
-return rawV ? `<div><dt>${esc(k)}</dt><dd>${esc(rawV)}</dd></div>` : '';
-}).filter(Boolean).join('');
-const rec = sku?.regulatory_evidence || sku?.record || item.certificate || null;
-const recOriginCode = rec?.record_no_origin || rec?.origin || sku?.record_no_origin || '';
-const recOrigin = recOriginCode === 'EVIDENCE' ? '官方核验' : (recOriginCode === 'MERCHANT' ? '商家申报' : (rec?.origin_label || ''));
-const recNo = rec?.record_no || rec?.number || rec?.no || '';
+const rawParams = Array.isArray(sku?.params) && sku.params.length ? sku.params : (Array.isArray(item.params) && item.params.length ? item.params : (Array.isArray(item.dimensions) ? item.dimensions : []));
+const rec = sku?.record || sku?.regulatory_evidence || item.certificate || null;
+const { main: mainParams, maker: makerVals } = normalizeDetailParams(rawParams, rec);
+const paramRows = mainParams.map(([k, v, linkUrl, linkLabel, origin]) => {
+if (linkUrl && linkLabel) return `<div><dt>${esc(k)}</dt><dd>${esc(v)}　<a href="${esc(linkUrl)}" target="_blank" rel="noopener noreferrer">${esc(linkLabel)}</a></dd></div>`;
+if (k === '备案' && origin) return `<div><dt>${esc(k)}</dt><dd>${esc(v)}（${esc(origin)}）</dd></div>`;
+return `<div><dt>${esc(k)}</dt><dd>${foldText(v)}</dd></div>`;
+}).join('');
 const voices = sku?.voices || sku?.reviews || item.voices || null;
 let voicesHtml = '';
 if (voices) {
-const bought = Array.isArray(voices.bought) ? voices.bought : [];
+let bought = Array.isArray(voices.bought) ? voices.bought : [];
+let triedRaw = Array.isArray(voices.tried) ? voices.tried : [];
+if (!bought.length && !triedRaw.length && Array.isArray(voices.rows) && voices.rows.length) {
+bought = voices.rows.filter((r) => r && /已购|买家/.test(String(r.kind || ''))).map((r) => ({ words: r.text || r.words || '', spec: r.spec || '', day: r.date || r.day || '' }));
+triedRaw = voices.rows.filter((r) => r && !/已购|买家/.test(String(r.kind || ''))).map((r) => ({ words: r.text || r.words || '', spec: r.spec || '', day: r.date || r.day || '', uneasy: r.uneasy, other_spec: Boolean(r.other_spec ?? r.other) }));
+}
 const boughtTotal = Number(voices.bought_total ?? voices.boughtTotal ?? bought.length);
 const liked = Number(voices.liked ?? NaN);
 const likedPct = boughtTotal >= 5 && Number.isFinite(liked) ? `<small>好评率 ${Math.round((liked / boughtTotal) * 100)}%</small>` : '';
 const curSpecStr = activeSpec?.specText || item.spec || '';
 const isVoiceUneasy = (v) => (typeof v?.uneasy === 'boolean' ? v.uneasy : UNEASY_RE.test(v?.words || v?.content || ''));
-const tried = [...(Array.isArray(voices.tried) ? voices.tried : [])].sort((a, b) => Number(isVoiceUneasy(b)) - Number(isVoiceUneasy(a)));
+const tried = [...triedRaw].sort((a, b) => Number(isVoiceUneasy(b)) - Number(isVoiceUneasy(a)));
 if (bought.length) {
 voicesHtml += `<section class="voices"><h4>买家评价 ${boughtTotal} 条${likedPct}</h4>${bought.slice(0, 6).map((v) => {
 const text = v.words || v.content || '';
 const meta = [v.spec || v.sku_spec, v.day || v.published_at].filter(Boolean).join(' · ');
-return `<blockquote>${esc(text)}${meta ? `<small>${esc(meta)}</small>` : ''}</blockquote>`;
+return `<blockquote>${foldText(text)}${meta ? `<small>${esc(meta)}</small>` : ''}</blockquote>`;
 }).join('')}</section>`;
 }
 if (tried.length) {
@@ -1651,20 +1934,25 @@ const spec = v.spec || v.sku_spec || '';
 const uneasy = isVoiceUneasy(v);
 const cross = Boolean(v.other_spec || (spec && curSpecStr && !curSpecStr.includes(spec) && !spec.includes(curSpecStr)));
 const meta = [spec, v.day || v.published_at, v.benefit_disclosure].filter(Boolean).join(' · ');
-return `<blockquote>${uneasy ? '<span class="uneasy-tag">需留意体验</span>' : ''}${cross ? '<span class="cross-tag">其他规格反馈</span>' : ''}${esc(text)}${meta ? `<small>${esc(meta)}</small>` : ''}</blockquote>`;
+return `<blockquote>${uneasy ? '<span class="uneasy-tag">需留意体验</span>' : ''}${cross ? '<span class="cross-tag">其他规格反馈</span>' : ''}${foldText(text)}${meta ? `<small>${esc(meta)}</small>` : ''}</blockquote>`;
 }).join('')}</section>`;
 }
 }
+const tailRows = [
+storeMeta ? `<div><dt>店铺</dt><dd>${esc(storeMeta)}</dd></div>` : '',
+makerVals.length ? `<div><dt>生产</dt><dd>${esc(makerVals.join(' · '))}</dd></div>` : '',
+].filter(Boolean).join('');
 const mallUrl = safeHttps(sku?.url || item.url);
 const activeCartRow = (state.sheet.cart || []).find((c) => String(c.skuId) === String(selectedSkuId));
+const leftShots = gallery.length ? gallery.map((u) => imgTag(u, 'det-shot', item.title)).join('') : '<div class="photo-empty" style="min-height:240px">暂无主图</div>';
+const taleTags = detailImages.slice(0, 12).map((u) => imgTag(u, 'det-tale', '')).join('');
 detailHostEl.innerHTML = `<div class="sd-overlay" role="dialog" aria-modal="true" aria-label="${esc(item.title || '商品详情')}">
 <div class="scrim" data-det="close"></div>
 <div class="sd-detail-shell full">
-<button type="button" class="grow" data-det="close" aria-label="关闭详情" aria-expanded="true">${IC.close}</button>
+<button type="button" class="grow" data-det="close" aria-label="收起详情" aria-expanded="true">${IC.grow}</button>
 <div class="sd-detail-left">
-<div class="sd-gallery-main">${mainImg ? imgTag(mainImg, '', item.title) : '<div class="photo-empty">暂无主图</div>'}</div>
-${gallery.length > 1 ? `<div class="sd-gallery-thumbs">${gallery.map((g, i) => `<button type="button" class="${i === galleryIdx ? 'on' : ''}" data-det-img="${i}">${imgTag(g, '', '')}</button>`).join('')}</div>` : ''}
-${detailImages.length ? `<div class="sd-detail-images">${detailImages.slice(0, 12).map((u) => imgTag(u, '', '')).join('')}</div>` : ''}
+${leftShots}
+${taleTags}
 </div>
 <div class="sd-detail-right">
 <div class="sd-detail-scroll">
@@ -1673,25 +1961,24 @@ ${detailImages.length ? `<div class="sd-detail-images">${detailImages.slice(0, 1
 ${pickerHtml}
 ${variantNote ? `<p class="variant-note">${esc(variantNote)}</p>` : ''}
 ${knowHtml}
+${detFactsHtml ? `<ul class="facts">${detFactsHtml}</ul>` : ''}
 ${loading ? `<div class="fetching">${sieveSvg('spin')}<span>正在读取完整规格与评价…</span></div>` : ''}
 ${error ? `<p class="variant-note">${esc(error)}</p>` : ''}
 <div class="more">
-<dl>
-<div><dt>比价</dt><dd>${cmpRows.length ? cmpRows.join('<br>') : '暂无同款同规格的比价数据'}</dd></div>
-${paramRows}
-${recNo ? `<div><dt>备案/许可</dt><dd>${esc(recNo)}${recOrigin ? `（${esc(recOrigin)}）` : ''}</dd></div>` : ''}
-${storeMeta ? `<div><dt>店铺</dt><dd>${esc(storeMeta)}</dd></div>` : ''}
-</dl>
+${(cmpRows.length || paramRows) ? `<h4>参数</h4><dl>${cmpRows.length ? `<div><dt>比价</dt><dd>${cmpRows.join('<br>')}</dd></div>` : ''}${paramRows}</dl>` : ''}
 ${voicesHtml}
+${tailRows ? `<dl class="tail">${tailRows}</dl>` : ''}
 </div>
+${taleTags ? `<div class="sd-detail-tales-mob">${taleTags}</div>` : ''}
 ${state.detail.serviceFallbackUrl ? `<p class="service-fallback" style="margin-top:10px"><a href="${esc(state.detail.serviceFallbackUrl)}" target="_blank" rel="noopener noreferrer">点此直接打开商家客服</a></p>` : ''}
 </div>
 <div class="sd-detail-foot">
 <div class="sum"><b>${esc(currentPrice)}</b><small>${esc(activeSpec?.specText || item.spec || '')}</small></div>
 ${activeCartRow ? `<span class="count"><button type="button" data-det-qty="-1" aria-label="少一件"${state.sheet.busy ? ' disabled' : ''}>${activeCartRow.quantity > 1 ? IC.minus : IC.bin}</button><span>${activeCartRow.quantity}</span><button type="button" data-det-qty="1" aria-label="多一件"${state.sheet.busy || activeCartRow.quantity >= 99 ? ' disabled' : ''}>${IC.plus}</button></span>`
-: `<button type="button" class="sd-pill-btn hot" data-det="add"${soldOut ? ' disabled' : ''}>${soldOut ? '暂时没货' : '加入购物车'}</button>`}
-${mallUrl ? `<a class="sd-pill-btn" href="${esc(mallUrl)}" target="_blank" rel="noopener noreferrer">去商城看 ↗</a>` : ''}
-<button type="button" class="sd-pill-btn" data-det="ask-seller">问商家</button>
+: `<button type="button" class="det-buy" data-det="add"${soldOut ? ' disabled' : ''}>${soldOut ? '暂时没货' : '加入购物车'}</button>`}
+<button type="button" class="det-ask" data-det="ask">问问它</button>
+<button type="button" class="det-sub" data-det="ask-seller">问商家</button>
+${mallUrl ? `<a class="det-sub" href="${esc(mallUrl)}" target="_blank" rel="noopener noreferrer">去商城看 ↗</a>` : ''}
 </div>
 </div>
 </div>
@@ -1749,7 +2036,7 @@ renderSheet();
 }
 }
 async function addToCart(skuId, goodsId, title, priceText) {
-if (!state.online) return offlineFallback(`把「${title}」加入购物车`);
+if (!state.online && !(await probeOnline(1200))) return offlineFallback(`把「${title}」加入购物车`);
 const priceCents = toCents(priceText);
 if (!state.mcpSigned) {
 state.sheet.wantAdd = { skuId: String(skuId), goodsId: String(goodsId || ''), title, priceText: yuanText(priceText), priceCents };
@@ -1933,7 +2220,7 @@ checkPayStatus(true);
 }, 8000);
 }
 async function startCheckout() {
-if (!state.online) return offlineFallback('用购物车里选中的商品结算，先给我核对');
+if (!state.online && !(await probeOnline(1200))) return offlineFallback('用购物车里选中的商品结算，先给我核对');
 if (state.sheet.order && (state.sheet.stage === 'pay' || state.sheet.stage === 'unknown')) {
 renderSheet();
 return;
@@ -2301,7 +2588,7 @@ const w = window.open(direct, '_blank', 'noopener,noreferrer');
 if (!w && targetObj) { targetObj.serviceFallbackUrl = direct; renderSheet(); renderDetail(); }
 return;
 }
-if (!state.online) {
+if (!state.liveBase) {
 offlineFallback('帮我联系这单的商家客服');
 return;
 }
@@ -2318,7 +2605,16 @@ if (win.document.body) win.document.body.textContent = '正在为您打开商家
 } catch {}
 }
 } catch { win = null; }
-api('customer_service_open', params).then((res) => {
+const readyP = state.online ? Promise.resolve(true) : probeOnline(1200);
+readyP.then((ok) => {
+if (!ok) {
+try { if (win && !win.closed) win.close(); } catch {}
+offlineFallback('帮我联系这单的商家客服');
+return null;
+}
+return api('customer_service_open', params);
+}).then((res) => {
+if (!res) return;
 const isA2aAuth = Boolean(res?.fallback !== false && res?.a2a_authorization_url);
 const target = safeHttps(res?.fallback === false ? res?.url : (res?.a2a_authorization_url || res?.allow_url || res?.url));
 if (!target) {
@@ -2343,8 +2639,8 @@ try { if (win && !win.closed) win.close(); } catch {}
 showToast('暂时没拿到商家客服链接，请稍后再试');
 });
 }
-function openSheet(tab, stage) {
-if (!state.online) {
+async function openSheet(tab, stage) {
+if (!state.online && !(await probeOnline(1200))) {
 return offlineFallback(tab === 'bought' ? '查看我的筛电订单' : tab === 'me' ? '查看我的筛电收货地址' : '查看我的筛电购物车');
 }
 state.sheet.open = true;
@@ -2620,6 +2916,7 @@ if (act === 'toggle-hist') { state.historyOpen = !state.historyOpen; renderChrom
 state.historyOpen = false;
 if (act === 'latest') { state.historyIdx = -1; renderChrome(); renderStage(); return; }
 if (act === 'dismiss-a2a') { state.a2aDismissed = true; renderChrome(); return; }
+if (act === 'reconnect') { connectLive(); return; }
 if (act === 'login') { openSheet('cart', 'auth'); return; }
 if (act === 'cart') { openSheet('cart', 'cart'); return; }
 if (act === 'bought') { openSheet('bought', 'cart'); return; }
@@ -2655,16 +2952,14 @@ const act = deckBtn.getAttribute('data-deck');
 const snap = activeSnap();
 const items = Array.isArray(snap.payload?.items) ? snap.payload.items : [];
 if (act === 'toggle-spread') {
-state.deckSpread = !state.deckSpread;
-renderStage();
+morphDeck(() => { state.deckSpread = !state.deckSpread; });
 return;
 }
 const idx = Number(deckBtn.getAttribute('data-idx'));
 const item = items[idx];
 if (!item) return;
 if (act === 'pick') {
-state.deckActive = idx;
-renderStage();
+morphDeck(() => { state.deckActive = idx; });
 } else if (act === 'expand') {
 openDetail(item, deckBtn.closest('.pane') || deckBtn);
 } else if (act === 'open-cart') {
@@ -2695,7 +2990,7 @@ if (studyCand) {
 const idx = Number(studyCand.getAttribute('data-study-cand'));
 const item = (activeSnap().payload?.items || [])[idx];
 if (!item) return;
-if (!state.online) return offlineFallback(`就看第 ${item.no || idx + 1} 个：${item.title}`);
+if (!state.online && !(await probeOnline(1200))) return offlineFallback(`就看第 ${item.no || idx + 1} 个：${item.title}`);
 studyCand.disabled = true;
 studyCand.textContent = '分析中…';
 showToast('正在深度查资料与口碑，约需 1 分钟，完成后自动更新卡片', { ms: 6000 });
@@ -2757,6 +3052,12 @@ const { item, spu, sku, selectedSkuId } = state.detail;
 const specs = normalizeSpecs(spu?.skus || []);
 const activeSpec = specs.find((s) => s.skuId === String(selectedSkuId));
 addToCart(selectedSkuId || item.sku_id, item.goods_id || item.goodsId, item.title, activeSpec?.price || sku?.price || item.price);
+return;
+}
+if (act === 'ask') {
+const name = state.detail.item?.title || state.detail.item?.name || '这款商品';
+await copyText(name);
+showToast(`已复制「${name}」，可粘贴到左侧对话继续提问`);
 return;
 }
 if (act === 'ask-seller') {
@@ -3056,6 +3357,14 @@ if (ev.key === 'Escape') {
 if (state.sheet.open) closeSheet();
 else if (state.detail.open) closeDetail();
 else if (state.historyOpen) { state.historyOpen = false; renderChrome(); }
+} else if ((ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') && !state.detail.open && !state.sheet.open && !state.deckSpread && activeSnap().view === 'recommendations') {
+const tag = document.activeElement?.tagName;
+if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+const count = Math.min(3, (activeSnap().payload?.items || []).length);
+if (count > 1) {
+const next = ev.key === 'ArrowRight' ? (state.deckActive + 1) % count : (state.deckActive - 1 + count) % count;
+morphDeck(() => { state.deckActive = next; });
+}
 }
 });
 renderChrome();

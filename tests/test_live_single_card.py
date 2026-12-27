@@ -180,13 +180,20 @@ class SingleCardIntegrationTests(unittest.TestCase):
                 self.assertEqual(resp.getheader('Access-Control-Allow-Origin'), 'null')
                 self.assertEqual(resp.getheader('Vary'), 'Origin')
                 sse_connected.set()
+                got_ready = False
                 while True:
                     line = resp.fp.readline()
                     if not line:
                         break
                     text = line.decode('utf-8', errors='replace')
-                    if text.startswith('data: '):
-                        sse_events.append(json.loads(text[6:]))
+                    if text.startswith('event: ready'):
+                        got_ready = True
+                    elif text.startswith('data: '):
+                        payload_ev = json.loads(text[6:])
+                        if got_ready and 'busy_jobs' in payload_ev and 'view' not in payload_ev:
+                            got_ready = False
+                            continue
+                        sse_events.append(payload_ev)
                         break
             finally:
                 conn.close()
@@ -482,6 +489,133 @@ class SingleCardIntegrationTests(unittest.TestCase):
         self.assertEqual(det['specs'][1]['sku_id'], 'S2')
         self.assertEqual(det['specs'][1]['quantity'], 0)
         self.assertTrue(det['specs'][1]['out'])
+
+    def test_sse_emits_ready_event_on_rev_le_since_and_loopback_origins(self):
+        conv = 'conv-ready-loopback'
+        conf, _ = live.reserve(self.state_dir, conv)
+        live.write_state(
+            self.state_dir,
+            conv,
+            card_kit.build_single_card_state('welcome', {'title': 'hi'}, rev=1, live_base=live.base(conf)),
+        )
+        desk = live.Desk(StubClient(self.state_dir), conv, self.state_dir)
+        _srv, active_conf = self._start_daemon(desk, conf, conversation=conv)
+        port, key = active_conf['port'], active_conf['key']
+
+        # (a) SSE on rev <= since MUST immediately emit named `event: ready`
+        conn = http.client.HTTPConnection('127.0.0.1', port, timeout=3)
+        try:
+            conn.request('GET', '/%s/events?since=1' % key, headers={'Origin': 'http://127.0.0.1:39150'})
+            resp = conn.getresponse()
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.getheader('Access-Control-Allow-Origin'), 'http://127.0.0.1:39150')
+            self.assertEqual(resp.getheader('Vary'), 'Origin')
+            first_line = resp.fp.readline().decode('utf-8')
+            second_line = resp.fp.readline().decode('utf-8')
+            self.assertEqual(first_line.strip(), 'event: ready')
+            self.assertTrue(second_line.startswith('data: '))
+            ready_data = json.loads(second_line[6:])
+            self.assertTrue(ready_data['ok'])
+            self.assertEqual(ready_data['rev'], 1)
+            self.assertIn('mcp_signed', ready_data)
+            self.assertIn('a2a_signed', ready_data)
+        finally:
+            conn.close()
+
+        # (b) Loopback origins on other ports / localhost allowed; external rejected with 403 and no CORS
+        for ok_origin in ('http://127.0.0.1:39150', 'http://localhost:39150', 'http://localhost:%d' % port):
+            req = urllib.request.Request('http://127.0.0.1:%d/%s/ping' % (port, key), headers={'Origin': ok_origin})
+            with self.opener.open(req, timeout=2) as r:
+                self.assertEqual(r.status, 200)
+                self.assertEqual(r.headers.get('Access-Control-Allow-Origin'), ok_origin)
+                self.assertNotEqual(r.headers.get('Access-Control-Allow-Origin'), '*')
+
+        for bad_origin in ('https://evil.example', 'http://127.0.0.1.evil.example:8080', 'https://localhost:443'):
+            req = urllib.request.Request('http://127.0.0.1:%d/%s/ping' % (port, key), headers={'Origin': bad_origin})
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                self.opener.open(req, timeout=2)
+            self.assertEqual(caught.exception.code, 403)
+            self.assertIsNone(caught.exception.headers.get('Access-Control-Allow-Origin'))
+
+    def test_turn2_cart_populates_chat_summary_and_standalone_commerce_items(self):
+        conv = 'conv-cart-state'
+        cart_reply = {
+            'ok': True,
+            'status': 'completed',
+            'answer': {'value': {'content': '购物车里目前有 1 款商品。'}},
+            'cart': {
+                'status': 'current',
+                'cart_url': 'https://m.filtalgo.com/pages/tabbar/cart',
+                'items': [{
+                    'sku_id': 'SKU-1',
+                    'goods_id': 'G-1',
+                    'title': '科薇嫚安肌舒润精华面膜',
+                    'spec': '一盒装',
+                    'price': 19.9,
+                    'quantity': 2,
+                    'checked': True,
+                    'thumbnail': 'https://filtering-tech-product-data.oss-cn-beijing.aliyuncs.com/a.jpg',
+                }],
+            },
+        }
+        client = StubClient(
+            self.state_dir,
+            sends=[_product_reply('首轮商品', 29, '1001', '2001'), cart_reply],
+            environment='pre',
+            buyer_origin='https://pre-m.filtalgo.com',
+        )
+        service.handle(client, {'op': 'send', 'conversation': conv, 'text': '推荐面膜', 'host': 'workbuddy'}, 'md', str(self.out_dir))
+        out2 = service.handle(client, {'op': 'send', 'conversation': conv, 'text': '查看我的筛电购物车', 'host': 'workbuddy'}, 'md', str(self.out_dir))
+        self.assertEqual(out2['card_rev'], 2)
+        state2 = live.read_state(self.state_dir, conv)
+        self.assertEqual(state2['view'], 'standalone_commerce')
+        self.assertTrue(state2['chatSummary'])
+        self.assertIn('购物车', state2['chatSummary'])
+        payload = state2['payload']
+        self.assertEqual(payload['kind'], 'cart')
+        self.assertIn('已选 1 款 / 2 件', payload['summary'])
+        self.assertEqual(len(payload['items']), 1)
+        self.assertEqual(payload['items'][0]['sku_id'], 'SKU-1')
+        self.assertEqual(payload['items'][0]['quantity'], 2)
+        self.assertEqual(payload['url'], 'https://pre-m.filtalgo.com/pages/tabbar/cart')
+
+    def test_sku_detail_deduplicates_matching_record_param(self):
+        import shop_actions
+        gw = MagicMock()
+
+        def fake_call(tool, args, **kw):
+            if tool == 'get_product_details':
+                return {
+                    'products': [{
+                        'sku_id': 'S1',
+                        'spu_id': 'G1',
+                        'title': '科薇嫚面膜',
+                        'price': 19.9,
+                        'stock': 10,
+                        'params': [
+                            {'key': '功效', 'value': '保湿、舒缓'},
+                            {'key': '备案/批准文号/注册证号', 'value': '粤G妆网备字2024188266'},
+                        ],
+                    }]
+                }
+            if tool == 'get_product_evidence':
+                return {
+                    'record_no': '粤G妆网备字2024188266',
+                    'record_no_origin': 'EVIDENCE',
+                    'items': [{'publisher': 'NMPA', 'summary': 'ok', 'public_url': 'https://hzpba.nmpa.gov.cn/x'}],
+                }
+            return {}
+
+        gw.call_tool.side_effect = fake_call
+        target = live._fallback_target(StubClient(self.state_dir))
+        actions = shop_actions.ShopActions(target, self.state_dir, gateway=gw)
+        res = actions.dispatch('sku_detail', {'sku_id': 'S1', 'goods_id': 'G1'}, 'conv-rec')
+        self.assertTrue(res['ok'])
+        data = res['data']
+        self.assertEqual(data['record']['number'], '粤G妆网备字2024188266')
+        keys = [p['name'] for p in data['params']]
+        self.assertIn('功效', keys)
+        self.assertNotIn('备案/批准文号/注册证号', keys)
 
 
 if __name__ == '__main__':

@@ -522,9 +522,17 @@ def _is_addr_in_use(exc: OSError) -> bool:
     return exc.errno == errno.EADDRINUSE or getattr(exc, 'winerror', None) == 10048
 
 
+_LOOPBACK_ORIGIN_RE = re.compile(r'^http://(?:127\.0\.0\.1|localhost):\d+$')
+
+
+def _origin_allowed(origin: str | None) -> bool:
+    if origin is None or origin in ('null', 'file://'):
+        return True
+    return bool(_LOOPBACK_ORIGIN_RE.fullmatch(origin))
+
+
 def _create_handler(desk: Desk, conf: dict[str, Any], actual_port: int, stop_event: threading.Event):
     expected_host = '127.0.0.1:%d' % actual_port
-    allowed_origins = (None, 'null', 'file://', 'http://127.0.0.1:%d' % actual_port)
     secret_key = str(conf['key'])
 
     class Handler(BaseHTTPRequestHandler):
@@ -567,7 +575,7 @@ def _create_handler(desk: Desk, conf: dict[str, Any], actual_port: int, stop_eve
             origin = self.headers.get('Origin')
             if (
                 host_hdr != expected_host
-                or origin not in allowed_origins
+                or not _origin_allowed(origin)
                 or len(parts) < 2
                 or not secrets.compare_digest(parts[0], secret_key)
             ):
@@ -626,13 +634,13 @@ def _create_handler(desk: Desk, conf: dict[str, Any], actual_port: int, stop_eve
             self.close_connection = True
             q = desk.subscribe_sse()
             try:
+                ready_json = json.dumps(desk.ping_payload(), ensure_ascii=False, separators=(',', ':'))
+                self.wfile.write(('event: ready\ndata: %s\n\n' % ready_json).encode('utf-8'))
+                self.wfile.flush()
                 initial = desk.state_payload(since)
                 if initial.get('changed'):
                     frame = desk._format_sse_state(initial)
                     self.wfile.write(frame.encode('utf-8'))
-                    self.wfile.flush()
-                else:
-                    self.wfile.write(b': connected\n\n')
                     self.wfile.flush()
                 while not stop_event.is_set():
                     try:
@@ -664,6 +672,7 @@ def _create_handler(desk: Desk, conf: dict[str, Any], actual_port: int, stop_eve
             if size < 0:
                 return self._send_status(400, 'Invalid Content-Length', origin, include_cors=True)
             if size > MAX_BODY:
+                self.close_connection = True
                 return self._send_status(413, 'Payload Too Large', origin, include_cors=True)
             raw = self.rfile.read(size) if size > 0 else b'{}'
             if len(raw) > MAX_BODY:

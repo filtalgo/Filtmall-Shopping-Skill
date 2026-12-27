@@ -270,6 +270,41 @@ def welcome_state(title, intro, tries):
     }
 
 
+def _availability_label(card):
+    """Normalize availability: never emit raw English `in_stock` / `有货`; return (label, sold)."""
+    raw = str(card.get('availability') or '').strip()
+    code = str(card.get('availability_code') or raw).strip().lower()
+    if code in ('', 'in_stock', 'available', '有货', '现货', '有库存'):
+        return '', False
+    if code in ('low_stock', 'limited', 'scarce'):
+        return '库存紧张', False
+    if code in ('out_of_stock', 'sold_out', 'unavailable', '暂时无货', '无货', '缺货'):
+        return '暂时无货', True
+    if code in ('off_shelf', '已下架'):
+        return '已下架', True
+    if raw.lower() in ('in_stock', 'available', '有货', '现货', '有库存'):
+        return '', False
+    return raw, False
+
+
+def _short_peeking_tag(card, good):
+    """Pick a concise <=8 char tag for Deck peeking strips so it never crowds the price."""
+    for cand in (card.get('tag'), card.get('who'), *(good or ())):
+        text = str(cand or '').strip()
+        if text and len(text) <= 8:
+            return text
+    for cand in (*(good or ()), card.get('who')):
+        raw = str(cand or '').strip()
+        if not raw:
+            continue
+        segs = [s.strip() for s in re.split(r'[、，,；;·\s]+', raw) if s.strip()]
+        for seg in segs:
+            if 1 < len(seg) <= 8:
+                return seg
+        return raw[:6]
+    return ''
+
+
 def recommendations_state(cards_list, summary='', shared=(), asked='', images=True):
     """Structured state payload for WorkBuddy single-card Deck recommendations view."""
     briefs = kit.names([str(c.get('title') or '') for c in (cards_list or ())]) if len(cards_list or ()) > 1 else [str(c.get('title') or '') for c in (cards_list or ())]
@@ -288,6 +323,7 @@ def recommendations_state(cards_list, summary='', shared=(), asked='', images=Tr
         warning = kit.short(caveat)
         good = (yes + parts.few(card_asks.rest(tags, yes + off), card.get('title') or '', warning))[:max(len(yes), 3 - len(off))]
         raw_img = card.get('thumbnail') if images else ''
+        avail_text, is_sold = _availability_label(card)
         items.append({
             'rank': card.get('rank') or idx,
             'goods_id': goods_id,
@@ -298,15 +334,16 @@ def recommendations_state(cards_list, summary='', shared=(), asked='', images=Tr
             'price': str(card.get('price') or ''),
             'unit_price': str(card.get('unit_price') or ''),
             'origin_price': str(card.get('origin_price') or ''),
-            'availability': str(card.get('availability') or ''),
-            'sold': str(card.get('availability_code') or '').lower() in ('out_of_stock', 'sold_out', 'off_shelf', 'unavailable'),
+            'availability': avail_text,
+            'sold': is_sold,
             'image': env_origin.normalize_alicdn_image(raw_img) if raw_img else '',
             'url': str(card.get('url') or ''),
             'who': str(card.get('who') or ''),
-            'tag': str(card.get('tag') or card.get('who') or (good[0] if good else '')),
+            'tag': _short_peeking_tag(card, good),
             'good': good,
             'off': off,
             'but': [warning] if warning else [],
+            'caveat': str(caveat or ''),
             'alerts': card_alerts.of(card),
             'samples': list(card.get('price_samples') or ()),
             'dimensions': list(card.get('dimensions') or ()),

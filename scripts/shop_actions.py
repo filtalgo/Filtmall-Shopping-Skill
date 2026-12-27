@@ -1404,6 +1404,17 @@ class ShopActions:
             'url': next((i['public_url'] for i in evidence['items'] if i.get('public_url')), None),
         } if evidence and evidence.get('record_no') else None)
 
+        if record and record.get('number'):
+            rec_norm = re.sub(r'\s+', '', str(record['number'])).lower()
+            rec_keys = frozenset({'备案/批准文号/注册证号', '备案号', '批准文号', '注册证号', '备案', '备案编号', '备案/注册证号'})
+            params = [
+                p for p in params
+                if not (
+                    _first(p.get('name'), p.get('label'), p.get('key')) in rec_keys
+                    and rec_norm in re.sub(r'\s+', '', str(p.get('value') or '')).lower()
+                )
+            ]
+
         return {
             'sku_id': resolved_sid, 'goods_id': gid, 'brand_id': brand_id, 'title': title,
             'price': price, 'price_cents': pc, 'price_text': _fmt_cents(pc), 'original_price_text': _fmt_yuan(orig),

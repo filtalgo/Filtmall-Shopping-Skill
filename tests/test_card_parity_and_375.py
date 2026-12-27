@@ -275,6 +275,82 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
         # Finding #7: mutateCart busy race guard
         self.assertIn('async function mutateCart(skuId, patch) {\nif (state.sheet.busy) return;', self.app)
 
+    def test_hotfix_53_live_race_deck_image_availability_flip_and_detail_parity(self):
+        # 1. Startup connecting grace + es.onopen + ready + retry + clickable reconnect + on-click probeOnline
+        for token in (
+            'connecting: Boolean(',
+            '连接中…',
+            '本地服务已断开 · 重连',
+            'data-chrome="reconnect"',
+            'es.onopen =',
+            "es.addEventListener('ready'",
+            'pingAttempts < 12',
+            'async function probeOnline(',
+            '!(await probeOnline(1200))',
+        ):
+            self.assertIn(token, self.app)
+
+        # 2. Card 1 active Deck image non-collapse CSS
+        self.assertIn('grid-template:100%/100%', self.css)
+        self.assertIn('.deckwrap:not(.full) .pane.on .hero{object-fit:contain;width:100%;height:100%;border-radius:16px}', self.css)
+        self.assertIn('.deck.open .hero{object-fit:contain;width:100%;height:100%;border-radius:14px}', self.css)
+
+        # 3. Availability normalization: NEVER leak raw English in_stock
+        rec = card_views.recommendations_state([
+            {'title': '商品A', 'price': '¥19.9', 'availability': 'in_stock', 'who': '想兼顾舒缓修护、偏爱涂抹式', 'hit_tags': ['保湿补水']},
+            {'title': '商品B', 'price': '¥29.9', 'availability': 'low_stock', 'hit_tags': ['舒缓']},
+            {'title': '商品C', 'price': '¥39.9', 'availability': 'out_of_stock', 'hit_tags': ['温和']},
+            {'title': '商品D', 'price': '¥49.9', 'availability_code': 'off_shelf', 'hit_tags': ['修护']},
+        ])
+        items = rec['items']
+        self.assertEqual(items[0]['availability'], '')
+        self.assertFalse(items[0]['sold'])
+        self.assertLessEqual(len(items[0]['tag']), 8)
+        self.assertEqual(items[1]['availability'], '库存紧张')
+        self.assertFalse(items[1]['sold'])
+        self.assertEqual(items[2]['availability'], '暂时无货')
+        self.assertTrue(items[2]['sold'])
+        self.assertEqual(items[3]['availability'], '已下架')
+        self.assertTrue(items[3]['sold'])
+        self.assertIn('function formatAvailability(', self.app)
+
+        # 4. In-place WAAPI FLIP animations + ArrowLeft/ArrowRight + reverse detail close
+        for token in (
+            'function morphDeck(',
+            'function syncDeckDom(',
+            "wrap.classList.add('moving')",
+            "ev.key === 'ArrowLeft'",
+            'state.detail.closing = true',
+        ):
+            self.assertIn(token, self.app)
+        self.assertIn('.moving,.moving :is(.deck,.pane,.photo,.body){transition:none!important}', self.css)
+
+        # 5. DSH Screenshot 3 expanded detail parity + fold-text + standalone cart CTA
+        for token in (
+            'function normalizeDetailParams(',
+            '去药监局核对',
+            '<details class="fold-text">',
+            '<u>展开</u>',
+            'voices.rows',
+            '<dl class="tail">',
+            'det-shot',
+            'det-tale',
+            'sd-detail-tales-mob',
+            'data-det="ask"',
+            '在购物车里管理',
+            "dimNames.length > 1 ? `<em>",
+            'const rec = sku?.record || sku?.regulatory_evidence || item.certificate || null;',
+            'Boolean(r.other_spec ?? r.other)',
+        ):
+            self.assertIn(token, self.app)
+        for css_tok in (
+            'grid-template-columns:minmax(0,50%) minmax(0,50%)',
+            '.fold-text .cut',
+            '.grow[aria-expanded=true] path{transform:rotate(180deg)}',
+            '.sd-conn-pill',
+        ):
+            self.assertIn(css_tok, self.css)
+
     def test_api_actions_align_with_shop_actions(self):
         called = set(re.findall(r"\bapi\('([a-z_]+)'", self.app))
         self.assertGreater(len(called), 15)
