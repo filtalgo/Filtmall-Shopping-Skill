@@ -168,6 +168,10 @@ class MallRewriteAndPayPageTests(unittest.TestCase):
             'https://m.filtalgo.com/pages/mine/payment/payOrder?trade_sn=T12345678',
         )
         self.assertEqual(
+            env_origin.pay_page('https://buyer.filtalgo.com/payment/cashier?orderSn=T12345678', 'https://pre-m.filtalgo.com'),
+            'https://pre-m.filtalgo.com/pages/mine/payment/payOrder?trade_sn=T12345678',
+        )
+        self.assertEqual(
             env_origin.pay_page('https://pre-buyer.filtalgo.com/payment/cashier?paymentScene=TRADE&orderSn=T12345678', 'https://pre-m.filtalgo.com'),
             'https://pre-m.filtalgo.com/pages/mine/payment/payOrder?trade_sn=T12345678',
         )
@@ -312,6 +316,22 @@ class LinkResponseAndCardVoicesPreTests(unittest.TestCase):
             with patch.object(link_response, 'build_opener', return_value=Opener()):
                 link_response.resolve_url('https://m.filtalgo.com/pages/goods/product/detail?goodsId=1')
         self.assertEqual(captured[-1].full_url, 'https://filtalgo.com/gateway/mcp')
+
+    def test_link_response_call_propagates_environment_conflict(self):
+        conflict_env = _clean_env(
+            FILTALGO_ENVIRONMENT='pre',
+            FILTALGO_GATEWAY_URL='https://filtalgo.com',
+        )
+        with patch.dict(os.environ, conflict_env, clear=True):
+            with self.assertRaises(runtime_env.ConfigurationError) as ctx:
+                link_response.call('get_spu_detail', {'goods_id': '1'})
+        self.assertEqual(ctx.exception.code, 'ENVIRONMENT_CONFLICT')
+
+        invalid_env = _clean_env(FILTALGO_ENVIRONMENT='staging')
+        with patch.dict(os.environ, invalid_env, clear=True):
+            with self.assertRaises(runtime_env.ConfigurationError) as ctx:
+                link_response.call('get_spu_detail', {'goods_id': '1'})
+        self.assertEqual(ctx.exception.code, 'ENVIRONMENT_INVALID')
 
     def test_card_voices_plain_title_and_pre_support(self):
         self.assertEqual(card_voices.plain_title('科薇嫚安肌舒润精华面膜 一盒装', '一盒装'), '科薇嫚安肌舒润精华面膜')

@@ -230,26 +230,25 @@ def pay_page(href, active_mobile_origin=None):
     """
     if not isinstance(href, str) or not href.strip():
         return href
-    current = rewrite_to_active_mall_origin(href, active_mobile_origin) if active_mobile_origin else href.strip()
+    raw = href.strip()
     try:
-        parts = urlsplit(current)
+        parts = urlsplit(raw)
         has_port = _has_explicit_port(parts)
     except ValueError:
-        return current
-    if parts.scheme != 'https' or parts.username or parts.password or has_port:
-        return current
-    host = (parts.hostname or '').lower()
-    match = _BUYER_HOST_RE.match(host)
-    if match and parts.path == '/payment/cashier':
-        if active_mobile_origin:
-            target_host = urlsplit(resolve_buyer_mobile_origin(active_mobile_origin)).hostname
-        else:
-            prefix = (match.group(1) or '').lower()
-            target_host = '%sm.filtalgo.com' % prefix
-        rewritten = _rewrite_cashier_to_pay_order(parts, target_host, allow_bare_trade_sn=True)
-        if rewritten:
-            return rewritten
-    return current
+        return href
+    if parts.scheme == 'https' and not parts.username and not parts.password and not has_port:
+        host = (parts.hostname or '').lower()
+        match = _BUYER_HOST_RE.match(host)
+        if match and parts.path == '/payment/cashier':
+            if active_mobile_origin:
+                target_host = urlsplit(resolve_buyer_mobile_origin(active_mobile_origin)).hostname
+            else:
+                prefix = (match.group(1) or '').lower()
+                target_host = '%sm.filtalgo.com' % prefix
+            rewritten = _rewrite_cashier_to_pay_order(parts, target_host, allow_bare_trade_sn=True)
+            if rewritten:
+                return rewritten
+    return rewrite_to_active_mall_origin(href, active_mobile_origin) if active_mobile_origin else raw
 
 
 def normalize_alicdn_image(url):

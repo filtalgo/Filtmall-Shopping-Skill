@@ -13,10 +13,7 @@ CLIENT_VERSION = '3.1.0'
 
 
 def _default_gateway_origin():
-    try:
-        return runtime_env.gateway_origin()
-    except Exception:
-        return env_origin.PROD_GATEWAY_ORIGIN
+    return runtime_env.gateway_origin()
 
 
 def _validated_gateway_origin(value):
