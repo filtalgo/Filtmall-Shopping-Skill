@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/filtalgo/Filtmall-Shopping-Skill/releases"><img alt="Release" src="https://img.shields.io/badge/Release-v3.0.4-blue?logo=github"></a>
+  <a href="https://github.com/filtalgo/Filtmall-Shopping-Skill/releases"><img alt="Release" src="https://img.shields.io/badge/Release-v3.1.0-blue?logo=github"></a>
   <a href="LICENSE.txt"><img alt="License" src="https://img.shields.io/badge/License-Apache--2.0-2EA44F?logo=apache"></a>
   <a href="SKILL.md"><img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white"></a>
   <a href="https://github.com/filtalgo/Filtmall-Shopping-Skill"><img alt="Stars" src="https://img.shields.io/github/stars/filtalgo/Filtmall-Shopping-Skill?logo=github"></a>
@@ -105,11 +105,19 @@ AI：展示已选/未选商品、数量、单价与合计金额
 
 ## 边界与安全
 
-- **不代付**：付款由用户在商城收银台完成；Skill 不代付、不生成收款二维码、不编造支付状态。
-- **写前确认**：修改购物车、地址、提交订单或发起售后前，会先向你复述关键信息并确认。
-- **本地隔离**：凭据与未结算请求保存在本地私有状态目录，不写入对话或日志。
-- **防重复提交**：网络异常导致结果未知时先核对状态，不自动重发写操作。
+- **不代付**：付款由用户在商城收银台完成；Skill 不代付、不编造支付状态（仅提供官方收银台链接与本地生成的官方收银台 H5 二维码，绝不调用第三方二维码 CDN）。
+- **写前确认**：对话中修改购物车、地址、提交订单或发起售后前，会先向你复述关键信息并确认；WorkBuddy 单卡内不可逆操作（提交订单、取消订单、提交/撤销售后、退出登录）均需双击二次确认，单次加购与即时改车带请求防重与失败回滚。
+- **本地隔离**：凭据与未结算请求保存在本地私有状态目录（`~/.local/state/filtalgo-agent/<namespace>/`，目录 `0700`、文件 `0600`，拒绝符号链接），绝不写入 HTML、SSE、对话或日志。
+- **防重复提交**：网络异常导致结果未知时先核对状态，不自动重发写操作；写接口携带确定性幂等键且刷新鉴权重试复用同一幂等键。
 - **版本提醒**：发现新版本时会在对话中提示，更新仍由你按原渠道确认执行。
+
+### 网络访问、双 OAuth 与本机守护披露（v3.1.0）
+
+| 项目 | 说明 |
+| --- | --- |
+| **访问域名（默认 `prod`）** | `https://platform.filtalgo.com`（Control 对话与站外分析）、`https://filtalgo.com/gateway/mcp`（公开/会员 MCP 网关）、`https://service.filtalgo.com/oauth2/*`（会员 OAuth Device Flow）、`https://m.filtalgo.com` / `https://buyer.filtalgo.com`（官方商城与收银台）、`https://api.github.com`（只读版本检查） |
+| **双 OAuth 隔离** | 对话发现/站外分析使用 Control 委托授权（存 `state.json`）；WorkBuddy 单卡直连交易使用独立会员 OAuth Device Flow（存 `member-auth.json`，按 `(auth_origin, gateway_origin, client_id)` 三元组隔离，`logout` 一并清理） |
+| **本机回环守护（仅 WorkBuddy）** | `scripts/live.py` 仅监听 `127.0.0.1` 随机端口（非 WorkBuddy 宿主不启动、不注入任何 JS），强制校验 `Host`、白名单 `Origin`（禁用 `Access-Control-Allow-Origin: *`）、192-bit 随机路径密钥与 64 KB 请求体上限；30 分钟无交互或最长 3 小时自动退出并清理临时目录，也可随时通过 `logout` 或删除本地状态目录手动清理 |
 
 ## 常见问题
 

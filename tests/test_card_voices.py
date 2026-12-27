@@ -75,7 +75,7 @@ class VoicesTests(unittest.TestCase):
         import service
         from test_live import Fake
         rows = [{'title': '科薇嫚安肌舒润精华面膜', 'price': '99', 'url': URL, 'rank': 1, 'reason': '补水'}]
-        for environment, times in ((None, 0), ('pre', 0), ('prod', 1)):
+        for environment, times in ((None, 0), ('pre', 1), ('prod', 1)):
             with self.subTest(environment=environment), tempfile.TemporaryDirectory() as folder, patch.object(card_voices, 'attach') as attach, \
                     patch.object(cards, 'collect', return_value=[dict(rows[0])]), patch.object(cards, 'inline_images'), patch.object(service.link_response, 'finalize_payload'):
                 fake = Fake(Path(folder), sends=[{'ok': True, 'status': 'completed', 'answer': {'markdown': '第 1 款补水。'}}])

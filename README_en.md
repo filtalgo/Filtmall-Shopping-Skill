@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/filtalgo/Filtmall-Shopping-Skill/releases"><img alt="Release" src="https://img.shields.io/badge/Release-v3.0.4-blue?logo=github"></a>
+  <a href="https://github.com/filtalgo/Filtmall-Shopping-Skill/releases"><img alt="Release" src="https://img.shields.io/badge/Release-v3.1.0-blue?logo=github"></a>
   <a href="LICENSE.txt"><img alt="License" src="https://img.shields.io/badge/License-Apache--2.0-2EA44F?logo=apache"></a>
   <a href="SKILL.md"><img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white"></a>
   <a href="https://github.com/filtalgo/Filtmall-Shopping-Skill"><img alt="Stars" src="https://img.shields.io/github/stars/filtalgo/Filtmall-Shopping-Skill?logo=github"></a>
@@ -89,9 +89,10 @@ Available capabilities depend on the target Agent configuration, business servic
 
 ## Boundaries & Safety
 
-- **No autonomous payment**: Payment is always completed by the user on the official checkout page.
-- **Confirm before writes**: Cart, address, order, and after-sales changes always summarize key details and ask for confirmation first.
-- **Local isolation**: Credentials and pending states are kept in a private local state directory and never written to chat or logs.
+- **No autonomous payment**: Payment is always completed by the user on the official checkout page (official cashier link + locally rendered SVG QR, zero third-party QR CDNs).
+- **Confirm before writes**: Chat-driven cart, address, order, and after-sales changes summarize key details and ask for confirmation first; WorkBuddy single-card irreversible actions (order submit/cancel, after-sales submit/cancel, logout) enforce two-tap confirmation.
+- **Local isolation & dual OAuth**: Control A2A delegation (`state.json`) and WorkBuddy direct-MCP member OAuth Device Flow (`member-auth.json`, scoped by `(auth_origin, gateway_origin, client_id)`) are kept in a private local state directory (`0700`/`0600`, symlinks rejected) and never written to HTML, SSE, chat, or logs.
+- **Localhost daemon (WorkBuddy only)**: `scripts/live.py` binds strictly to `127.0.0.1` with a 192-bit path key, strict `Host`/`Origin` allowlist (no wildcard `*` CORS), 64 KB body limit, and automatic idle (30 min) / hard ceiling (3 h) shutdown. Non-WorkBuddy hosts emit zero-JS static/text outputs and never launch a background daemon.
 - **Idempotent recovery**: On uncertain network outcomes, the Skill checks status first rather than blindly re-sending write requests.
 
 ## About Filtmall

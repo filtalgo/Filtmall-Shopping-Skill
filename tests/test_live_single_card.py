@@ -1,0 +1,431 @@
+"""End-to-end single-card isolation, SSE/Poll/push, direct MCP API, security CORS, and Windows/POSIX tests."""
+import http.client
+import json
+import os
+import socket
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
+
+import card_kit  # noqa: E402
+import live  # noqa: E402
+import member_auth  # noqa: E402
+import service  # noqa: E402
+from client import ClientError, Store  # noqa: E402
+
+
+def _product_reply(title='科薇嫚保湿面膜', price=49, goods_id='1001', sku_id='2001'):
+    return {
+        'ok': True,
+        'status': 'completed',
+        'request_id': 'req-' + goods_id,
+        'answer': {'value': {'content': '推荐 %s，价格 ¥%s。' % (title, price)}},
+        'context_documents': [{
+            'kind': 'filtalgo.shopping.block:filtmall.product-card/v1',
+            'document_id': 'doc-' + goods_id,
+            'request_id': 'req-' + goods_id,
+            'revision': 1,
+            'value': {
+                'block': {
+                    'schema': 'filtmall.product-card/v1',
+                    'payload': {
+                        'rank': 1,
+                        'product': {
+                            'goods_id': goods_id,
+                            'sku_id': sku_id,
+                            'title': title,
+                            'price_amount': price,
+                            'spec_summary': '28ml×5片',
+                        },
+                        'hit_tags': ['敏感肌友好'],
+                    },
+                },
+            },
+        }],
+    }
+
+
+def _analysis_reply(title='珀莱雅红宝石面霜'):
+    return {
+        'ok': True,
+        'status': 'completed',
+        'answer': {'value': {'content': '结论：成分扎实，值得买。'}},
+        'context_documents': [{
+            'kind': 'filtalgo.shopping.block:filtmall.product-analysis/v1',
+            'revision': 2,
+            'value': {
+                'block': {
+                    'schema': 'filtmall.product-analysis/v1',
+                    'payload': {
+                        'mode': 'external',
+                        'title': title,
+                        'summary': '配方扎实，适合干皮抗老。',
+                        'pros': ['保湿好'],
+                        'cons': ['质地略厚'],
+                    },
+                },
+            },
+        }],
+    }
+
+
+class StubClient:
+    def __init__(self, state_dir, sends=(), environment='prod', buyer_origin='https://m.filtalgo.com'):
+        self.store = Store(state_dir)
+        self.sends = list(sends)
+        self.environment = environment
+        self.buyer_mobile_origin = buyer_origin
+        self.user_key = 'local'
+        self.said = []
+        self.logged_out = 0
+
+    def conversation(self, conv):
+        return {'delegation_id': 'del_test'}
+
+    def send(self, conv, text, *args):
+        self.said.append(text)
+        item = self.sends.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    def logout(self, conv):
+        self.logged_out += 1
+        return {'ok': True, 'status': 'logged_out'}
+
+
+class SingleCardIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.state_dir = Path(self.tmp.name) / 'state'
+        self.out_dir = Path(self.tmp.name) / 'out'
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def _start_daemon(self, desk, conf, conversation='conv-single'):
+        ready = threading.Event()
+        box = {}
+
+        def on_ready(server, active_conf):
+            box['server'] = server
+            box['conf'] = active_conf
+            ready.set()
+
+        t = threading.Thread(
+            target=live.serve,
+            args=(desk, conf),
+            kwargs={
+                'directory': self.state_dir,
+                'conversation': conversation,
+                'idle': 30.0,
+                'longest': 60.0,
+                'on_ready': on_ready,
+            },
+            daemon=True,
+        )
+        t.start()
+        self.assertTrue(ready.wait(5), 'daemon failed to start')
+        self.addCleanup(lambda: box.get('server') and box['server'].shutdown())
+        return box['server'], box['conf']
+
+    def test_directory_isolation_and_turn1_shell_then_turn2_push_sse_poll(self):
+        client = StubClient(self.state_dir, sends=[
+            _product_reply('第一轮面膜', 49, '1001', '2001'),
+            _product_reply('第二轮精华', 89, '1002', '2002'),
+        ])
+        conv = 'conv-isolation'
+
+        # Turn 1: daemon not yet running -> writes card/筛电购物.html and turns/*.display.md
+        out1 = service.handle(client, {'op': 'send', 'conversation': conv, 'text': '推荐面膜', 'host': 'workbuddy'}, 'md', str(self.out_dir))
+        card_path = Path(out1['html_file'])
+        self.assertEqual(card_path.name, '筛电购物.html')
+        self.assertEqual(card_path.parent.name, 'card')
+        self.assertEqual(out1['card_pushed'], False)
+        self.assertEqual(out1['card_rev'], 1)
+        self.assertIn('live_command', out1)
+        self.assertEqual(Path(out1['display_file']).parent.name, 'turns')
+        self.assertEqual(list(card_path.parent.iterdir()), [card_path])
+        shell1_bytes = card_path.read_bytes()
+        shell1_mtime = card_path.stat().st_mtime_ns
+        self.assertIn(b'id="sd-initial-state"', shell1_bytes)
+        self.assertIn('第一轮面膜'.encode('utf-8'), shell1_bytes)
+
+        # Start daemon using reserved conf
+        conf, running_before = live.reserve(self.state_dir, conv)
+        self.assertFalse(running_before)
+        desk = live.Desk(client, conv, self.state_dir)
+        _srv, active_conf = self._start_daemon(desk, conf, conversation=conv)
+
+        # Open an SSE connection listening for rev > 1
+        sse_events = []
+        sse_connected = threading.Event()
+
+        def read_sse():
+            conn = http.client.HTTPConnection('127.0.0.1', active_conf['port'], timeout=5)
+            try:
+                conn.request('GET', '/%s/events?since=1' % active_conf['key'], headers={'Origin': 'null'})
+                resp = conn.getresponse()
+                self.assertEqual(resp.status, 200)
+                self.assertEqual(resp.getheader('Access-Control-Allow-Origin'), 'null')
+                self.assertEqual(resp.getheader('Vary'), 'Origin')
+                sse_connected.set()
+                while True:
+                    line = resp.fp.readline()
+                    if not line:
+                        break
+                    text = line.decode('utf-8', errors='replace')
+                    if text.startswith('data: '):
+                        sse_events.append(json.loads(text[6:]))
+                        break
+            finally:
+                conn.close()
+
+        sse_thread = threading.Thread(target=read_sse, daemon=True)
+        sse_thread.start()
+        self.assertTrue(sse_connected.wait(3), 'SSE failed to connect')
+
+        # Turn 2 while daemon is online -> pushes via /internal/push, DOES NOT overwrite card/筛电购物.html!
+        out2 = service.handle(client, {'op': 'send', 'conversation': conv, 'text': '推荐精华', 'host': 'workbuddy'}, 'md', str(self.out_dir))
+        self.assertEqual(out2['html_file'], str(card_path))
+        self.assertEqual(out2['card_pushed'], True)
+        self.assertEqual(out2['card_rev'], 2)
+        self.assertNotIn('live_command', out2)
+        self.assertEqual(Path(out2['display_file']).parent.name, 'turns')
+        # card/ directory MUST still contain ONLY 筛电购物.html and its bytes/mtime MUST be untouched!
+        self.assertEqual(list(card_path.parent.iterdir()), [card_path])
+        self.assertEqual(card_path.read_bytes(), shell1_bytes)
+        self.assertEqual(card_path.stat().st_mtime_ns, shell1_mtime)
+
+        # Verify SSE client received rev 2 immediately
+        sse_thread.join(timeout=4)
+        self.assertEqual(len(sse_events), 1)
+        self.assertEqual(sse_events[0]['rev'], 2)
+        self.assertEqual(sse_events[0]['view'], 'recommendations')
+        self.assertEqual(sse_events[0]['payload']['items'][0]['title'], '第二轮精华')
+
+        # Verify Poll /state?since=2 returns changed: False, and /state?since=1 returns changed: True
+        with self.opener.open(live.base(active_conf) + 'state?since=2', timeout=2) as r:
+            self.assertEqual(json.load(r), {'changed': False, 'rev': 2})
+        with self.opener.open(live.base(active_conf) + 'state?since=1', timeout=2) as r:
+            polled = json.load(r)
+            self.assertTrue(polled['changed'])
+            self.assertEqual(polled['rev'], 2)
+            self.assertEqual(polled['payload']['items'][0]['title'], '第二轮精华')
+
+    def test_strict_cors_options_403_and_413_body_limit(self):
+        conf, _ = live.reserve(self.state_dir, 'conv-sec')
+        shop = MagicMock()
+        shop.auth.status.return_value = {'signed': False, 'status': 'signed_out', 'member_tail': ''}
+        shop.dispatch.return_value = {'ok': True, 'action': 'spu_detail', 'data': {'goods_id': '1'}, 'mcp_signed': False}
+        desk = live.Desk(StubClient(self.state_dir), 'conv-sec', self.state_dir, shop=shop)
+        _srv, active_conf = self._start_daemon(desk, conf, conversation='conv-sec')
+        port, key = active_conf['port'], active_conf['key']
+
+        # Allowed Origins: None, 'null', 'file://', 'http://127.0.0.1:<port>'
+        for origin in (None, 'null', 'file://', 'http://127.0.0.1:%d' % port):
+            headers = {'Origin': origin} if origin is not None else {}
+            req = urllib.request.Request('http://127.0.0.1:%d/%s/ping' % (port, key), headers=headers)
+            with self.opener.open(req, timeout=2) as resp:
+                self.assertEqual(resp.status, 200)
+                acao = resp.headers.get('Access-Control-Allow-Origin')
+                self.assertNotEqual(acao, '*')
+                if origin is None:
+                    self.assertIsNone(acao)
+                else:
+                    self.assertEqual(acao, origin)
+                    self.assertEqual(resp.headers.get('Vary'), 'Origin')
+
+        # OPTIONS preflight allowed vs disallowed
+        conn = http.client.HTTPConnection('127.0.0.1', port, timeout=2)
+        try:
+            conn.request('OPTIONS', '/%s/api/spu_detail' % key, headers={'Origin': 'file://'})
+            r_ok = conn.getresponse()
+            r_ok.read()
+            self.assertEqual(r_ok.status, 204)
+            self.assertEqual(r_ok.getheader('Access-Control-Allow-Origin'), 'file://')
+            self.assertEqual(r_ok.getheader('Vary'), 'Origin')
+
+            conn.request('OPTIONS', '/%s/api/spu_detail' % key, headers={'Origin': 'https://evil.example'})
+            r_bad = conn.getresponse()
+            r_bad.read()
+            self.assertEqual(r_bad.status, 403)
+            self.assertIsNone(r_bad.getheader('Access-Control-Allow-Origin'))
+        finally:
+            conn.close()
+
+        # Direct API dispatch works
+        req = urllib.request.Request(
+            'http://127.0.0.1:%d/%s/api/spu_detail' % (port, key),
+            data=json.dumps({'goods_id': '1'}).encode('utf-8'),
+            headers={'Content-Type': 'application/json', 'Origin': 'null'},
+            method='POST',
+        )
+        with self.opener.open(req, timeout=2) as resp:
+            out = json.load(resp)
+            self.assertTrue(out['ok'])
+            self.assertEqual(out['data'], {'goods_id': '1'})
+        shop.dispatch.assert_called_once_with('spu_detail', {'goods_id': '1'}, 'conv-sec')
+
+        # > 64KB body rejected with 413
+        oversized = b'{"x":"' + (b'a' * (live.MAX_BODY + 10)) + b'"}'
+        req_big = urllib.request.Request(
+            'http://127.0.0.1:%d/%s/api/spu_detail' % (port, key),
+            data=oversized,
+            headers={'Content-Type': 'application/json', 'Origin': 'null'},
+            method='POST',
+        )
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.opener.open(req_big, timeout=2)
+        self.assertEqual(caught.exception.code, 413)
+
+    def test_async_study_candidate_pushes_analysis_state(self):
+        client = StubClient(self.state_dir, sends=[_analysis_reply('珀莱雅红宝石面霜')])
+        conv = 'conv-study'
+        conf, _ = live.reserve(self.state_dir, conv)
+        live.write_state(self.state_dir, conv, card_kit.build_single_card_state('candidates', {'items': []}, rev=1, live_base=live.base(conf)))
+        desk = live.Desk(client, conv, self.state_dir)
+        _srv, active_conf = self._start_daemon(desk, conf, conversation=conv)
+
+        req = urllib.request.Request(
+            live.base(active_conf) + 'api/study_candidate',
+            data=json.dumps({'no': 1, 'title': '珀莱雅红宝石面霜'}).encode('utf-8'),
+            headers={'Content-Type': 'application/json', 'Origin': 'null'},
+            method='POST',
+        )
+        with self.opener.open(req, timeout=3) as resp:
+            ack = json.load(resp)
+            self.assertTrue(ack['ok'])
+            self.assertTrue(ack['data']['accepted'])
+
+        # Poll /state?since=1 until async study completes and writes rev 2
+        polled = None
+        for _ in range(50):
+            with self.opener.open(live.base(active_conf) + 'state?since=1', timeout=2) as r:
+                polled = json.load(r)
+            if polled.get('changed'):
+                break
+            time.sleep(0.05)
+        self.assertIsNotNone(polled)
+        self.assertTrue(polled.get('changed'))
+        self.assertEqual(polled.get('view'), 'analysis')
+        self.assertEqual(polled['payload']['title'], '珀莱雅红宝石面霜')
+
+    def test_sse_cap_evicts_oldest_client(self):
+        desk = live.Desk(StubClient(self.state_dir), 'conv-cap', self.state_dir)
+        queues = [desk.subscribe_sse() for _ in range(live.MAX_SSE_CLIENTS + 1)]
+        self.assertEqual(len(desk._sse_clients), live.MAX_SSE_CLIENTS)
+        self.assertIsNone(queues[0].get_nowait())
+        self.assertNotIn(queues[0], desk._sse_clients)
+
+    def test_eaddrinuse_rebinds_ephemeral_port_and_updates_conf(self):
+        conv = 'conv-eaddr'
+        conf, _ = live.reserve(self.state_dir, conv)
+        # Occupy the reserved port with a foreign non-HTTP socket
+        blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            blocker.bind(('127.0.0.1', conf['port']))
+            blocker.listen(1)
+            desk = live.Desk(StubClient(self.state_dir), conv, self.state_dir)
+            server, active_conf = live.bind_server(desk, conf, directory=self.state_dir, conversation=conv)
+            self.assertIsNotNone(server)
+            try:
+                self.assertNotEqual(active_conf['port'], conf['port'])
+                persisted = json.loads(live.conf_file(self.state_dir, conv).read_text('utf-8'))
+                self.assertEqual(persisted['port'], active_conf['port'])
+            finally:
+                server.server_close()
+        finally:
+            blocker.close()
+
+    def test_allow_reuse_address_windows_policy_and_sweep_stale(self):
+        self.assertEqual(live.LocalHTTPServer.allow_reuse_address, os.name != 'nt')
+        # Create an orphan stale live/*.json older than 3 hours
+        stale = self.state_dir / 'live' / 'deadbeef000011112222333344445555.json'
+        stale.parent.mkdir(parents=True, exist_ok=True)
+        stale.write_text(json.dumps({'port': 59999, 'key': 'a' * 24, 'started_at': time.time() - live.LONGEST - 60}), encoding='utf-8')
+        removed = live.sweep_stale(self.state_dir)
+        self.assertEqual(removed, 1)
+        self.assertFalse(stale.exists())
+
+    def test_live_contextvar_always_reset_even_on_error(self):
+        self.assertIsNone(card_kit.LIVE.get())
+        failing = StubClient(self.state_dir, sends=[ClientError('UPSTREAM_ERROR', 'boom')])
+        with self.assertRaises(ClientError):
+            service.handle(failing, {'op': 'send', 'conversation': 'conv-err', 'text': '面膜', 'host': 'workbuddy'}, 'md', str(self.out_dir))
+        self.assertIsNone(card_kit.LIVE.get())
+
+    def test_non_workbuddy_hosts_zero_js_and_no_live_command(self):
+        for host in ('qoder', 'doubao', 'qianwen', 'lingguang', 'today', 'default'):
+            with self.subTest(host=host):
+                client = StubClient(self.state_dir, sends=[_product_reply()])
+                out = service.handle(client, {'op': 'send', 'conversation': 'c-' + host, 'text': '推荐面膜', 'host': host}, 'html', str(self.out_dir))
+                self.assertNotIn('live_command', out)
+                self.assertNotIn('card_pushed', out)
+                if out.get('html_file') and str(out['html_file']).endswith('.html'):
+                    self.assertNotIn('<script', Path(out['html_file']).read_text('utf-8').lower())
+
+    def test_pre_normalizes_buyer_cashier_and_mobile_paths(self):
+        client = StubClient(
+            self.state_dir,
+            sends=[{
+                'ok': True,
+                'status': 'completed',
+                'answer': {
+                    'value': {
+                        'content': (
+                            '[去付款](https://buyer.filtalgo.com/payment/cashier?paymentScene=TRADE&orderSn=T2026122701)\n'
+                            '[购物车](https://buyer.filtalgo.com/cart)\n'
+                            '[我的地址](https://buyer.filtalgo.com/user/home/orderCenter/myAddress)'
+                        )
+                    }
+                },
+            }],
+            environment='pre',
+            buyer_origin='https://pre-m.filtalgo.com',
+        )
+        out = service.handle(client, {'op': 'send', 'conversation': 'c-pre-norm', 'text': '看结算', 'host': 'doubao'}, 'md', str(self.out_dir))
+        display = Path(out['display_file']).read_text('utf-8')
+        self.assertIn('https://pre-m.filtalgo.com/pages/mine/payment/payOrder?trade_sn=T2026122701', display)
+        self.assertIn('https://pre-m.filtalgo.com/pages/tabbar/cart', display)
+        self.assertIn('https://pre-m.filtalgo.com/pages/mine/address/manager', display)
+        self.assertNotIn('https://buyer.filtalgo.com/', display)
+
+    def test_logout_clears_mcp_member_auth_files(self):
+        auth = member_auth.MemberAuth(
+            state_dir=self.state_dir,
+            auth_origin='https://service.filtalgo.com',
+            gateway_origin='https://filtalgo.com',
+            client_id='cli_45967998b39d33fef027f496f95fe021',
+            transport=lambda *args: (200, b'{}'),
+        )
+        auth.member_store.write({
+            'auth_origin': 'https://service.filtalgo.com',
+            'gateway_origin': 'https://filtalgo.com',
+            'client_id': 'cli_45967998b39d33fef027f496f95fe021',
+            'access_token': 'at_123',
+            'refresh_token': 'rt_123',
+            'expires_at': time.time() + 600,
+        })
+        self.assertTrue((self.state_dir / 'member-auth.json').is_file())
+        client = StubClient(self.state_dir)
+        # Prevent network call during logout revoke by overriding transport via env-free local file removal check
+        with patch.object(member_auth.MemberAuth, '_post_json', return_value={}):
+            out = service.handle(client, {'op': 'logout', 'conversation': 'c-logout', 'host': 'workbuddy'}, 'md', str(self.out_dir))
+        self.assertTrue(out['ok'])
+        self.assertEqual(client.logged_out, 1)
+        self.assertFalse((self.state_dir / 'member-auth.json').exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

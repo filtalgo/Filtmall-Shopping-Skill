@@ -2,6 +2,12 @@
 
 访客身份仅用于连接 Control 会话与公开查询，**不等于商城会员授权**。涉及购物车、收货地址、优惠券、结算、订单、物流、售后与部分客服场景时，按本参考处理授权与交易确认。
 
+## 双 OAuth 解耦与隔离（v3.1.0）
+
+- **Auth A（Control 对话委托授权）**：用于对话侧商品发现、站外深度分析及 A2A 兜底，保存在 `state.json`。在 WorkBuddy 单卡模式下，若对话返回 `authorization_required`，单卡顶部展示非阻塞授权横幅（`a2a_auth_banner`），不会清空或打断卡片内已登录的会员直连会话。
+- **Auth B（MCP 会员 OAuth Device Flow）**：WorkBuddy 单卡内加购、改车、地址、结算、订单、物流、售后等直连操作直接通过 `{auth_origin}/oauth2/{device_authorization,device/status,token,revoke}` 完成设备授权与刷新，凭据按 `(auth_origin, gateway_origin, client_id)` 三元组严格隔离保存在本机私有目录 `member-auth.json` / `device-auth.json`，`access_token`/`refresh_token`/`device_code` 物理禁止写入 HTML、API 响应、SSE 或日志。未登录点击加购后，完成授权会先实时核验价格与库存（跳过缓存），价格变动或无货时中止加购并明示原因。
+- **统一退出**：执行 `{"op":"logout","conversation":"<同一对话标识>"}` 时，除退出本机 Control 访客/平台身份外，也会一并尝试撤销并清理本机 `member-auth.json` 与 `device-auth.json`。
+
 ## 会员授权与恢复原任务
 
 1. **展示真实授权链接并结束本轮**：当服务返回 `status="authorization_required"` 或携带 `authorization_url` 时，以“前往授权”等 Markdown 可点击文字展示该验证链接，目标完整保留返回值，不显示原始 URL。宿主要求展示 HTML 卡片时应答还会带 `login_file`（登录卡，按钮就是同一个 `authorization_url`），先打开它，聊天里的文字链接照给。说明完成登录授权后告知即可继续，本轮立即结束，不轮询刷屏、不改写链接参数。卡片已用 `live_command` 接通时，登录完成后卡片会自动继续原来的操作；用户回来说已登录，仍按下一条 `resume`，不会重复执行。

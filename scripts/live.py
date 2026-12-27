@@ -1,425 +1,769 @@
 #!/usr/bin/env python3
-"""让右侧的卡片能直接登录、加购、改购物车和提交订单。
+"""WorkBuddy single-card local daemon (127.0.0.1 only, SSE + Poll + Direct MCP API).
 
-    python3 live.py --conversation <对话标识>      在宿主的后台任务里运行，右侧页面关掉一阵子后自己结束
+Run as a host background task:
+    python scripts/live.py --conversation <conversation_id> [--user-key <user_key>]
 
-卡片只能通过带钥匙的本机地址（127.0.0.1）交来几种固定操作，这里把它写成一句明确的话，
-用同一个 conversation 走和聊天完全一样的 service.handle，所以登录状态和购物车两边是同一份。
-宿主只在命令运行期间放行读写文件，所以它必须是一条后台命令，不能由别的命令顺手拉起来。
+Endpoints under http://127.0.0.1:<port>/<key>/:
+  - GET  /<key>/ping           Daemon health & auth status
+  - GET  /<key>/state?since=N  Latest single-card state snapshot (poll fallback)
+  - GET  /<key>/events?since=N Server-Sent Events stream (<= 4 clients, 20s heartbeat)
+  - POST /<key>/internal/push  Reload live/<conv_hash>.state.json & broadcast SSE
+  - POST /<key>/api/<action>   Direct MCP ShopActions dispatch (plus async study_candidate)
+  - OPTIONS /<key>/*           Strict CORS preflight (no wildcard '*')
 """
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
+import os
+import queue
 import re
 import secrets
 import shlex
 import shutil
 import socket
+import subprocess
 import sys
 import threading
 import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import card_kit
+import env_origin
+import member_auth
+import runtime_env
+import shop_actions
 
-IDLE = 30 * 60.0      # 页面这么久没来问过，就当关了
-LONGEST = 3 * 3600.0  # 再久也结束
-LOGIN = 15 * 60.0     # 等登录最多这么久
-MAX_BODY = 20_000
+IDLE = 30 * 60.0       # Idle auto-exit after 30 minutes without client activity
+LONGEST = 3 * 3600.0   # Hard upper lifetime of 3 hours
+MAX_BODY = 65_536      # 64 KB request body cap (413 if exceeded)
+MAX_SSE_CLIENTS = 4    # Cap concurrent SSE streams per conversation (evict oldest)
+SSE_HEARTBEAT = 20.0   # SSE comment heartbeat interval in seconds
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-# 每种操作办完最想看到的卡片，前面的优先
-WANTS = {'checkout': ('checkout', 'address', 'cart'), 'ship': ('checkout', 'address'), 'submit': ('checkout', 'orders'), 'address': ('address', 'checkout'), 'study': ('analysis', 'candidates')}
-CARDS = ('cart', 'checkout', 'orders', 'address', 'after_sale', 'logistics', 'customer_service', 'detail', 'compare', 'analysis', 'candidates', 'page')
-WRITES = ('add', 'save', 'submit')
 
 
 class Wrong(Exception):
-    """页面交来的内容不对，或者现在还不能这样做。原话给用户看。"""
+    """Validation error safe to display directly to the user."""
 
 
-# —— 地址和钥匙：每段对话一份，重开后沿用，已经打开的卡片能接着用 ——
-def _conf_file(directory: Path, conversation: str) -> Path:
-    return Path(directory) / 'live' / (hashlib.sha256(conversation.encode()).hexdigest()[:32] + '.json')
+def conv_hash(conversation: str) -> str:
+    return hashlib.sha256(str(conversation).encode('utf-8')).hexdigest()[:32]
 
 
-def running(conf: dict[str, Any]) -> bool:
-    try:
-        with OPENER.open(base(conf) + 'ping', timeout=0.4) as got:
-            return bool(json.load(got).get('ok'))
-    except (OSError, ValueError):
-        return False
+def _live_dir(directory: str | Path) -> Path:
+    return Path(directory) / 'live'
+
+
+def _conf_store(directory: str | Path, conversation: str) -> member_auth.LockedJsonFile:
+    return member_auth.LockedJsonFile(_live_dir(directory), conv_hash(conversation) + '.json', 'live.lock')
+
+
+def _state_store(directory: str | Path, conversation: str) -> member_auth.LockedJsonFile:
+    ch = conv_hash(conversation)
+    return member_auth.LockedJsonFile(_live_dir(directory), ch + '.state.json', 'live-' + ch + '.lock')
+
+
+def conf_file(directory: str | Path, conversation: str) -> Path:
+    return _live_dir(directory) / (conv_hash(conversation) + '.json')
+
+
+def state_file(directory: str | Path, conversation: str) -> Path:
+    return _live_dir(directory) / (conv_hash(conversation) + '.state.json')
 
 
 def base(conf: dict[str, Any]) -> str:
-    return 'http://127.0.0.1:%d/%s/' % (conf['port'], conf['key'])
+    return 'http://127.0.0.1:%d/%s/' % (int(conf['port']), conf['key'])
 
 
-def _free(port: int) -> int:
-    with socket.socket() as probe:
-        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        probe.bind(('127.0.0.1', port))
-        return probe.getsockname()[1]
-
-
-def reserve(directory: Path, conversation: str) -> tuple[dict[str, Any], bool]:
-    """给这段对话定一个地址。返回（地址和钥匙，是不是已经在运行）。"""
-    file = _conf_file(directory, conversation)
+def running(conf: dict[str, Any], timeout: float = 0.4) -> bool:
     try:
-        conf = json.loads(file.read_text('utf8'))
-        if type(conf['port']) is not int or not re.fullmatch(r'[\w-]{20,64}', conf['key']):
-            conf = {}
-    except (OSError, ValueError, KeyError, TypeError):
-        conf = {}
-    if conf and running(conf):
-        return conf, True
+        port = int(conf.get('port') or 0)
+        key = str(conf.get('key') or '')
+        if not 1 <= port <= 65535 or not re.fullmatch(r'[\w-]{20,64}', key):
+            return False
+        with OPENER.open(base(conf) + 'ping', timeout=timeout) as resp:
+            data = json.load(resp)
+            return isinstance(data, dict) and bool(data.get('ok'))
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def push_state(conf: dict[str, Any], rev: int, turn_id: str = '', timeout: float = 0.5) -> bool:
+    """Notify a running live daemon to reload live/<conv_hash>.state.json and broadcast SSE."""
     try:
-        port = _free(conf.get('port', 0))
-    except OSError:
-        port, conf = _free(0), {}
-    conf = {'port': port, 'key': conf.get('key') or secrets.token_urlsafe(24)}
-    file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    file.touch(mode=0o600)
-    file.write_text(json.dumps(conf), 'utf8')
-    return conf, False
+        body = json.dumps({'rev': int(rev), 'turn_id': str(turn_id or '')}, ensure_ascii=False).encode('utf-8')
+        req = urllib.request.Request(
+            base(conf) + 'internal/push',
+            data=body,
+            headers={'Content-Type': 'application/json', 'Accept': 'application/json'},
+            method='POST',
+        )
+        with OPENER.open(req, timeout=timeout) as resp:
+            data = json.load(resp)
+            return isinstance(data, dict) and bool(data.get('ok'))
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def _free(port: int = 0) -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        if os.name != 'nt':
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        probe.bind(('127.0.0.1', int(port or 0)))
+        return int(probe.getsockname()[1])
+
+
+def sweep_stale(directory: str | Path, *, now: float | None = None, max_age: float = LONGEST,
+                keep_hash: str = '') -> int:
+    """Remove orphan live/*.json files older than max_age whose /ping no longer responds."""
+    folder = _live_dir(directory)
+    if not folder.is_dir() or folder.is_symlink():
+        return 0
+    current = time.time() if now is None else float(now)
+    removed = 0
+    for entry in list(folder.glob('*.json')):
+        name = entry.name
+        if name.endswith('.state.json') or entry.is_symlink():
+            continue
+        stem = name[:-5]
+        if keep_hash and stem == keep_hash:
+            continue
+        try:
+            raw = json.loads(entry.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            raw = {}
+        started_at = raw.get('started_at') if isinstance(raw, dict) else None
+        try:
+            age = current - float(started_at) if isinstance(started_at, (int, float)) else (current - entry.stat().st_mtime)
+        except OSError:
+            continue
+        if age < max_age:
+            continue
+        if isinstance(raw, dict) and running(raw, timeout=0.25):
+            continue
+        try:
+            entry.unlink(missing_ok=True)
+            removed += 1
+        except OSError:
+            pass
+    return removed
+
+
+def _valid_conf(conf: Any) -> bool:
+    return (
+        isinstance(conf, dict)
+        and type(conf.get('port')) is int
+        and 1 <= conf['port'] <= 65535
+        and isinstance(conf.get('key'), str)
+        and bool(re.fullmatch(r'[\w-]{20,64}', conf['key']))
+    )
+
+
+def reserve(directory: str | Path, conversation: str, *, environment: str = '',
+            card_path: str = '') -> tuple[dict[str, Any], bool]:
+    """Reserve a localhost port + 192-bit secret key for a conversation.
+
+    Returns (conf, is_already_running). Sweeps stale >3h orphan confs on entry.
+    """
+    ch = conv_hash(conversation)
+    sweep_stale(directory, keep_hash=ch)
+    store = _conf_store(directory, conversation)
+    with store.locked():
+        existing = store.read_unlocked()
+        if not _valid_conf(existing):
+            existing = {}
+        if existing and running(existing):
+            if card_path and existing.get('card_path') != card_path:
+                updated = dict(existing, card_path=card_path)
+                store.write_unlocked(updated)
+                return updated, True
+            return existing, True
+        try:
+            port = _free(existing.get('port', 0))
+        except OSError:
+            port = _free(0)
+            existing = {}
+        conf = {
+            'port': port,
+            'key': existing.get('key') or secrets.token_urlsafe(24),
+            'pid': os.getpid(),
+            'environment': environment or existing.get('environment') or 'prod',
+            'started_at': time.time(),
+            'card_path': card_path or existing.get('card_path') or '',
+        }
+        store.write_unlocked(conf)
+        return conf, False
+
+
+def read_state(directory: str | Path, conversation: str) -> dict[str, Any] | None:
+    store = _state_store(directory, conversation)
+    try:
+        data = store.read()
+    except (OSError, member_auth.AuthError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def write_state(directory: str | Path, conversation: str, state: dict[str, Any]) -> dict[str, Any]:
+    """Atomically write live/<conv_hash>.state.json with monotonically increasing rev."""
+    store = _state_store(directory, conversation)
+    with store.locked():
+        prev = store.read_unlocked() or {}
+        prev_rev = int(prev.get('rev') or 0) if isinstance(prev.get('rev'), int) else 0
+        req_rev = int(state.get('rev') or 0) if isinstance(state.get('rev'), int) else 0
+        next_rev = max(req_rev, prev_rev + 1)
+        clean = card_kit.sanitize_state_value(dict(state))
+        clean['rev'] = next_rev
+        clean['updated_at'] = time.time()
+        store.write_unlocked(clean)
+        return clean
 
 
 def command(conversation: str, user_key: str = 'local') -> str:
-    words = ['python3', str(Path(__file__).resolve()), '--conversation', conversation]
-    return shlex.join(words + (['--user-key', user_key] if user_key != 'local' else []))
+    """Build a platform-safe background launch command (Windows list2cmdline / POSIX shlex)."""
+    py = sys.executable or ('python' if os.name == 'nt' else 'python3')
+    words = [py, str(Path(__file__).resolve()), '--conversation', str(conversation)]
+    if user_key and user_key != 'local':
+        words += ['--user-key', str(user_key)]
+    return subprocess.list2cmdline(words) if os.name == 'nt' else shlex.join(words)
 
 
-# —— 把一次点击写成一句明确的话 ——
-def _number(body: dict[str, Any], name: str) -> str:
-    value = str(body.get(name) or '')
-    if not re.fullmatch(r'[\w-]{1,64}', value):
-        raise Wrong('商品信息不完整，请在对话中说明要买哪一款')
-    return value
+def _fallback_target(client: Any) -> Any:
+    target = getattr(client, 'target', None)
+    if target is not None:
+        return target
+    env_name = getattr(client, 'environment', None)
+    env_name = env_name if isinstance(env_name, str) and env_name in ('prod', 'pre') else 'prod'
+    origins = env_origin.derive_origins(env_name)
+    return SimpleNamespace(
+        environment=env_name,
+        control_url=getattr(client, 'control_url', env_origin.PROD_CONTROL_ORIGIN),
+        agent_id=getattr(client, 'agent_id', 'filtmall-shopping-skill'),
+        buyer_mobile_origin=getattr(client, 'buyer_mobile_origin', origins['buyer_mobile_origin']),
+        buyer_pc_origin=getattr(client, 'buyer_pc_origin', origins['buyer_pc_origin']),
+        gateway_origin=getattr(client, 'gateway_origin', origins['gateway_origin']),
+        auth_origin=getattr(client, 'auth_origin', origins['auth_origin']),
+        device_client_id=getattr(client, 'device_client_id', runtime_env.DEFAULT_DEVICE_CLIENT_ID),
+        regions_file=runtime_env.DATA_DIR / ('regions-%s.json' % env_name),
+    )
 
 
-def _title(value: Any) -> str:
-    """商品名只用来让人看得懂，换行和引号去掉，免得混进别的意思。"""
-    return re.sub(r'[\x00-\x1f\x7f「」“”"\'`<>{}\[\]]+', ' ', str(value or '')).strip()[:60] or '商品'
-
-
-def _count(value: Any) -> int:
-    if type(value) is not int or not 1 <= value <= 99:
-        raise Wrong('数量需要在 1 到 99 之间')
-    return value
-
-
-def sentence(act: str, body: dict[str, Any], preview: dict[str, Any] | None) -> str:
-    """每句都写清对象和范围。写操作说明用户已经在卡片上点了确认。"""
-    if act in ('login', 'cart'):
-        return '查看我的筛电购物车。只查询，不做修改。'
-    if act == 'study':  # 选了站外候选里的哪一个；完整名称和链接由 service 从存着的候选里补
-        number = str(body.get('no') or '')
-        if not re.fullmatch('[1-6]', number):
-            raise Wrong('请重新选择要分析的商品')
-        return '就看第 %s 个：%s' % (number, _title(body.get('title')))
-    if act == 'add':
-        price = re.sub(r'[^\d.]', '', str(body.get('price') or ''))[:12]
-        return ('把这件商品加入我的筛电购物车：「%s」，goodsId %s，skuId %s，数量 %d%s。我已在商品卡片上点了“加入购物车”，这就是确认，直接执行。'
-                '只加这一件，购物车里的其他商品不动，加完给我看购物车。') % (
-                    _title(body.get('title')), _number(body, 'goods'), _number(body, 'sku'), _count(body.get('n', 1)), '，页面价 ¥%s' % price if price else '')
-    if act == 'save':
-        rows = body.get('changes')
-        if not isinstance(rows, list) or not 1 <= len(rows) <= 50 or not all(isinstance(row, dict) for row in rows):
-            raise Wrong('没有要更新的内容')
-        lines = []
-        for row in rows:
-            name = '「%s」（skuId %s）' % (_title(row.get('title')), _number(row, 'sku'))
-            if row.get('gone') is True:
-                lines.append(name + '：从购物车删除')
-                continue
-            told = (['数量改为 %d' % _count(row['n'])] if 'n' in row else []) + ([('勾选' if row['on'] else '取消勾选')] if type(row.get('on')) is bool else [])
-            if not told:
-                raise Wrong('没有要更新的内容')
-            lines.append(name + '：' + '，'.join(told))
-        return '按下面调整我的筛电购物车。我已在购物车卡片上点了“更新购物车”，这就是确认，直接执行。没列出的商品不动，改完给我看购物车。\n' + '\n'.join(lines)
-    if act == 'checkout':
-        return '用我的筛电购物车里现在已勾选的商品做一次结算预览，列出商品、收货地址、优惠、运费和应付金额。只预览，不要提交订单，也不要改动勾选。'
-    if act == 'address':
-        return '列出我的筛电收货地址，用于这次购物车结算。只查询，不做修改。'
-    if act == 'ship':
-        return '这次结算寄到 address_id 为 %s 的收货地址，然后重新给我结算预览。只预览，不要提交订单。' % _number(body, 'address')
-    if act == 'submit':
-        if not preview:
-            raise Wrong('请先核对订单，再提交')
-        if str(body.get('total') or '') != preview['total']:
-            raise Wrong('应付金额有变化，请重新核对后再提交')
-        return ('提交订单。我已在确认订单卡片上核对了商品、收货地址和应付金额 %s，并点了“提交订单”，这就是确认。'
-                '只有和刚才的预览完全一致才提交；有任何不一致就不要提交，重新给我预览。提交后给我付款链接，付款由我自己完成。') % preview['total']
-    raise Wrong('不支持这个操作')
-
-
-def explain(code: str) -> str:
-    return {'AUTHORIZATION_EXPIRED': '登录链接已过期，请重新操作', 'AUTHORIZATION_FAILED': '登录没有完成，请重新操作',
-            'IDENTITY_EXPIRED': '连接已失效，请在对话中重新提问'}.get(code, '暂时没有办成，请稍后再试，或在对话中说明')
+def _clean_title(value: Any) -> str:
+    return re.sub(r'[\x00-\x1f\x7f「」“”"\'`<>{}\[\]]+', ' ', str(value or '')).strip()[:80] or '商品'
 
 
 class Desk:
-    """一段对话的柜台：来的都收下，按先后一件一件办。"""
+    """Per-conversation single-card controller: direct MCP ShopActions + SSE fan-out + async A2A study."""
 
-    def __init__(self, client: Any, conversation: str, out_dir: str, pace: float = 1.0) -> None:
-        # out_dir 不能是聊天那边放卡片的文件夹：里面一多文件，WorkBuddy 就把打开着的卡片重新载入
-        self.client, self.conversation, self.out_dir, self.pace = client, conversation, str(Path(out_dir) / secrets.token_hex(8)), pace
-        self.lock, self.touched = threading.Lock(), time.time()
-        self.jobs: dict[str, dict[str, Any]] = {}
-        self.line: list[str] = []  # 正在办的排第一，后面是等着的
-        self.preview: dict[str, Any] | None = None
+    def __init__(
+        self,
+        client: Any,
+        conversation: str,
+        state_dir: str | Path,
+        *,
+        target: Any = None,
+        shop: shop_actions.ShopActions | None = None,
+        out_dir: str | Path | None = None,
+        pace: float = 1.0,
+    ) -> None:
+        self.client = client
+        self.conversation = str(conversation)
+        self.state_dir = Path(state_dir)
+        self.target = target or _fallback_target(client)
+        self.shop = shop or shop_actions.ShopActions(self.target, self.state_dir, a2a_client=client)
+        self.out_dir = str(Path(out_dir or (self.state_dir / 'live')) / ('job-' + secrets.token_hex(6)))
+        self.pace = float(pace)
+        self.lock = threading.Lock()
+        self.touched = time.time()
+        self._sse_clients: list[queue.Queue[str | None]] = []
+        self._busy_jobs: dict[str, dict[str, Any]] = {}
+        self._latest_state: dict[str, Any] = read_state(self.state_dir, self.conversation) or {}
 
-    @property
-    def busy(self) -> str:
-        return self.line[0] if self.line else ''
-
-    # —— 页面来的 ——
-    def start(self, body: dict[str, Any]) -> dict[str, Any]:
-        act = str(body.get('act') or '')
-        text = '' if act == 'resume' else sentence(act, body, self.preview)
-        with self.lock:
-            same = self._same(act, text)
-            if same:
-                return {'job': same}
-            if act == 'submit' and self.line:
-                raise Wrong('前面的操作完成后，请重新核对订单再提交')
-            name = secrets.token_hex(8)
-            self.jobs[name] = {'state': 'queued', 'act': act, 'text': text, 'body': body}
-            self.line.append(name)
-            if act in WRITES + ('ship',):
-                self.preview = None  # 购物车或地址要变了，之前核对的不算数；一次预览也只能提交一次
-            if len(self.line) == 1:
-                threading.Thread(target=self._work, daemon=True).start()
-        return {'job': name}
-
-    def _same(self, act: str, text: str) -> str:
-        """同一件事还没办完又点了一次，就接着等原来那件，不办两遍。"""
-        if act == 'resume':
-            return self.busy
-        for name in self.line if act in WRITES else self.line[-1:]:  # 查看类的只看最后一件，中间隔着改动就得重新查
-            if self.jobs[name]['text'] == text:
-                return name
-        return ''
-
-    def look(self, name: str) -> dict[str, Any]:
-        job = self.jobs.get(name) or {'state': 'failed', 'say': '这一步没有记录，请重新操作'}
-        first = self.jobs.get(self.busy) or {}
-        if job['state'] == 'queued' and first.get('state') == 'login':  # 前面那件在等登录，这件也一样要登录
-            return {'state': 'login', 'act': job['act'], 'html': first.get('html', '')}
-        return {key: value for key, value in job.items() if key in ('state', 'act', 'html', 'kind', 'say', 'signed')}
-
-    def cancel(self) -> dict[str, Any]:
-        """用户明确点了取消登录。只清掉这次还没完成的登录。"""
-        job = self.jobs.get(self.busy)
-        if job and job['state'] == 'login':
-            job['stop'] = True
-        return {'ok': True}
-
-    def signed(self) -> bool:
-        try:
-            value = self.client.conversation(self.conversation)
-        except Exception:  # 还没有会话，自然没登录
-            return False
-        return bool(value.get('delegation_id') or value.get('oauth_revoke_path'))
-
-    # —— 办事 ——
-    def _work(self) -> None:
-        while True:
-            name = self.busy
-            job = self.jobs[name]
-            job['state'] = 'working'
-            if job['act'] in WRITES + ('ship',):
-                self.preview = None  # 排队期间可能又核对过一次，轮到改动时一样作废
-            result = self._run(job, job['act'], job['body'], job['text'])
-            shutil.rmtree(self.out_dir, ignore_errors=True)  # 卡片内容已经取出来了，里面有地址和订单，不留
-            with self.lock:
-                self.line.pop(0)
-                if result.pop('halt', False):  # 没登录成，后面排着的也办不了，一起告诉页面
-                    for other in self.line:
-                        self.jobs[other].update(result)
-                    self.line.clear()
-                job.update(result)
-                if not self.line:
-                    return
-
-    def _call(self, request: dict[str, Any]) -> dict[str, Any]:
-        import service  # 放在这里引入，service 也要用到本文件
-        card_kit.LIVE.set({'signed': self.signed(), 'inner': True})
-        return service.handle(self.client, {'conversation': self.conversation, 'host': 'workbuddy', **request}, 'html', self.out_dir)
-
-    def _settle(self, job: dict[str, Any], got: dict[str, Any]) -> dict[str, Any] | None:
-        """需要登录就把登录卡交给页面，一直等到登录完成。返回 None 是用户取消了。"""
-        until = time.time() + LOGIN
-        while got.get('status') == 'authorization_required':
-            if job.get('stop'):
-                self._call({'op': 'auth-reset'})
-                return None
-            if job['state'] != 'login':
-                job.update(state='login', html=card_of(got, ('login',))[1])
-            if time.time() > until:
-                raise Wrong('登录等待超时，请重新操作')
-            time.sleep(self.pace)  # 问得勤一点，取消才跟手；真正隔多久问一次服务器，由 client 按规定的间隔把关
-            # 先只问登录好没好，好了再接着办，免得每问一次就存一张登录卡
-            if self.client.complete_authorization(self.conversation, time.monotonic()) is not None:
-                continue
-            job['state'] = 'working'
-            got = self._call({'op': 'resume', 'timeout': 120})
-        job['state'] = 'working'
-        return got
-
-    def _ask(self, job: dict[str, Any], text: str) -> dict[str, Any] | None:
-        """对话那边还有没核对完的请求时，新的话不会提交，所以先核对完，再说一次是安全的。"""
-        from client import ClientError
-        try:
-            got = self._call({'op': 'send', 'text': text})
-            job['sent'] = True
-            return self._settle(job, got)
-        except ClientError as exc:
-            if exc.code not in ('RESUME_REQUIRED', 'PENDING_INPUT') or job.get('sent') or self._mine(text):
-                raise
-        if self._settle(job, self._call({'op': 'resume', 'timeout': 60})) is None:
-            return None
-        got = self._call({'op': 'send', 'text': text})
-        job['sent'] = True
-        return self._settle(job, got)
-
-    def _mine(self, text: str) -> bool:
-        """没核对完的正是这句话，说明已经交上去了，不能再说一遍。"""
+    def a2a_signed(self) -> bool:
         try:
             value = self.client.conversation(self.conversation)
         except Exception:
             return False
-        return (value.get('pending') or {}).get('text') == text
+        return isinstance(value, dict) and bool(value.get('delegation_id') or value.get('oauth_revoke_path'))
 
-    def _run(self, job: dict[str, Any], act: str, body: dict[str, Any], text: str) -> dict[str, Any]:
-        from client import ClientError
-        failed = lambda say, halt=False: {'state': 'failed', 'say': say, 'html': '', 'halt': halt}
-        no_login = ('AUTHORIZATION_EXPIRED', 'AUTHORIZATION_FAILED')
+    def mcp_status(self) -> dict[str, Any]:
         try:
+            status = self.shop.auth.status()
+            return status if isinstance(status, dict) else {}
+        except Exception:
+            return {'signed': False, 'status': 'signed_out', 'member_tail': ''}
+
+    def has_busy_jobs(self) -> bool:
+        with self.lock:
+            return bool(self._busy_jobs)
+
+    def _open_trades(self) -> list[dict[str, Any]]:
+        snaps = getattr(self.shop, '_checkout_snapshots', None)
+        if not isinstance(snaps, dict):
+            return []
+        out = []
+        with self.shop._lock:
+            for sid, snap in list(snaps.items())[:5]:
+                if isinstance(snap, dict):
+                    out.append(card_kit.sanitize_state_value({
+                        'checkout_session_id': str(sid),
+                        'order_sn': str(snap.get('order_sn') or ''),
+                        'amount_cents': snap.get('amount_cents'),
+                    }))
+        return out
+
+    def _reload_state(self) -> dict[str, Any]:
+        disk = read_state(self.state_dir, self.conversation)
+        with self.lock:
+            if isinstance(disk, dict):
+                disk_rev = int(disk.get('rev') or 0) if isinstance(disk.get('rev'), int) else 0
+                cur_rev = int(self._latest_state.get('rev') or 0) if isinstance(self._latest_state.get('rev'), int) else 0
+                if disk_rev >= cur_rev:
+                    self._latest_state = disk
+            return dict(self._latest_state)
+
+    def _enriched_state(self, state: dict[str, Any]) -> dict[str, Any]:
+        ms = self.mcp_status()
+        clean = card_kit.sanitize_state_value(dict(state or {}))
+        rev = int(clean.get('rev') or 0) if isinstance(clean.get('rev'), int) else 0
+        mcp_signed = bool(ms.get('signed'))
+        a2a_signed = self.a2a_signed()
+        member_tail = str(ms.get('member_tail') or clean.get('memberTail') or '')
+        clean.update({
+            'changed': True,
+            'rev': rev,
+            'environment': str(getattr(self.target, 'environment', None) or clean.get('environment') or 'prod'),
+            'mcp_signed': mcp_signed,
+            'mcpSigned': mcp_signed,
+            'a2a_signed': a2a_signed,
+            'a2aSigned': a2a_signed,
+            'member_tail': member_tail,
+            'memberTail': member_tail,
+            'open_trades': self._open_trades(),
+            'auth_pending': ms.get('status') == 'pending',
+        })
+        return clean
+
+    def ping_payload(self) -> dict[str, Any]:
+        state = self._reload_state()
+        ms = self.mcp_status()
+        with self.lock:
+            busy_jobs = [dict(v) for v in self._busy_jobs.values()]
+        return {
+            'ok': True,
+            'rev': int(state.get('rev') or 0) if isinstance(state.get('rev'), int) else 0,
+            'environment': str(getattr(self.target, 'environment', 'prod') or 'prod'),
+            'mcp_signed': bool(ms.get('signed')),
+            'a2a_signed': self.a2a_signed(),
+            'member_tail': str(ms.get('member_tail') or ''),
+            'busy_jobs': busy_jobs,
+        }
+
+    def state_payload(self, since: int = 0) -> dict[str, Any]:
+        state = self._reload_state()
+        rev = int(state.get('rev') or 0) if isinstance(state.get('rev'), int) else 0
+        if since > 0 and rev <= since:
+            return {'changed': False, 'rev': rev}
+        return self._enriched_state(state)
+
+    def subscribe_sse(self) -> queue.Queue[str | None]:
+        q: queue.Queue[str | None] = queue.Queue(maxsize=32)
+        with self.lock:
+            while len(self._sse_clients) >= MAX_SSE_CLIENTS:
+                oldest = self._sse_clients.pop(0)
+                try:
+                    oldest.put_nowait(None)
+                except queue.Full:
+                    pass
+            self._sse_clients.append(q)
+        return q
+
+    def unsubscribe_sse(self, q: queue.Queue[str | None]) -> None:
+        with self.lock:
+            if q in self._sse_clients:
+                self._sse_clients.remove(q)
+
+    def close_all_sse(self) -> None:
+        with self.lock:
+            clients = list(self._sse_clients)
+            self._sse_clients.clear()
+        for q in clients:
             try:
-                got = self._settle(job, self._call({'op': 'resume', 'timeout': 120})) if act == 'resume' else self._ask(job, text)
-            except ClientError as exc:
-                if act == 'resume' or exc.code in no_login or not (job.get('sent') or self._mine(text)):
-                    raise
-                got = self._settle(job, self._call({'op': 'resume', 'timeout': 120}))  # 只核对结果，不重发
-            if got is None:
-                return failed('已取消登录', True)
-            kind, html = card_of(got, WANTS.get(act, ('cart',)) + CARDS)
-            if kind == 'checkout':
-                found = re.search(r'data-total="([^"]+)"', html)
-                self.preview = {'total': found.group(1)} if found else None
-            say = said(got)
-            if act == 'add' and not (kind == 'cart' and 'data-sku="%s"' % body.get('sku') in html):
-                return failed(say or '尚未确认是否加入，请先查看购物车')
-            return {'state': 'done', 'kind': kind, 'html': html, 'say': '' if kind else say or '已处理', 'signed': self.signed()}
-        except Wrong as exc:
-            return failed(str(exc), job['state'] == 'login')
-        except ClientError as exc:
-            unsure = act in WRITES and exc.code not in no_login and (job.get('sent') or self._mine(text))
-            return failed('结果尚未确认，请先查看购物车或订单，避免重复操作' if unsure else explain(exc.code), exc.code in no_login)
-        except Exception as exc:  # 这一件没办成，柜台照常开着
-            print('live: %s' % type(exc).__name__, file=sys.stderr)
-            return failed(explain(''))
+                q.put_nowait(None)
+            except queue.Full:
+                pass
+
+    def _format_sse_state(self, enriched: dict[str, Any]) -> str:
+        rev = int(enriched.get('rev') or 0)
+        data = json.dumps(enriched, ensure_ascii=False, separators=(',', ':'))
+        return 'event: state\nid: %d\ndata: %s\n\n' % (rev, data)
+
+    def broadcast_state(self, state: dict[str, Any] | None = None) -> int:
+        current = state if isinstance(state, dict) else self._reload_state()
+        enriched = self._enriched_state(current)
+        frame = self._format_sse_state(enriched)
+        with self.lock:
+            clients = list(self._sse_clients)
+        sent = 0
+        for q in clients:
+            try:
+                q.put_nowait(frame)
+                sent += 1
+            except queue.Full:
+                pass
+        return sent
+
+    def handle_push(self, body: dict[str, Any]) -> dict[str, Any]:
+        state = self._reload_state()
+        clients = self.broadcast_state(state)
+        rev = int(state.get('rev') or 0) if isinstance(state.get('rev'), int) else 0
+        return {'ok': True, 'clients': clients, 'rev': rev}
+
+    def _start_study_candidate(self, body: dict[str, Any]) -> dict[str, Any]:
+        number = str(body.get('no') or '').strip()
+        title = _clean_title(body.get('title'))
+        if number and not re.fullmatch(r'[1-6]', number):
+            return {
+                'ok': False,
+                'action': 'study_candidate',
+                'code': 'INVALID_PARAM',
+                'message': '请重新选择要分析的商品',
+                'retryable': False,
+                'auth_required': False,
+                'mcp_signed': bool(self.mcp_status().get('signed')),
+            }
+        job_id = 'study-' + secrets.token_hex(6)
+        candidate = {
+            'title': title,
+            'shop': _clean_title(body.get('shop') or '') if body.get('shop') else '',
+            'price': re.sub(r'[^\d.]', '', str(body.get('price') or ''))[:12],
+            'url': str(body.get('url') or '').strip(),
+            'open': '打开商品页' if str(body.get('url') or '').strip().startswith('https://') else '',
+            'code': str(body.get('code') or '').strip()[:80],
+        }
+        with self.lock:
+            self._busy_jobs[job_id] = {'job_id': job_id, 'action': 'study_candidate', 'started_at': time.time()}
+
+        def worker() -> None:
+            import outside
+            import service
+            tmp_out = Path(self.out_dir) / job_id
+            try:
+                saved = service.load_offers(self.client, self.conversation)
+                picked = outside.picked((saved or {}).get('offers'), '就看第 %s 个：%s' % (number, title)) if number else None
+                text = outside.ask_about(picked or candidate, (saved or {}).get('question') or '')
+                out = service.handle(
+                    self.client,
+                    {
+                        'op': 'send',
+                        'conversation': self.conversation,
+                        'text': text,
+                        'host': 'workbuddy',
+                        '_from_live': True,
+                    },
+                    'html',
+                    str(tmp_out),
+                )
+                prev = self._reload_state()
+                next_state = out.get('_single_card_state')
+                if isinstance(next_state, dict):
+                    merged = dict(next_state)
+                    if not merged.get('liveBase') and prev.get('liveBase'):
+                        merged['liveBase'] = prev['liveBase']
+                    written = write_state(self.state_dir, self.conversation, merged)
+                    with self.lock:
+                        self._latest_state = written
+                    self.broadcast_state(written)
+                elif out.get('authorization_url'):
+                    merged = dict(prev)
+                    merged['a2aAuthUrl'] = str(out['authorization_url'])
+                    written = write_state(self.state_dir, self.conversation, merged)
+                    with self.lock:
+                        self._latest_state = written
+                    self.broadcast_state(written)
+            except Exception as exc:
+                print('live study_candidate: %s' % type(exc).__name__, file=sys.stderr)
+            finally:
+                shutil.rmtree(tmp_out, ignore_errors=True)
+                with self.lock:
+                    self._busy_jobs.pop(job_id, None)
+
+        threading.Thread(target=worker, daemon=True).start()
+        return {
+            'ok': True,
+            'action': 'study_candidate',
+            'data': {'accepted': True, 'job_id': job_id},
+            'mcp_signed': bool(self.mcp_status().get('signed')),
+        }
+
+    def dispatch_action(self, action: str, body: dict[str, Any]) -> dict[str, Any]:
+        canonical = str(action or '').strip().replace('-', '_')
+        if canonical in ('study_candidate', 'study'):
+            return self._start_study_candidate(body)
+        result = self.shop.dispatch(canonical, body, self.conversation)
+        return card_kit.sanitize_state_value(result)
 
 
-def card_of(got: dict[str, Any], order: tuple[str, ...]) -> tuple[str, str]:
-    """这次返回的卡片里最该给用户看的一张，只取中间的内容。"""
-    for kind in order:
-        file = got.get(kind + '_file')
-        if not isinstance(file, str) or not file.endswith('.html'):
-            continue
-        found = re.search(r'<main class="commerce-page">(.*)</main>', Path(file).read_text('utf8'), re.S)
-        if found:
-            return kind, found.group(1)
-    return '', ''
+class LocalHTTPServer(ThreadingHTTPServer):
+    """127.0.0.1 HTTP server with Windows SO_REUSEADDR protection."""
+    allow_reuse_address = (os.name != 'nt')
+    daemon_threads = True
 
 
-def said(got: dict[str, Any]) -> str:
-    """没有卡片可看时，把回答的头几句给用户。"""
-    file = got.get('answer_file')
-    if not isinstance(file, str):
-        return ''
-    text = re.sub(r'!?\[([^\]]*)\]\([^)]*\)', r'\1', Path(file).read_text('utf8'))
-    text = re.sub(r'[*#>`|]+', '', text)
-    return re.sub(r'\s+', ' ', text).strip()[:160]
+def _is_addr_in_use(exc: OSError) -> bool:
+    return exc.errno == errno.EADDRINUSE or getattr(exc, 'winerror', None) == 10048
 
 
-def serve(desk: Desk, conf: dict[str, Any]) -> None:
-    host = '127.0.0.1:%d' % conf['port']
+def _create_handler(desk: Desk, conf: dict[str, Any], actual_port: int, stop_event: threading.Event):
+    expected_host = '127.0.0.1:%d' % actual_port
+    allowed_origins = (None, 'null', 'file://', 'http://127.0.0.1:%d' % actual_port)
+    secret_key = str(conf['key'])
 
     class Handler(BaseHTTPRequestHandler):
+        protocol_version = 'HTTP/1.1'
+
         def log_message(self, *args: Any) -> None:
             pass
 
-        def reply(self, value: dict[str, Any]) -> None:
-            body = json.dumps(value, ensure_ascii=False).encode()
-            self.send_response(200)
-            for name, text in (('Content-Type', 'application/json; charset=utf-8'), ('Access-Control-Allow-Origin', '*'), ('Cache-Control', 'no-store'), ('Content-Length', str(len(body)))):
-                self.send_header(name, text)
+        def _write_cors(self, origin: str | None) -> None:
+            if origin is not None:
+                self.send_header('Access-Control-Allow-Origin', origin)
+                self.send_header('Vary', 'Origin')
+
+        def _send_json(self, status: int, value: dict[str, Any], origin: str | None) -> None:
+            body = json.dumps(value, ensure_ascii=False).encode('utf-8')
+            self.send_response(status)
+            self._write_cors(origin)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Content-Length', str(len(body)))
             self.end_headers()
             self.wfile.write(body)
 
-        def handle_one(self) -> None:
-            # 只认本机地址和预览页（来源是 null 或本地文件），别的网页拿到地址也用不了
-            path = self.path.strip('/').split('/')
-            if self.headers.get('Host') != host or self.headers.get('Origin') not in (None, 'null', 'file://') or not secrets.compare_digest(path[0], conf['key']):
-                return self.send_error(403)
+        def _send_status(self, status: int, message: str = '', origin: str | None = None, *, include_cors: bool = False) -> None:
+            body = json.dumps({'ok': False, 'message': message or str(status)}, ensure_ascii=False).encode('utf-8')
+            self.send_response(status)
+            if include_cors:
+                self._write_cors(origin)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            if self.command != 'HEAD':
+                self.wfile.write(body)
+
+        def _authorize(self) -> tuple[list[str], dict[str, list[str]], str | None] | None:
+            parsed = urlsplit(self.path)
+            parts = [p for p in parsed.path.split('/') if p]
+            host_hdr = self.headers.get('Host')
+            origin = self.headers.get('Origin')
+            if (
+                host_hdr != expected_host
+                or origin not in allowed_origins
+                or len(parts) < 2
+                or not secrets.compare_digest(parts[0], secret_key)
+            ):
+                # Reject strictly BEFORE writing any CORS header.
+                self._send_status(403, 'Forbidden', include_cors=False)
+                return None
+            return parts, parse_qs(parsed.query), origin
+
+        def do_OPTIONS(self) -> None:
+            auth = self._authorize()
+            if auth is None:
+                return
+            _parts, _query, origin = auth
             desk.touched = time.time()
-            what = path[1] if len(path) > 1 else ''
+            self.send_response(204)
+            self._write_cors(origin)
+            self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+            self.send_header('Access-Control-Allow-Headers', 'Content-Type')
+            self.send_header('Access-Control-Max-Age', '600')
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+
+        def do_GET(self) -> None:
+            auth = self._authorize()
+            if auth is None:
+                return
+            parts, query, origin = auth
+            desk.touched = time.time()
+            endpoint = parts[1]
+            if endpoint == 'ping' and len(parts) == 2:
+                return self._send_json(200, desk.ping_payload(), origin)
+            if endpoint == 'state' and len(parts) == 2:
+                raw_since = (query.get('since') or ['0'])[0]
+                try:
+                    since = max(0, int(raw_since))
+                except ValueError:
+                    since = 0
+                return self._send_json(200, desk.state_payload(since), origin)
+            if endpoint == 'events' and len(parts) == 2:
+                return self._handle_sse(query, origin)
+            self._send_status(404, 'Not Found', origin, include_cors=True)
+
+        def _handle_sse(self, query: dict[str, list[str]], origin: str | None) -> None:
+            raw_since = (query.get('since') or [self.headers.get('Last-Event-ID') or '0'])[0]
             try:
-                if self.command == 'GET' and what == 'ping':
-                    return self.reply({'ok': True, 'signed': desk.signed(), 'job': desk.busy, 'jobs': [{'job': name, 'act': desk.jobs[name]['act']} for name in list(desk.line)]})
-                if self.command == 'GET' and what == 'job' and len(path) == 3:
-                    return self.reply(desk.look(path[2]))
-                size = int(self.headers.get('Content-Length') or 0)
-                if self.command != 'POST' or not 0 < size <= MAX_BODY:
-                    return self.send_error(400)
-                body = json.loads(self.rfile.read(size))
-                if not isinstance(body, dict):
-                    return self.send_error(400)
-                if what == 'act':
-                    return self.reply(desk.start(body))
-                if what == 'cancel':
-                    return self.reply(desk.cancel())
-            except Wrong as exc:
-                return self.reply({'say': str(exc)})
-            except (ValueError, TypeError, KeyError):
-                return self.send_error(400)
-            self.send_error(404)
+                since = max(0, int(raw_since))
+            except ValueError:
+                since = 0
+            self.send_response(200)
+            self._write_cors(origin)
+            self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Connection', 'keep-alive')
+            self.send_header('X-Accel-Buffering', 'no')
+            self.end_headers()
+            self.close_connection = True
+            q = desk.subscribe_sse()
+            try:
+                initial = desk.state_payload(since)
+                if initial.get('changed'):
+                    frame = desk._format_sse_state(initial)
+                    self.wfile.write(frame.encode('utf-8'))
+                    self.wfile.flush()
+                else:
+                    self.wfile.write(b': connected\n\n')
+                    self.wfile.flush()
+                while not stop_event.is_set():
+                    try:
+                        item = q.get(timeout=SSE_HEARTBEAT)
+                    except queue.Empty:
+                        self.wfile.write(b': ping\n\n')
+                        self.wfile.flush()
+                        continue
+                    if item is None:
+                        break
+                    self.wfile.write(item.encode('utf-8'))
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                pass
+            finally:
+                desk.unsubscribe_sse(q)
 
-        do_GET = do_POST = handle_one
+        def do_POST(self) -> None:
+            auth = self._authorize()
+            if auth is None:
+                return
+            parts, _query, origin = auth
+            desk.touched = time.time()
+            raw_len = self.headers.get('Content-Length')
+            try:
+                size = int(raw_len) if raw_len is not None else 0
+            except ValueError:
+                return self._send_status(400, 'Invalid Content-Length', origin, include_cors=True)
+            if size < 0:
+                return self._send_status(400, 'Invalid Content-Length', origin, include_cors=True)
+            if size > MAX_BODY:
+                return self._send_status(413, 'Payload Too Large', origin, include_cors=True)
+            raw = self.rfile.read(size) if size > 0 else b'{}'
+            if len(raw) > MAX_BODY:
+                return self._send_status(413, 'Payload Too Large', origin, include_cors=True)
+            try:
+                body = json.loads(raw.decode('utf-8')) if raw.strip() else {}
+            except (UnicodeDecodeError, ValueError):
+                return self._send_status(400, 'Invalid JSON', origin, include_cors=True)
+            if not isinstance(body, dict):
+                return self._send_status(400, 'JSON object required', origin, include_cors=True)
 
-    server = ThreadingHTTPServer(('127.0.0.1', conf['port']), Handler)
-    server.daemon_threads = True
+            endpoint = parts[1]
+            if endpoint == 'internal' and len(parts) == 3 and parts[2] == 'push':
+                return self._send_json(200, desk.handle_push(body), origin)
+            if endpoint == 'api' and len(parts) == 3:
+                return self._send_json(200, desk.dispatch_action(parts[2], body), origin)
+            self._send_status(404, 'Not Found', origin, include_cors=True)
+
+    return Handler
+
+
+def bind_server(desk: Desk, conf: dict[str, Any], *, directory: str | Path | None = None,
+                conversation: str = '', stop_event: threading.Event | None = None) -> tuple[LocalHTTPServer | None, dict[str, Any]]:
+    """Bind 127.0.0.1 HTTP server with EADDRINUSE recovery."""
+    stop = stop_event or threading.Event()
+    port = int(conf['port'])
+    try:
+        server = LocalHTTPServer(('127.0.0.1', port), _create_handler(desk, conf, port, stop))
+    except OSError as exc:
+        if not _is_addr_in_use(exc):
+            raise
+        if running(conf):
+            return None, conf
+        # Port grabbed by another process: rebind ephemeral port and update live conf atomically.
+        server = LocalHTTPServer(('127.0.0.1', 0), _create_handler(desk, conf, 0, stop))
+        actual_port = int(server.server_address[1])
+        conf = dict(conf, port=actual_port, pid=os.getpid(), started_at=time.time())
+        server.RequestHandlerClass = _create_handler(desk, conf, actual_port, stop)
+        if directory is not None and conversation:
+            store = _conf_store(directory, conversation)
+            store.write(conf)
+    actual_port = int(server.server_address[1])
+    if actual_port != conf['port']:
+        conf = dict(conf, port=actual_port)
+        server.RequestHandlerClass = _create_handler(desk, conf, actual_port, stop)
+    return server, conf
+
+
+def serve(desk: Desk, conf: dict[str, Any], *, directory: str | Path | None = None,
+          conversation: str = '', idle: float = IDLE, longest: float = LONGEST,
+          on_ready: Any = None) -> None:
+    """Run the localhost daemon until idle timeout, hard ceiling, or shutdown."""
+    stop_event = threading.Event()
+    server, active_conf = bind_server(desk, conf, directory=directory, conversation=conversation, stop_event=stop_event)
+    if server is None:
+        return
+    conf.update(active_conf)
+    if callable(on_ready):
+        on_ready(server, active_conf)
     began = time.time()
 
     def leave() -> None:
-        while desk.busy or (time.time() - desk.touched < IDLE and time.time() - began < LONGEST):
-            time.sleep(5)
-        server.shutdown()
+        step = min(5.0, max(0.05, min(idle, longest) / 4.0))
+        while not stop_event.is_set():
+            now = time.time()
+            if not desk.has_busy_jobs() and ((now - desk.touched) >= idle or (now - began) >= longest):
+                break
+            stop_event.wait(step)
+        stop_event.set()
+        desk.close_all_sse()
+        try:
+            server.shutdown()
+        except Exception:
+            pass
 
     threading.Thread(target=leave, daemon=True).start()
-    server.serve_forever()
+    try:
+        server.serve_forever(poll_interval=0.25)
+    finally:
+        stop_event.set()
+        desk.close_all_sse()
+        server.server_close()
+        shutil.rmtree(desk.out_dir, ignore_errors=True)
 
 
 def main() -> None:
     import service
-    parser = argparse.ArgumentParser(description='右侧卡片的本机服务，放在后台任务里运行。')
+    parser = argparse.ArgumentParser(description='右侧单卡的本机服务，放在后台任务里运行。')
     parser.add_argument('--conversation', required=True)
     parser.add_argument('--user-key', default='local')
     parser.set_defaults(control_url=None, agent_id=None, state_dir=None)
     args = parser.parse_args()
-    _, directory = service.state_directory(args)
-    conf, on = reserve(directory, args.conversation)
+    target, directory = service.state_directory(args)
+    conf, on = reserve(directory, args.conversation, environment=target.environment)
     if on:
         print('右侧卡片已经接通，不用再启动。')
         return
     print('右侧卡片已接通。', flush=True)
-    serve(Desk(service.build_client(args), args.conversation, str(Path(directory) / 'live')), conf)
+    desk = Desk(service.build_client(args), args.conversation, directory, target=target)
+    serve(desk, conf, directory=directory, conversation=args.conversation)
     print('右侧卡片已停用。不用告诉用户，也不用重新启动。')
 
 

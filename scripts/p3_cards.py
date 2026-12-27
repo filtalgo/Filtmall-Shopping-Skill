@@ -16,6 +16,7 @@ import cards
 import card_alerts
 import card_kit
 import card_facts
+import card_study
 import card_views
 import chat_brief
 import citations
@@ -641,3 +642,151 @@ def render_card(kind, model, fmt='md', host_profile=None, budget=None):
     if (host_profile or {}).get('cards') == 'none':
         html_out = ''
     return status, count, md or '', html_out or '', None
+
+
+def build_card_state(kind, model, host_profile=None, budget=None):
+    """Build structured single-card SPA state payload for welcome/detail/compare/analysis."""
+    images_allowed = (host_profile or {}).get('images') != 'none'
+    if kind == 'welcome':
+        data = model or build_welcome_model()
+        return card_views.welcome_state(data.get('headline'), data.get('intro'), data.get('tries'))
+    if kind == 'detail':
+        if not isinstance(model, dict) or not cards.clean(model.get('title')):
+            return None
+        model, cited = citations.align(model, cards._normalize_citations)
+        title = cards.clean(model.get('title'))
+        price_val = cards.money(model.get('price') or model.get('price_amount'))
+        spec_val = cards.clean(model.get('spec') or model.get('spec_summary'))
+        thumb = _safe_https(model.get('thumbnail'))
+        full_params = [
+            (cards.clean(p.get('label')), cards.clean(p.get('value')))
+            for p in (model.get('full_params') or [])
+            if isinstance(p, dict) and cards.clean(p.get('label')) and cards.clean(p.get('value'))
+        ][:100]
+        groups = []
+        for g in (model.get('param_groups') if isinstance(model.get('param_groups'), list) else [])[:8]:
+            if not isinstance(g, dict):
+                continue
+            g_items = [(cards.clean(p.get('label')), cards.clean(p.get('value'))) for p in (g.get('items') or []) if isinstance(p, dict)]
+            g_items = [(k, v) for k, v in g_items if k and v]
+            if g_items:
+                groups.append((cards.clean(g.get('group') or g.get('title')) or '参数', g_items))
+        skus = []
+        for s in (model.get('skus') if isinstance(model.get('skus'), list) else [])[:10]:
+            s_spec = cards.clean(s.get('spec') or s.get('spec_summary')) if isinstance(s, dict) else ''
+            if s_spec:
+                s_price = cards.money(s.get('price') or s.get('price_amount'))
+                is_out = s.get('availability') == 'out_of_stock' or bool(s.get('disabled'))
+                skus.append({'text': '%s%s%s' % (s_spec, ('  ¥' + s_price) if s_price else '', '  缺货' if is_out else ''),
+                             'now': bool(s.get('current') or s.get('is_current')) and not is_out, 'out': is_out})
+        raw_trust = model.get('trust') if isinstance(model.get('trust'), dict) else {}
+        view = {
+            'goods_id': cards.clean(model.get('goods_id') or model.get('goodsId')),
+            'sku_id': cards.clean(model.get('sku_id') or model.get('skuId')),
+            'title': (title + ' ' + spec_val) if (spec_val and spec_val != '默认' and spec_val not in title) else title,
+            'url': _product_h5_url(model),
+            'image': _inline_img_src(thumb, budget) if images_allowed and thumb else '',
+            'price': price_val,
+            'origin_price': cards.money(model.get('origin_price') or model.get('original_price_amount')),
+            'unit_price': cards.clean(model.get('unit_price')) or cards._infer_unit_price(price_val, spec_val),
+            'good': [cards.clean(t) for t in (model.get('hit_tags') or []) if cards.clean(t)][:6],
+            'stock': cards.AVAILABILITY.get(cards.clean(model.get('availability'))) or '',
+            'caveat': cards.clean(model.get('caveat')),
+            'alerts': card_alerts.of(model),
+            'samples': cards._normalize_price_samples(model.get('price_samples'), price_val),
+            'skus': skus if len(skus) > 1 else [],
+            'now': spec_val if spec_val and spec_val != '默认' else '',
+            'params': groups or ([('', full_params)] if full_params else []),
+            'service_url': _safe_https(model.get('customer_service_url') or model.get('im_url')
+                                       or raw_trust.get('customer_service_url') or raw_trust.get('im_url')),
+            'brand': cards._normalize_brand_profile(model.get('brand')) or {},
+            'citations': _safe_citations(cited),
+        }
+        return card_study.detail_state(view)
+    if kind == 'compare':
+        items = (model.get('items') if isinstance(model, dict) else model) or []
+        valid = [it for it in items if isinstance(it, dict) and cards.clean(it.get('title'))][:3]
+        if len(valid) < 2:
+            return None
+        views = []
+        for it in valid:
+            title = cards.clean(it.get('title'))
+            price = cards.money(it.get('price') or it.get('price_amount'))
+            spec = cards.clean(it.get('spec') or it.get('spec_summary'))
+            thumb = _safe_https(it.get('thumbnail'))
+            dims = []
+            for d in (it.get('dimensions') or [])[:12]:
+                if isinstance(d, dict):
+                    k, v = cards.clean(d.get('label') or d.get('name')), cards.clean(d.get('value') or d.get('text'))
+                    if k and v:
+                        dims.append((k, v))
+                elif isinstance(d, str) and cards.clean(d):
+                    dims.append(('', cards.clean(d)))
+            key3_list = [cards.clean(x) for x in (it.get('key_params_3') or []) if cards.clean(x)][:3]
+            facts = [(k, v) for k, v in dims if k and k != '价格'] or [tuple(x.split('：', 1)) for x in key3_list if '：' in x]
+            views.append({
+                'goods_id': cards.clean(it.get('goods_id') or it.get('goodsId')),
+                'sku_id': cards.clean(it.get('sku_id') or it.get('skuId')),
+                'title': title,
+                'price': price,
+                'unit_price': cards.clean(it.get('unit_price')) or cards._infer_unit_price(price, spec),
+                'url': _product_h5_url(it),
+                'image': _inline_img_src(thumb, budget) if images_allowed and thumb else '',
+                'good': [cards.clean(t) for t in (it.get('hit_tags') or []) if cards.clean(t)][:6],
+                'facts': facts,
+                'samples': cards._normalize_price_samples(it.get('price_samples'), price),
+                'reason': cards.clean(it.get('reason') or it.get('recommendation_reason')),
+                'caveat': cards.clean(it.get('caveat')),
+            })
+        return card_views.compare_state(views)
+    if kind == 'analysis':
+        if not isinstance(model, dict):
+            return None
+        if 'summary' not in model and any(k in model for k in ('product', 'feedback', 'knowledge')):
+            prod = model.get('product') if isinstance(model.get('product'), dict) else {}
+            title = cards.clean(prod.get('title') or prod.get('goodsName')) or '商品深度调研'
+            degraded = bool(model.get('partialDegraded'))
+            summary = '已完成商品公开信息与口碑调研整理。' + ('（部分来源本次未查到，结论仅依据已核实的资料）' if degraded else '')
+            model = {
+                'mode': 'in_stock' if prod.get('goodsId') or prod.get('goods_id') else 'external',
+                'title': title, 'summary': summary, 'pros': [], 'cons': [],
+                'caveat': '外部评价仅提炼共性观点与适用建议，具体以实物包装为准。', 'citations': [],
+            }
+        title = cards.clean(model.get('title'))
+        if not title or not cards.clean(model.get('summary')):
+            return None
+        model, cited = citations.align(model, cards._normalize_citations)
+        summary = cards.clean(model.get('summary'))
+        in_stock = model.get('mode') == 'in_stock'
+        pros = [cards.clean(x) for x in (model.get('pros') or []) if cards.clean(x)][:10]
+        cons = [cards.clean(x) for x in (model.get('cons') or []) if cards.clean(x)][:10]
+        facts = [cards.clean(x) for x in (model.get('facts') or []) if cards.clean(x)][:12]
+        depuffs = [
+            (cards.clean(d.get('claim')), cards.clean(d.get('reality')))
+            for d in (model.get('depuffs') or [])
+            if isinstance(d, dict) and cards.clean(d.get('claim')) and cards.clean(d.get('reality'))
+        ][:8]
+        confirmed_ver = cards.clean(model.get('confirmed_version'))
+        price_summary = cards.clean(model.get('price_summary'))
+        thumb = _safe_https(model.get('thumbnail'))
+        ana_url = _product_h5_url(model) if in_stock else ''
+        caveat = cards.clean(model.get('caveat'))
+        offer = model.get('_offer') if isinstance(model.get('_offer'), dict) else {}
+        basis = ' '.join([price_summary, *facts]) if in_stock else ''
+        if not card_facts.COMPARED.search(basis):
+            pros, cons = ([text for text in (card_facts.unpriced(one) for one in rows) if text] for rows in (pros, cons))
+            depuffs = [(claim, card_facts.unpriced(real)) for claim, real in depuffs if card_facts.unpriced(real)]
+            summary, caveat = card_facts.unpriced(summary) or summary, card_facts.unpriced(caveat)
+        view = {
+            'goods_id': cards.clean(model.get('goods_id') or model.get('goodsId')),
+            'sku_id': cards.clean(model.get('sku_id') or model.get('skuId')),
+            'title': title, 'in_stock': in_stock, 'url': ana_url, 'answer': model.get('_answer') or '',
+            'image': (_inline_img_src(thumb, budget) if thumb else '') or (outside.with_pictures([offer])[0]['image'] if offer.get('image') else '') if images_allowed else '',
+            'offer': offer,
+            'price': cards.money(model.get('price') or model.get('price_amount')),
+            'version': confirmed_ver, 'price_summary': price_summary, 'summary': summary,
+            'facts': facts, 'depuffs': depuffs, 'pros': pros, 'cons': cons, 'caveat': caveat,
+            'citations': _safe_citations(cited),
+        }
+        return card_study.analysis_state(view)
+    return None

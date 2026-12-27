@@ -60,22 +60,36 @@ class OutsideTests(unittest.TestCase):
         rows = outside.from_answer(LISTED)
         self.assertEqual([(row['shop'], row['price'], row['open']) for row in rows], [('淘宝', '628', '打开商品页'), ('京东', '799', '去京东搜')])
 
+    def _state_of(self, html_text):
+        import re
+        match = re.search(r'<script id="sd-initial-state" type="application/json">(.*?)</script>', html_text, re.S)
+        self.assertIsNotNone(match, 'expected single-card initial state script')
+        return json.loads(match.group(1))
+
     def test_choose_first_then_study(self):
         shop = Shop(self.folder.name, reply(documents=[REAL], answer='站外候选'), reply(AWAY | {'title': '珀莱雅红宝石面霜3.0 50g'}))
         first, text = self.say(shop, '珀莱雅红宝石面霜3.0怎么样')
         self.assertIn('先不分析', shop.asked[0])
         self.assertIn('candidates_file', first); self.assertNotIn('analysis_file', first)
-        self.assertEqual(text['candidates_file'].count('data-act="study"'), 4)
+        first_state = self._state_of(text['candidates_file'])
+        self.assertEqual(first_state['view'], 'candidates')
+        self.assertEqual(len(first_state['payload']['items']), 4)
         second, text = self.say(shop, '第 2 个')
         self.assertIn('992654392191', shop.asked[1]); self.assertIn('认准', shop.asked[1]); self.assertIn('珀莱雅红宝石面霜3.0怎么样', shop.asked[1])
         self.assertIn('analysis_file', second)
-        self.assertIn('打开商品页', text['analysis_file']); self.assertIn('</u>39', text['analysis_file'])
+        second_state = self._state_of(text['analysis_file'])
+        self.assertEqual(second_state['view'], 'analysis')
+        self.assertEqual(second_state['payload']['price'], '39')
+        self.assertIn('992654392191', second_state['payload']['url'])
 
     def test_chosen_offer_is_kept_when_the_study_has_a_number(self):
         shop = Shop(self.folder.name, reply(documents=[REAL], answer='站外候选'), reply(AWAY | {'title': '珀莱雅红宝石面霜3.0 50g', 'goods_id': '992654392191', 'price_summary': '页面参考价约 709 元'}), reply(AWAY | {'goods_id': '1'}))
         self.say(shop, '珀莱雅红宝石面霜3.0怎么样')
         _, text = self.say(shop, '第 2 个')
-        self.assertIn('打开商品页', text['analysis_file']); self.assertIn('</u>39', text['analysis_file']); self.assertNotIn('709</', text['analysis_file'].split('查到的事实')[0])
+        state = self._state_of(text['analysis_file'])
+        self.assertEqual(state['view'], 'analysis')
+        self.assertEqual(state['payload']['price'], '39')
+        self.assertIn('992654392191', state['payload']['url'])
         out, _ = self.say(shop, '那海蓝之谜修护精萃水呢，值得买吗')
         self.assertNotIn('analysis_file', out)
 
@@ -83,7 +97,10 @@ class OutsideTests(unittest.TestCase):
         shop = Shop(self.folder.name, reply(AWAY), reply(AWAY), reply(AWAY))
         out, text = self.say(shop, '海蓝之谜修护精萃水 150ml 值得买吗')
         self.assertNotIn('analysis_file', out)
-        self.assertIn('是这一个吗', text['candidates_file']); self.assertNotIn('很长的分析', text['display_file'])
+        state = self._state_of(text['candidates_file'])
+        self.assertEqual(state['view'], 'candidates')
+        self.assertEqual(len(state['payload']['items']), 1)
+        self.assertNotIn('很长的分析', text['display_file'])
         self.assertIn('analysis_file', self.say(shop, '就是这个')[0])
         self.assertIn('analysis_file', self.say(shop, '这款敏感肌能用吗')[0])  # 接着问同一款，不用再认
 
