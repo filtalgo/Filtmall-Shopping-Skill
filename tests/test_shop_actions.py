@@ -936,6 +936,113 @@ class ShopActionsTests(unittest.TestCase):
         self.assertEqual(r2['data']['url'], 'https://pre-m.filtalgo.com/pages/im/chat?settled=1')
         self.assertEqual(c2.send_calls, [])
 
+    def test_order_pay_cache_persists_restores_cold_fallback_evicts_and_isolates_envs(self):
+        # 1. _checkout_submit persists order-pay-cache.json -> _order_pay restores cached URL/cs across restarts
+        pay_prepare_calls = []
+
+        def submit_handler(name, args, _headers):
+            if name == 'shopping.checkout.preview_total':
+                return {'checkout': {'selected_sku_count': 1, 'prices': {'flow_price': 88.0}}}
+            if name == 'shopping.checkout.create_from_cart':
+                return {'checkout_session': {'id': 'cs-persist-1', 'totals': {'amount': 8800}}}
+            if name == 'shopping.address.list':
+                return {'addresses': [{'addressId': 'A1', 'is_default': True, 'name': '甲', 'mobile': '13800001111'}]}
+            if name == 'shopping.checkout.select_address':
+                return {'checkout_session': {'id': 'cs-persist-1', 'totals': {'amount': 8800}}}
+            if name == 'shopping.checkout.prepare_payment':
+                pay_prepare_calls.append(args.get('checkout_session_id'))
+                if len(pay_prepare_calls) == 1:
+                    return {
+                        'checkout_session': {
+                            'id': 'cs-persist-1',
+                            'order_sn': 'O_PERSIST_1',
+                            'totals': {'amount': 8800},
+                        },
+                        'buyer_links': {'payment': 'https://buyer.filtalgo.com/payment/cashier?paymentScene=TRADE&orderSn=T_PERSIST_1'},
+                    }
+                # Simulate expired/failed prepare_payment on re-entry -> falls back cleanly to cached payment_url
+                raise mcp_gateway.GatewayError('SESSION_EXPIRED', '结算会话已过期', retryable=False)
+            if name == 'shopping.order.get':
+                return {'order': {'sn': args['order_sn'], 'orderStatus': 'UNPAID', 'flowPrice': 88.0}}
+            raise AssertionError('Unexpected: ' + name)
+
+        actions1, _ = self._make_actions(submit_handler)
+        prep = actions1.dispatch('checkout_prepare', {'way': 'CART'}, conversation='c-pay')
+        sub = actions1.dispatch('checkout_submit', {
+            'checkout_session_id': 'cs-persist-1',
+            'preview_signature': prep['data']['preview_signature'],
+        }, conversation='c-pay')
+        self.assertTrue(sub['ok'])
+        self.assertEqual(sub['data']['payment_url'], 'https://pre-m.filtalgo.com/pages/mine/payment/payOrder?trade_sn=T_PERSIST_1')
+        cache_file = self.state_dir / 'order-pay-cache.json'
+        self.assertTrue(cache_file.is_file())
+        # Verify ZERO secrets persisted in order-pay-cache.json
+        cache_raw = cache_file.read_text('utf-8')
+        self.assertNotIn('atk-test', cache_raw)
+        self.assertNotIn('rtk-test', cache_raw)
+
+        # New ShopActions instance (simulating daemon restart / new card) without checkout_session_id in request
+        actions2, _ = self._make_actions(submit_handler)
+        repay = actions2.dispatch('order_pay', {'order_sn': 'O_PERSIST_1'}, conversation='c-pay-2')
+        self.assertTrue(repay['ok'])
+        self.assertEqual(pay_prepare_calls, ['cs-persist-1', 'cs-persist-1'])
+        self.assertEqual(repay['data']['payment_url'], 'https://pre-m.filtalgo.com/pages/mine/payment/payOrder?trade_sn=T_PERSIST_1')
+        self.assertEqual(repay['data']['pay_url'], repay['data']['payment_url'])
+        self.assertEqual(repay['data']['total_cents'], 8800)
+
+        # 2. Cross-environment isolation: prod target must NOT read pre cache entries!
+        prod_target = FakeTarget(
+            environment='prod',
+            control_url='https://platform.filtalgo.com',
+            agent_id='filtmall-shopping-skill',
+            buyer_mobile_origin='https://m.filtalgo.com',
+            gateway_origin='https://filtalgo.com',
+            auth_origin='https://service.filtalgo.com',
+            buyer_pc_origin='https://buyer.filtalgo.com',
+        )
+        prod_cache = shop_actions.OrderPayCache(self.state_dir, prod_target.gateway_origin)
+        self.assertEqual(prod_cache.get('O_PERSIST_1'), {})
+
+        # 3. Cold-cache unpaid fallback: trade_sn preferred, else order_sn
+        def cold_handler(name, args, _headers):
+            self.assertEqual(name, 'shopping.order.get')
+            osn = args['order_sn']
+            if osn == 'O_TRADE':
+                return {'order': {'sn': osn, 'tradeSn': 'T_COLD_99', 'orderStatus': 'UNPAID', 'flowPrice': 49.0}}
+            if osn == 'O_ONLY':
+                return {'order': {'sn': osn, 'orderStatus': 'UNPAID', 'flowPrice': 29.9}}
+            if osn == 'O_PAID':
+                return {'order': {'sn': osn, 'orderStatus': 'UNDELIVERED', 'payment_status': 'PAID', 'flowPrice': 88.0}}
+            if osn == 'O_CLOSED':
+                return {'order': {'sn': osn, 'orderStatus': 'CANCELLED', 'flowPrice': 88.0}}
+            raise AssertionError('Unexpected order: ' + osn)
+
+        cold_actions, _ = self._make_actions(cold_handler)
+        r_trade = cold_actions.dispatch('order_pay', {'order_sn': 'O_TRADE'})
+        self.assertTrue(r_trade['ok'])
+        self.assertEqual(r_trade['data']['payment_url'], 'https://pre-m.filtalgo.com/pages/mine/payment/payOrder?trade_sn=T_COLD_99')
+        self.assertEqual(r_trade['data']['detour'], False)
+
+        r_only = cold_actions.dispatch('order_pay', {'order_sn': 'O_ONLY'})
+        self.assertTrue(r_only['ok'])
+        self.assertEqual(r_only['data']['payment_url'], 'https://pre-m.filtalgo.com/pages/mine/payment/payOrder?order_sn=O_ONLY')
+        self.assertEqual(r_only['data']['total_cents'], 2990)
+
+        # 4. Paid & closed orders evict cache and return payment_url: None
+        cold_actions.pay_cache.put('O_PAID', checkout_session_id='cs-paid', payment_url='https://pre-m.filtalgo.com/pages/mine/payment/payOrder?order_sn=O_PAID')
+        cold_actions.pay_cache.put('O_CLOSED', checkout_session_id='cs-closed', payment_url='https://pre-m.filtalgo.com/pages/mine/payment/payOrder?order_sn=O_CLOSED')
+        r_paid = cold_actions.dispatch('order_pay', {'order_sn': 'O_PAID'})
+        self.assertTrue(r_paid['ok'])
+        self.assertEqual(r_paid['data']['status'], 'paid')
+        self.assertIsNone(r_paid['data']['payment_url'])
+        self.assertEqual(cold_actions.pay_cache.get('O_PAID'), {})
+
+        r_closed = cold_actions.dispatch('order_pay', {'order_sn': 'O_CLOSED'})
+        self.assertTrue(r_closed['ok'])
+        self.assertEqual(r_closed['data']['status'], 'closed')
+        self.assertIsNone(r_closed['data']['payment_url'])
+        self.assertEqual(cold_actions.pay_cache.get('O_CLOSED'), {})
+
 
 if __name__ == '__main__':
     unittest.main()

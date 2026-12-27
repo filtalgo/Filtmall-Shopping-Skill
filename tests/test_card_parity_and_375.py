@@ -387,6 +387,11 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
             '请重新启动筛电购物卡片的本地实时服务',
             '已复制 · 去左侧发送',
             'id="sd-study-photo"',
+            'const payCache = new Map();',
+            'sd_pay_cache_${state.environment}',
+            "api('order_pay', { order_sn: sn, checkout_session_id: csIn })",
+            'dropPayEntry(',
+            'savePayEntry(',
         ):
             self.assertIn(token, self.app)
         self.assertNotIn('class="sd-basket"', self.app)

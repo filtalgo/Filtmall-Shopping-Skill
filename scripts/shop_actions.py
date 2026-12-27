@@ -92,6 +92,7 @@ RECONCILIATION_RE = re.compile(r'checkout_reconciliation_required|checkout_proje
 NINETY_DAYS_S = 90 * 86400
 SERVICE_CACHE_TTL_S = 86400
 SERVICE_CACHE_MAX = 200
+ORDER_PAY_CACHE_MAX = 50
 REGION_CACHE_TTL_S = 1800
 PREVIEW_LOCK_TTL_S = 1800
 PREVIEW_LOCK_MAX = 200
@@ -435,6 +436,95 @@ class ServiceCache:
 
     def clear(self) -> None:
         self._store.clear()
+
+
+class OrderPayCache:
+    """Atomic persistent local pay-entry cache keyed by (gateway_origin, order_sn).
+
+    Stores ONLY non-secret payment navigation metadata (order_sn, checkout_session_id,
+    payment_url, total_cents, detour, updated_at), capped to the most recent 50 entries
+    per gateway_origin so prod and pre never collide or cross-leak.
+    """
+
+    def __init__(self, state_dir: str | Path, gateway_origin: str, *,
+                 max_entries: int = ORDER_PAY_CACHE_MAX, now: Callable[[], float] | None = None) -> None:
+        self._store = member_auth.LockedJsonFile(Path(state_dir), 'order-pay-cache.json', 'order-pay-cache.lock')
+        self.gateway_origin = gateway_origin.rstrip('/')
+        self.max_entries = max_entries
+        self._now = now or time.time
+
+    def _read_buckets_unlocked(self) -> dict[str, dict[str, Any]]:
+        raw = self._store.read_unlocked()
+        if not isinstance(raw, dict):
+            return {}
+        buckets = raw.get('by_origin')
+        if not isinstance(buckets, dict):
+            return {}
+        return {str(k): dict(v) for k, v in buckets.items() if isinstance(k, str) and isinstance(v, dict)}
+
+    def get(self, order_sn: str) -> dict[str, Any]:
+        osn = _clean(order_sn)
+        if not osn:
+            return {}
+        with self._store.locked():
+            bucket = self._read_buckets_unlocked().get(self.gateway_origin)
+            entry = bucket.get(osn) if isinstance(bucket, dict) else None
+            return dict(entry) if isinstance(entry, dict) else {}
+
+    def put(
+        self,
+        order_sn: str,
+        *,
+        checkout_session_id: str | None = None,
+        payment_url: str | None = None,
+        total_cents: int | None = None,
+        detour: bool = False,
+    ) -> None:
+        osn = _clean(order_sn)
+        cs = _clean(checkout_session_id) or None
+        url = _safe_https(payment_url) or None
+        if not osn or (not cs and not url):
+            return
+        now = self._now()
+        with self._store.locked():
+            buckets = self._read_buckets_unlocked()
+            entries = dict(buckets.get(self.gateway_origin) or {})
+            prev = entries.get(osn) if isinstance(entries.get(osn), dict) else {}
+            entries[osn] = {
+                'order_sn': osn,
+                'checkout_session_id': cs or (_clean(prev.get('checkout_session_id')) or None),
+                'payment_url': url or (_safe_https(prev.get('payment_url')) or None),
+                'total_cents': total_cents if isinstance(total_cents, int) and not isinstance(total_cents, bool) else prev.get('total_cents'),
+                'detour': bool(detour),
+                'updated_at': now,
+            }
+            if len(entries) > self.max_entries:
+                for dk, _ in sorted(entries.items(), key=lambda kv: float((kv[1] or {}).get('updated_at') or 0))[:len(entries) - self.max_entries]:
+                    del entries[dk]
+            buckets[self.gateway_origin] = entries
+            self._store.write_unlocked({'by_origin': buckets})
+
+    def delete(self, order_sn: str) -> None:
+        osn = _clean(order_sn)
+        if not osn:
+            return
+        with self._store.locked():
+            buckets = self._read_buckets_unlocked()
+            entries = buckets.get(self.gateway_origin)
+            if isinstance(entries, dict) and osn in entries:
+                del entries[osn]
+                buckets[self.gateway_origin] = entries
+                self._store.write_unlocked({'by_origin': buckets})
+
+    def clear(self) -> None:
+        with self._store.locked():
+            buckets = self._read_buckets_unlocked()
+            if self.gateway_origin in buckets:
+                del buckets[self.gateway_origin]
+                if buckets:
+                    self._store.write_unlocked({'by_origin': buckets})
+                else:
+                    self._store.write_unlocked({'by_origin': {}})
 
 
 def _decode_region_selector(payload: Any) -> list[dict[str, str]]:
@@ -1049,7 +1139,11 @@ def normalize_checkout(result: Any, *, mode: str, active_mobile_origin: str) -> 
                     'goods': _fmt_cents(gc), 'discount': _fmt_cents(dc), 'shipping': _fmt_cents(sc), 'total': _fmt_cents(tc)},
         'goods_cents': gc, 'discount_cents': dc, 'shipping_cents': sc, 'total_cents': tc,
         'items': items, 'payment_url': pay_url, 'pay_url': pay_url,
-        'order_sn': _first(payment.get('order_sn'), root.get('order_sn')) or None,
+        'order_sn': _first(
+            payment.get('order_sn'), payment.get('orderSn'),
+            root.get('order_sn'), root.get('orderSn'),
+            src.get('order_sn'), src.get('orderSn'),
+        ) or None,
         'checkout_status': _first(src.get('status'), root.get('status')) or None,
         'payment_status': _first(payment.get('status'), root.get('payment_status')) or 'unpaid',
     }
@@ -1231,6 +1325,7 @@ class ShopActions:
         )
         self.a2a_client = a2a_client
         self.service_cache = ServiceCache(self.state_dir, target.gateway_origin, now=self._now)
+        self.pay_cache = OrderPayCache(self.state_dir, target.gateway_origin, now=self._now)
         self._lock = threading.Lock()
         self._spu_brand_ids: dict[str, str] = {}
         self._preview_locks: dict[str, dict[str, Any]] = {}
@@ -1479,6 +1574,7 @@ class ShopActions:
     def _auth_logout(self, _b: dict[str, Any], _ch: str, _c: str) -> dict[str, Any]:
         res = self.auth.logout()
         self.service_cache.clear()
+        self.pay_cache.clear()
         self._invalidate_stock_cache()
         with self._lock:
             self._preview_locks.clear()
@@ -1928,6 +2024,14 @@ class ShopActions:
                 orders = self._recover_unpaid()
                 if orders:
                     top = orders[0]
+                    if top.get('order_sn'):
+                        self.pay_cache.put(
+                            top['order_sn'],
+                            checkout_session_id=sid,
+                            payment_url=top.get('payment_url') or None,
+                            total_cents=top.get('amount_cents'),
+                            detour=False,
+                        )
                     return {
                         'reconciled': True, 'status': 'reconciled', 'checkout_session_id': sid,
                         'order_sn': top.get('order_sn'), 'payment_url': top.get('payment_url') or None,
@@ -1948,6 +2052,14 @@ class ShopActions:
         merged['reconciled'] = False
         merged['status'] = 'unpaid'
         merged.pop('preview_signature', None)
+        if merged.get('order_sn') and (merged.get('payment_url') or merged.get('checkout_session_id')):
+            self.pay_cache.put(
+                merged['order_sn'],
+                checkout_session_id=merged.get('checkout_session_id'),
+                payment_url=merged.get('payment_url'),
+                total_cents=merged.get('total_cents'),
+                detour=False,
+            )
         return merged
 
     def _checkout_status(self, body: dict[str, Any], _ch: str, _c: str) -> dict[str, Any]:
@@ -1965,6 +2077,8 @@ class ShopActions:
         else:
             raw = self.gateway.call_with_auth(self.auth, 'shopping.order.get', {'order_sn': osn}, timeout=15.0)
         st = _payment_status_of(raw)
+        if osn and st['status'] in ('paid', 'closed'):
+            self.pay_cache.delete(osn)
         return {'checkout_session_id': sid or None, 'order_sn': osn or None, 'status': st['status'], 'raw_status': st['raw_status']}
 
     # --- 6. Orders & Logistics ---
@@ -2016,7 +2130,8 @@ class ShopActions:
         osn = _first(_pick(body, 'order_sn', 'orderSn', 'order'))
         if not osn:
             raise ActionValidationError('MISSING_PARAM', '缺少订单号 order_sn')
-        known_cs = _first(_pick(body, 'checkout_session_id', 'checkoutId', 'checkout'))
+        cached = self.pay_cache.get(osn)
+        known_cs = _first(_pick(body, 'checkout_session_id', 'checkoutId', 'checkout')) or _first(cached.get('checkout_session_id'))
         req_id = _first(_pick(body, 'client_req_id', 'clientReqId'))
 
         def extract(payload: Any) -> str | None:
@@ -2029,30 +2144,61 @@ class ShopActions:
                     return env_origin.pay_page(u, self.target.buyer_mobile_origin)
             return None
 
-        if known_cs:
-            paid = self.gateway.call_with_auth(self.auth, 'shopping.checkout.prepare_payment', {
-                'checkout_session_id': known_cs, 'handler_id': 'wallet', 'buyer_base_url': self.target.buyer_pc_origin,
-            }, idempotency_key=make_idempotency_key(ch, 'order_pay_checkout', osn, req_id), timeout=15.0)
-            url = extract(paid)
-            if url:
-                return {'order_sn': osn, 'payment_url': url, 'pay_url': url, 'checkout_session_id': known_cs}
-
         got = _as_dict(self.gateway.call_with_auth(self.auth, 'shopping.order.get', {'order_sn': osn})) or {}
         raw_o = _as_dict(got.get('order')) or got
         norm_o = _normalize_order(raw_o, self.target.buyer_mobile_origin)
-        total_c = norm_o['amount_cents'] if norm_o else None
+        total_c = (norm_o['amount_cents'] if norm_o and norm_o.get('amount_cents') is not None else cached.get('total_cents'))
+        pay_st = _payment_status_of(got)['status']
+        norm_phase = (norm_o or {}).get('phase') or ''
+        if pay_st == 'paid' or norm_phase in ('preparing', 'shipping', 'pickup', 'received'):
+            self.pay_cache.delete(osn)
+            return {'order_sn': osn, 'status': 'paid', 'payment_url': None, 'pay_url': None, 'total_cents': total_c}
+        if pay_st == 'closed' or norm_phase == 'cancelled':
+            self.pay_cache.delete(osn)
+            return {'order_sn': osn, 'status': 'closed', 'payment_url': None, 'pay_url': None, 'total_cents': total_c}
+
+        cid = known_cs or _first(raw_o.get('checkout_session_id'), raw_o.get('checkoutSessionId'), raw_o.get('checkout_id'), raw_o.get('checkoutId'))
         existing = extract(raw_o)
         if existing:
-            return {'order_sn': osn, 'payment_url': existing, 'pay_url': existing, 'total_cents': total_c}
-        cid = _first(raw_o.get('checkout_session_id'), raw_o.get('checkoutSessionId'), raw_o.get('checkout_id'), raw_o.get('checkoutId'))
+            self.pay_cache.put(osn, checkout_session_id=cid or None, payment_url=existing, total_cents=total_c, detour=False)
+            out: dict[str, Any] = {'order_sn': osn, 'payment_url': existing, 'pay_url': existing, 'total_cents': total_c, 'detour': False}
+            if cid:
+                out['checkout_session_id'] = cid
+            return out
+
         if cid:
-            paid = self.gateway.call_with_auth(self.auth, 'shopping.checkout.prepare_payment', {
-                'checkout_session_id': cid, 'handler_id': 'wallet', 'buyer_base_url': self.target.buyer_pc_origin,
-            }, idempotency_key=make_idempotency_key(ch, 'order_pay', osn, req_id), timeout=15.0)
-            url = extract(paid)
-            if url:
-                return {'order_sn': osn, 'payment_url': url, 'pay_url': url, 'checkout_session_id': cid, 'total_cents': total_c}
-        return {'order_sn': osn, 'payment_url': None, 'pay_url': None, 'total_cents': total_c, 'warning': True}
+            try:
+                paid = self.gateway.call_with_auth(self.auth, 'shopping.checkout.prepare_payment', {
+                    'checkout_session_id': cid, 'handler_id': 'wallet', 'buyer_base_url': self.target.buyer_pc_origin,
+                }, idempotency_key=make_idempotency_key(ch, 'order_pay', osn, req_id), timeout=15.0)
+                url = extract(paid)
+                if url:
+                    self.pay_cache.put(osn, checkout_session_id=cid, payment_url=url, total_cents=total_c, detour=False)
+                    return {'order_sn': osn, 'payment_url': url, 'pay_url': url, 'checkout_session_id': cid, 'total_cents': total_c, 'detour': False}
+            except mcp_gateway.GatewayError:
+                pass
+
+        cached_url = _safe_https(cached.get('payment_url'))
+        if cached_url:
+            norm_cached = env_origin.pay_page(cached_url, self.target.buyer_mobile_origin)
+            out = {'order_sn': osn, 'payment_url': norm_cached, 'pay_url': norm_cached, 'total_cents': total_c, 'detour': bool(cached.get('detour'))}
+            if cid:
+                out['checkout_session_id'] = cid
+            return out
+
+        trade_sn = _first(raw_o.get('tradeSn'), raw_o.get('trade_sn'))
+        base_mobile = self.target.buyer_mobile_origin.rstrip('/')
+        raw_fb = (
+            '%s/pages/mine/payment/payOrder?trade_sn=%s' % (base_mobile, quote(trade_sn, safe=''))
+            if trade_sn else
+            '%s/pages/mine/payment/payOrder?order_sn=%s' % (base_mobile, quote(osn, safe=''))
+        )
+        fallback_url = env_origin.pay_page(raw_fb, self.target.buyer_mobile_origin)
+        self.pay_cache.put(osn, checkout_session_id=cid or None, payment_url=fallback_url, total_cents=total_c, detour=False)
+        out = {'order_sn': osn, 'payment_url': fallback_url, 'pay_url': fallback_url, 'total_cents': total_c, 'detour': False}
+        if cid:
+            out['checkout_session_id'] = cid
+        return out
 
     def _order_cancel(self, body: dict[str, Any], ch: str, _c: str) -> dict[str, Any]:
         osn = _first(_pick(body, 'order_sn', 'orderSn', 'order'))
@@ -2063,6 +2209,7 @@ class ShopActions:
         reason = _first(_pick(body, 'reason')) or '用户取消'
         self.gateway.call_with_auth(self.auth, 'shopping.order.cancel', {'order_sn': osn, 'reason': reason, 'confirm': True},
                                     idempotency_key=make_idempotency_key(ch, 'order_cancel', '%s|%s' % (osn, reason), _first(_pick(body, 'client_req_id', 'clientReqId'))))
+        self.pay_cache.delete(osn)
         return {'order_sn': osn, 'cancelled': True}
 
     def _logistics_get(self, body: dict[str, Any], _ch: str, _c: str) -> dict[str, Any]:
