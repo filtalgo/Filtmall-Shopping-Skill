@@ -357,6 +357,7 @@ def detail_state(view):
         'image': env_origin.normalize_alicdn_image(view.get('image') or '') if view.get('image') else '',
         'url': str(view.get('url') or ''),
         'skus': list(view.get('skus') or ()),
+        'specs': list(view.get('skus') or ()),
         'params': flat_params,
         'samples': list(view.get('samples') or ()),
         'alerts': list(view.get('alerts') or ()),

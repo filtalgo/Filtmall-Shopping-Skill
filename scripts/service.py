@@ -1099,10 +1099,28 @@ def write_outputs(payload, request, default_out_dir, *, client=None, live_ctx=No
             payload.pop(drop_key, None)
 
         if single_state is not None:
+            if (
+                single_state.get('view') == 'standalone_commerce'
+                and (single_state.get('payload') or {}).get('kind') == 'auth'
+                and single_state.get('a2aAuthUrl')
+            ):
+                prev_state = live.read_state(state_dir, conversation)
+                if isinstance(prev_state, dict) and prev_state.get('view') and not (
+                    prev_state.get('view') == 'standalone_commerce'
+                    and (prev_state.get('payload') or {}).get('kind') == 'auth'
+                ):
+                    single_state = {
+                        **single_state,
+                        'view': prev_state['view'],
+                        'payload': prev_state.get('payload') if isinstance(prev_state.get('payload'), dict) else {},
+                        'historyTitle': prev_state.get('historyTitle') or single_state.get('historyTitle') or '',
+                    }
             written_state = live.write_state(state_dir, conversation, single_state)
             rev = int(written_state['rev'])
             pushed = False
+            attempted_push = False
             if live_ctx.get('running') and card_path.is_file():
+                attempted_push = True
                 pushed = live.push_state(conf, rev, stamp)
             if pushed:
                 payload['html_file'] = str(card_path)
@@ -1115,7 +1133,7 @@ def write_outputs(payload, request, default_out_dir, *, client=None, live_ctx=No
                     payload['html_file'] = str(card_path)
                     payload['card_pushed'] = False
                     payload['card_rev'] = rev
-                    if not live_ctx.get('running'):
+                    if attempted_push or not live_ctx.get('running') or not live.running(conf):
                         live_ctx['live_command'] = live.command(conversation, getattr(client, 'user_key', 'local') or 'local')
                     else:
                         live_ctx['live_command'] = None

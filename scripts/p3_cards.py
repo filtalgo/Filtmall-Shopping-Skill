@@ -677,8 +677,15 @@ def build_card_state(kind, model, host_profile=None, budget=None):
             if s_spec:
                 s_price = cards.money(s.get('price') or s.get('price_amount'))
                 is_out = s.get('availability') == 'out_of_stock' or bool(s.get('disabled'))
-                skus.append({'text': '%s%s%s' % (s_spec, ('  ¥' + s_price) if s_price else '', '  缺货' if is_out else ''),
-                             'now': bool(s.get('current') or s.get('is_current')) and not is_out, 'out': is_out})
+                skus.append({
+                    'sku_id': cards.clean(s.get('sku_id') or s.get('skuId')),
+                    'spec': s_spec,
+                    'price': s_price or '',
+                    'quantity': 0 if is_out else s.get('quantity'),
+                    'text': '%s%s%s' % (s_spec, ('  ¥' + s_price) if s_price else '', '  缺货' if is_out else ''),
+                    'now': bool(s.get('current') or s.get('is_current')) and not is_out,
+                    'out': is_out,
+                })
         raw_trust = model.get('trust') if isinstance(model.get('trust'), dict) else {}
         view = {
             'goods_id': cards.clean(model.get('goods_id') or model.get('goodsId')),

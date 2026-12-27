@@ -426,6 +426,63 @@ class SingleCardIntegrationTests(unittest.TestCase):
         self.assertEqual(client.logged_out, 1)
         self.assertFalse((self.state_dir / 'member-auth.json').exists())
 
+    def test_push_failure_fallback_rewrites_shell_and_emits_live_command(self):
+        conv = 'conv-push-fail'
+        client = StubClient(self.state_dir, sends=[
+            _product_reply('首轮面膜', 49, '1001', '2001'),
+            _product_reply('次轮精华', 89, '1002', '2002'),
+        ])
+        out1 = service.handle(client, {'op': 'send', 'conversation': conv, 'text': '推荐面膜', 'host': 'workbuddy'}, 'md', str(self.out_dir))
+        card_path = Path(out1['html_file'])
+        self.assertTrue(card_path.is_file())
+
+        conf, _ = live.reserve(self.state_dir, conv)
+        # Simulate daemon alive during _go_live() then crashing before push_state()
+        with patch.object(live, 'reserve', return_value=(conf, True)), \
+                patch.object(live, 'push_state', return_value=False):
+            out2 = service.handle(client, {'op': 'send', 'conversation': conv, 'text': '推荐精华', 'host': 'workbuddy'}, 'md', str(self.out_dir))
+        self.assertEqual(out2['card_pushed'], False)
+        self.assertEqual(out2['card_rev'], 2)
+        self.assertIn('live_command', out2)
+        self.assertIn('次轮精华', card_path.read_text('utf-8'))
+
+    def test_turn2_a2a_auth_preserves_active_stage_and_detail_state_skus(self):
+        import p3_cards
+        conv = 'conv-a2a-preserve'
+        auth_url = 'https://buyer.filtalgo.com/oauth/device?user_code=A2A9'
+        client = StubClient(self.state_dir, sends=[
+            _product_reply('保留的商品卡', 59, '1009', '2009'),
+            {'ok': True, 'status': 'authorization_required', 'authorization_url': auth_url, 'message': '请完成授权'},
+        ])
+        out1 = service.handle(client, {'op': 'send', 'conversation': conv, 'text': '推荐面膜', 'host': 'workbuddy'}, 'md', str(self.out_dir))
+        self.assertEqual(out1['card_rev'], 1)
+        out2 = service.handle(client, {'op': 'send', 'conversation': conv, 'text': '看看购物车', 'host': 'workbuddy'}, 'md', str(self.out_dir))
+        self.assertEqual(out2['card_rev'], 2)
+        state2 = live.read_state(self.state_dir, conv)
+        self.assertEqual(state2['view'], 'recommendations')
+        self.assertEqual(state2['payload']['items'][0]['title'], '保留的商品卡')
+        self.assertEqual(state2['a2aAuthUrl'], auth_url)
+
+        # Verify build_card_state('detail') preserves sku_id/spec/price/quantity and exposes specs
+        det = p3_cards.build_card_state('detail', {
+            'title': '测试精华',
+            'goods_id': 'G1',
+            'sku_id': 'S1',
+            'price': '99',
+            'skus': [
+                {'sku_id': 'S1', 'spec': '30ml', 'price': '99', 'quantity': 12, 'current': True},
+                {'sku_id': 'S2', 'spec': '50ml', 'price': '149', 'availability': 'out_of_stock'},
+            ],
+        })
+        self.assertEqual(det['skus'], det['specs'])
+        self.assertEqual(det['specs'][0]['sku_id'], 'S1')
+        self.assertEqual(det['specs'][0]['spec'], '30ml')
+        self.assertEqual(det['specs'][0]['price'], '99')
+        self.assertEqual(det['specs'][0]['quantity'], 12)
+        self.assertEqual(det['specs'][1]['sku_id'], 'S2')
+        self.assertEqual(det['specs'][1]['quantity'], 0)
+        self.assertTrue(det['specs'][1]['out'])
+
 
 if __name__ == '__main__':
     unittest.main()
