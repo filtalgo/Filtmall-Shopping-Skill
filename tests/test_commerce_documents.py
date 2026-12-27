@@ -1,4 +1,5 @@
 import os
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -97,7 +98,7 @@ class CommerceTests(unittest.TestCase):
                 self.assertNotIn('javascript:', content)
             content, _ = commerce_render.render([checkout('cart_INTERNAL')], 'checkout', fmt, cards.ImageBudget())
             self.assertNotIn('cart_INTERNAL', content)
-            self.assertIn('结算', content)
+            self.assertIn('结算' if fmt == 'md' else '待付款', content)
 
     def test_shared_card_style_keeps_real_images_and_omits_unknown_checkout_breakdown(self):
         document = checkout('cart_PRIVATE')
@@ -114,7 +115,7 @@ class CommerceTests(unittest.TestCase):
             for missing in ('商品金额', '优惠', '运费', '价格待确认', 'cart_PRIVATE'):
                 self.assertNotIn(missing, content)
             if fmt != 'md':
-                for markup in ('<article class="fm-commerce">', 'class="product', 'class="thumb"', 'data:image/png;base64,'):
+                for markup in ('<article class="fm-commerce">', 'class="goods', 'class="thumb"', 'data:image/png;base64,'):
                     self.assertIn(markup, content)
                     self.assertIn(markup, cart_content)
             else:
@@ -134,7 +135,7 @@ class CommerceTests(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as directory:
                     output = service.handle(Fake(), {'op': 'resume', 'conversation': 'c'}, fmt, directory)
                     content = Path(output['checkout_file']).read_text()
-                    self.assertIn('支付状态：未支付', content)
+                    self.assertRegex(content, '支付状态(?:：|</dt><dd>)未支付')
                     self.assertNotIn('请前往收银台完成付款', content)
                     self.assertNotIn('打开收银台', content)
                     self.assertNotIn('https://buyer.test/cashier', content)
@@ -143,7 +144,7 @@ class CommerceTests(unittest.TestCase):
                 document['value']['links'] = [document['value']['links'][0]]
                 content, links = commerce_render.render([document], 'checkout', fmt, cards.ImageBudget())
                 self.assertEqual(links, [])
-                self.assertIn('该结算已结束，暂无可用的详情入口', content)
+                self.assertNotIn('暂无可用的详情入口', content)
 
     def test_after_sale_detail_and_list_follow_shared_display_order(self):
         for detail_order, list_order in ((1, 2), (2, 1)):
@@ -167,7 +168,7 @@ class CommerceTests(unittest.TestCase):
                 self.assertNotIn('answer_file', output)
                 content = Path(output['checkout_file']).read_text()
                 sale = Path(output['after_sale_file']).read_text()
-                for text in ('结算', '149.00', '0.00', '待付款'):
+                for text in ('149.00' if fmt == 'md' else '¥</u>149<', '0.00' if fmt == 'md' else '免运费', '待付款'):
                     self.assertIn(text, content)
                 self.assertNotIn('CS1', content)
                 self.assertNotIn('CS2', content)
@@ -195,11 +196,12 @@ class CommerceTests(unittest.TestCase):
         for fmt in ('widget', 'html', 'md'):
             status, content = commerce_render.render_cart(cart, fmt)
             self.assertEqual(status, 'current')
-            for text in ('商品4', '已选 2 款 / 3 件', '全车 5 款 · 15 件', '价格待确认'):
+            counts = ('已选 2 款 / 3 件', '全车 5 款 · 15 件') if fmt == 'md' else ()
+            for text in ('商品4', *counts, '价格待确认'):
                 self.assertIn(text, content)
-            self.assertIn('0.00' if fmt != 'md' else r'0\.00', content)
+            self.assertIn('¥</u>0<' if fmt != 'md' else r'0\.00', content)
             self.assertNotIn('合计', content)
-            if fmt != 'md': self.assertIn('展开另外 2 款商品', content)
+            if fmt != 'md': self.assertIn('还有 2 款', content)
             else: self.assertNotIn('<details', content)
 
     def test_current_turn_latest_per_entity_unknown_versions_and_empty_lists(self):
@@ -286,8 +288,17 @@ class CommerceTests(unittest.TestCase):
         with patch.object(cards, 'thumbnail_data', side_effect=slow) as fetch:
             cards.inline_images(rows, 5, budget)
             self.assertLess(time.monotonic() - started, 0.15)
-            self.assertEqual(fetch.call_count, 1)
+            self.assertEqual(fetch.call_count, 2)  # 同时开始下，都不等过总时限
             self.assertEqual([r['thumbnail'] for r in rows], ['', ''])
+
+    def test_three_slow_pictures_all_arrive_because_they_download_together(self):
+        def slow(*args):
+            time.sleep(0.15)
+            return b'image', 'image/png'
+        rows = [{'thumbnail': 'https://allowed.test/%d' % n} for n in range(3)]
+        with patch.object(cards, 'thumbnail_data', side_effect=slow):
+            cards.inline_images(rows, 5, cards.ImageBudget(seconds=0.4), large=True)
+        self.assertTrue(all(r['thumbnail'].startswith('data:') for r in rows))
 
     def test_image_budget_starts_lazily_on_first_download(self):
         budget = cards.ImageBudget(seconds=0.2)
@@ -322,7 +333,7 @@ class CommerceTests(unittest.TestCase):
             self.assertIn('59.80' if fmt != 'md' else r'59\.80', out)
             self.assertIn('已失效', out)
             self.assertIn('商品已下架', out)
-            self.assertIn('失效商品', out)
+            self.assertIn('失效商品' if fmt == 'md' else '暂不可购买', out)
 
     def test_checkout_preview_paid_countdown_and_disclaimer(self):
         prev = checkout('CHK-PREV')
@@ -339,8 +350,11 @@ class CommerceTests(unittest.TestCase):
         for fmt in ('widget', 'html', 'md'):
             content, links = commerce_render.render([unpaid], 'checkout', fmt, cards.ImageBudget())
             self.assertEqual(len(links), 1)
-            self.assertIn('30 分钟', content)
-            self.assertIn('页面信息以打开后的实时展示为准。', content)
+            if fmt == 'md': self.assertIn('30 分钟', content)
+            else:
+                self.assertNotIn('30 分钟', content)
+                self.assertRegex(content, r'请在 \d+ 月 \d+ 日 \d\d:\d\d 前付款')
+            self.assertNotIn('实时展示为准', content)
 
         paid = checkout('CHK-PAID')
         paid['value']['payment_status'] = 'paid'
@@ -387,5 +401,20 @@ class CommerceTests(unittest.TestCase):
         self.assertIn('A202****9344', content)
         self.assertIn('YT99****4321', content)
 
+
+    def test_preview_shows_the_address_chosen_for_this_checkout_only(self):
+        from test_address_outputs import snapshot
+        doc = checkout('CHK-SHIP'); doc['value']['mode'] = 'preview'
+        chosen = snapshot('checkout', 'CART')
+        detail = next(i for i in chosen['items'] if i['address_id'] == chosen['selected_address_id'])['detail']
+        shown = service.render({'checkouts': [doc], 'address_snapshots': [chosen]}, 'html', 0)['checkout_content']
+        self.assertIn('<div class="ship">', shown); self.assertNotIn(service.address_cards.html.escape(detail), shown); self.assertIn(service.address_cards.html.escape(re.sub(r'\d+', '**', detail)), shown)
+        self.assertIn(next(i for i in chosen['items'] if i['address_id'] == chosen['selected_address_id'])['recipient_name'][:1] + '*', shown)
+        for snapshots in ([snapshot()], []):
+            other = service.render({'checkouts': [doc], **({'address_snapshots': snapshots} if snapshots else {})}, 'html', 0)['checkout_content']
+            self.assertNotIn('<div class="ship">', other); self.assertIn('收货地址尚未核实', other)
+        two = service.render({'checkouts': [checkout('CS1'), checkout('CS2')], 'address_snapshots': [chosen]}, 'html', 0)['checkout_content']
+        self.assertNotIn('<div class="ship">', two)
+        self.assertNotIn('_ship_to', doc['value'])
 
 if __name__ == '__main__': unittest.main()

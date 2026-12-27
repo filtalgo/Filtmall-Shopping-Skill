@@ -5,6 +5,7 @@ import re
 import time
 from urllib.parse import urlsplit, parse_qsl, quote
 import commerce_ui
+import card_kit
 import runtime_env
 from logistics_cards import text, escaped
 
@@ -82,28 +83,20 @@ def _validate(v):
     return all(isinstance(c, dict) and set(c) == {'url'} and safe_url(c['url'], origins) for c in channels.values())
 
 
-STYLE = '<style>' + commerce_ui.theme_css('.fm-customer-service') + commerce_ui.card_rule('.fm-customer-service .fm-service-card') + '''
-.fm-customer-service{line-height:1.6;width:100%;max-width:100%;min-width:0;padding:1px;box-sizing:border-box}
-.fm-customer-service *{box-sizing:border-box;min-width:0;overflow-wrap:anywhere}
-.fm-customer-service .fm-service-card{width:100%;margin-top:10px;padding:20px;border:1px solid var(--fm-line)}
-.fm-customer-service .fm-service-heading{display:flex;align-items:center;gap:12px}
-.fm-customer-service .fm-service-icon{display:flex;align-items:center;justify-content:center;flex:0 0 44px;height:44px;border-radius:10px;background:var(--fm-accent-bg);color:var(--fm-accent)}
-.fm-customer-service .fm-service-icon svg{width:23px;height:23px}
-.fm-customer-service .fm-heading-copy{flex:1}
-.fm-customer-service h2{display:inline-block;margin:0;font-size:11px;line-height:1.5;font-weight:500;color:var(--fm-muted)}
-.fm-customer-service h3{margin:2px 0 0;font-size:18px;line-height:1.5;font-weight:600}
-.fm-customer-service .fm-service-summary{margin:16px 0 0;padding:12px 14px;border-radius:8px;background:var(--fm-surface2);font-size:13px;color:var(--fm-muted)}
-.fm-customer-service dl{margin:12px 0 0;font-size:13px}
-.fm-customer-service dt{color:var(--fm-muted)}
-.fm-customer-service dd{margin:0 0 8px}
-.fm-customer-service .fm-caption{font-size:12px;color:var(--fm-muted);margin:10px 0 0}
-.fm-customer-service .fm-actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-top:18px;padding-top:16px;border-top:1px solid var(--fm-line)}
-.fm-customer-service a{font-size:13px;color:var(--fm-accent);text-underline-offset:3px}
-.fm-customer-service .fm-primary{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:8px 22px;border-radius:8px;border:1px solid var(--fm-accent);background:var(--fm-accent);color:var(--fm-surface);font-weight:600;text-decoration:none}
-.fm-customer-service .fm-primary:hover{filter:brightness(.94)}
-.fm-customer-service a:focus-visible{outline:2px solid var(--fm-accent);outline-offset:3px}
-@media(max-width:480px){.fm-customer-service .fm-service-card{padding:16px}.fm-customer-service .fm-primary{width:100%}.fm-customer-service h3{font-size:17px}}
-</style>'''
+STYLE = card_kit.style('.fm-customer-service', '''
+.fm-customer-service .fm-service-card{padding:20px;border-radius:var(--commerce-card-radius);background:var(--card)}
+.fm-customer-service .fm-service-card+.fm-service-card{margin-top:12px}
+.fm-customer-service h2{font-size:13.5px;font-weight:400;line-height:20px;color:var(--soft)}
+.fm-customer-service h3{font-size:19px;font-weight:600;line-height:28px}
+.fm-customer-service dl{display:grid;grid-template-columns:auto 1fr;gap:2px 14px;margin-top:8px;font-size:14px}
+.fm-customer-service dt,.fm-customer-service .fm-caption{color:var(--soft)}
+.fm-customer-service .fm-caption{margin-top:8px;font-size:13.5px}
+.fm-customer-service .fm-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-top:18px}
+.fm-customer-service .fm-actions a{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:0 20px;border-radius:21px;background:var(--lift);box-shadow:inset 0 0 0 1px var(--edge);font-size:14.5px}
+.fm-customer-service .fm-actions a:hover{box-shadow:inset 0 0 0 1.5px var(--ink)}
+.fm-customer-service .fm-actions .fm-primary{min-width:180px;background:var(--ink);color:var(--bg);box-shadow:none;font-weight:500}
+@container(max-width:480px){.fm-customer-service .fm-actions a{flex:1 1 100%}}
+''')
 
 
 def render(snapshots, fmt='md'):
@@ -141,14 +134,8 @@ def render(snapshots, fmt='md'):
         heading = {'general': '店铺客服', 'product': '商品客服', 'order': '订单客服', 'after_sale': '售后客服'}[e['scene']]
         store = e['store_name'] or '商家客服'
         card = ('<article class="fm-service-card"><header class="fm-service-heading">'
-                '<span class="fm-service-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">'
-                '<path d="M20 11.5a8 8 0 0 1-8 8H5l-3 2v-10a8 8 0 0 1 16-2"/><path d="M7 11h7M7 15h4"/></svg></span>'
                 '<div class="fm-heading-copy"><h2>%s</h2><h3>%s</h3></div></header>') % (heading, escaped(store))
         lines = ['## ' + heading, escaped(store, True)]
-        description = {'product': '商品相关问题，可通过下方入口咨询商家。', 'general': '店铺相关问题，可通过下方入口咨询商家。',
-                       'order': '订单相关问题，可通过下方入口咨询商家。', 'after_sale': '售后相关问题，可通过下方入口咨询商家。'}[e['scene']]
-        card += '<p class="fm-service-summary">%s</p>' % description
-        lines.append(description)
         references = []
         labels = {'order_sn': '关联订单', 'after_sale_sn': '关联售后单'}
         for key in labels:
@@ -162,16 +149,15 @@ def render(snapshots, fmt='md'):
         for channel in dict.fromkeys([e['default_channel'], 'pc_web', 'mobile_h5']):
             c = e['channels'].get(channel)
             if not c or c['url'] in seen: continue
-            label = '联系客服' if not seen else '电脑页面入口' if channel == 'pc_web' else '手机页面入口'
+            label = '联系客服' if not seen else '用电脑联系客服' if channel == 'pc_web' else '用手机联系客服'
             primary = not seen
             seen.add(c['url'])
             url = html.escape(c['url'], quote=True)
             link = '<a%s href="%s" target="_blank" rel="noopener noreferrer">%s</a>' % (' class="fm-primary"' if primary else '', url, label)
             card += link
             lines.append('[%s](%s)' % (label, quote(c['url'], safe=':/?=&%#@+;,~')))
-        note = '打开商城客服页面继续咨询，目标页面可能需要登录。'
-        parts.append(card + '</div><p class="fm-caption">%s</p></article>' % note)
-        markdown.append('\n\n'.join(lines + [note]))
+        parts.append(card + '</div></article>')
+        markdown.append('\n\n'.join(lines))
     if fmt == 'md': return status, count, '\n\n'.join(markdown) + '\n'
     content = STYLE + '<section class="fm-customer-service">' + ''.join(parts) + '</section>'
     return status, count, commerce_ui.html_page(content, '客服入口') if fmt == 'html' else content

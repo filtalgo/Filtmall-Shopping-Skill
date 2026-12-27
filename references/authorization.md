@@ -4,7 +4,7 @@
 
 ## 会员授权与恢复原任务
 
-1. **展示真实授权链接并结束本轮**：当服务返回 `status="authorization_required"` 或携带 `authorization_url` 时，以“前往授权”等 Markdown 可点击文字展示该验证链接，目标完整保留返回值，不显示原始 URL。说明完成登录授权后告知即可继续，本轮立即结束，不轮询刷屏、不改写链接参数。
+1. **展示真实授权链接并结束本轮**：当服务返回 `status="authorization_required"` 或携带 `authorization_url` 时，以“前往授权”等 Markdown 可点击文字展示该验证链接，目标完整保留返回值，不显示原始 URL。宿主要求展示 HTML 卡片时应答还会带 `login_file`（登录卡，按钮就是同一个 `authorization_url`），先打开它，聊天里的文字链接照给。说明完成登录授权后告知即可继续，本轮立即结束，不轮询刷屏、不改写链接参数。卡片已用 `live_command` 接通时，登录完成后卡片会自动继续原来的操作；用户回来说已登录，仍按下一条 `resume`，不会重复执行。
 2. **同一会话 `resume` 恢复**：用户表示已完成授权后，必须沿用**同一 `conversation`** 调用 `resume`：
    ```json
    {"op":"resume","conversation":"<同一对话标识>"}

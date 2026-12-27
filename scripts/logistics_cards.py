@@ -6,6 +6,7 @@ import re
 import time
 
 import commerce_ui
+import card_kit
 
 
 def unavailable(status='unavailable', reason=None):
@@ -116,24 +117,17 @@ def escaped(value, markdown=False, identifier=False):
     return re.sub(r'([\\`*_{}\[\]()#+.!|>~-])', r'\\\1', value) if markdown else value
 
 
-STYLE = '<style>' + commerce_ui.theme_css('.fm-logistics-root') + commerce_ui.card_rule('.fm-logistics-root .fm-package') + '''
-.fm-logistics-root{line-height:1.6;width:100%;max-width:100%;min-width:0;padding:1px;box-sizing:border-box}
-.fm-logistics-root *{box-sizing:border-box;min-width:0;overflow-wrap:anywhere}
-.fm-logistics-root h2{font-size:15px;margin:0;font-weight:600}
-.fm-logistics-root h3{font-size:14px;margin:0 0 8px;font-weight:600}
-.fm-logistics-root p{margin:5px 0;font-size:13px;white-space:pre-wrap}
-.fm-logistics-root .fm-caption{font-size:12px;color:var(--fm-muted)}
-.fm-logistics-root .fm-package{margin-top:10px;width:100%;border:1px solid var(--fm-line)}
-.fm-logistics-root .fm-badge{font-size:11px;color:var(--fm-muted);font-weight:400;margin-left:8px}
-.fm-logistics-root .fm-summary{margin:12px 0;padding:10px 12px;background:var(--fm-surface2);border-radius:8px;font-size:13px}
-.fm-logistics-root .fm-items{padding-left:18px;margin:8px 0;font-size:13px}
-.fm-logistics-root .fm-traces{list-style:none;margin:12px 0 0;padding:0 0 0 12px}
-.fm-logistics-root .fm-node{position:relative;margin:0;padding:0 0 18px 18px;border-left:1px solid var(--fm-line)}
-.fm-logistics-root .fm-node::before{content:"";position:absolute;left:-4px;top:6px;width:7px;height:7px;border-radius:50%;background:var(--fm-muted)}
-.fm-logistics-root .fm-node:first-child::before{background:var(--fm-accent)}
-.fm-logistics-root .fm-node:last-child{padding-bottom:0;border-left-color:transparent}
-.fm-logistics-root .fm-message{border:1px solid var(--fm-line);border-radius:var(--commerce-card-radius);padding:18px;margin-top:10px}
-</style>'''
+STYLE = card_kit.style('.fm-logistics-root', '''
+.fm-logistics-root .fm-caption{font-size:13px;line-height:20px;color:var(--soft)}
+.fm-logistics-root p{white-space:pre-wrap}
+.fm-logistics-root .fm-package+.fm-package{margin-top:16px;padding-top:4px;border-top:1px solid var(--line)}
+.fm-logistics-root h3{padding:10px 0 4px;font-size:15px;font-weight:600}
+.fm-logistics-root .fm-badge{margin-left:8px;font-size:13px;font-weight:400;color:var(--soft)}
+.fm-logistics-root .two{margin-top:4px;align-items:start}
+.fm-logistics-root .trail li:first-child p:not(.fm-caption){font-size:17px;font-weight:600;line-height:24px}.fm-logistics-root .trail li:first-child svg{top:5px}
+.fm-logistics-root .fm-items{margin-top:8px;padding-top:8px;border-top:1px solid var(--line);font-size:13.5px;line-height:21px}
+.fm-logistics-root .tile .fm-caption{margin-top:8px}
+''')
 
 
 def render(snapshots, fmt='md'):
@@ -146,7 +140,7 @@ def render(snapshots, fmt='md'):
         if status != 'current':
             message = '查看物流需要会员授权，请按当前授权流程继续。' if status == 'authorization_required' else '物流信息暂不可用，请在对话中重新查询确认。'
             if value['reason'] == 'payload_too_large': message = '本次数据超出完整展示上限，可指定单个包裹查询；当前未删减或展示部分轨迹。'
-            parts.append('<section class="fm-logistics-root"><h2>订单物流</h2><p class="fm-message">%s</p></section>' % message)
+            parts.append('<section class="fm-logistics-root"><div class="face">%s<p class="fm-message">%s</p></div></section>' % (card_kit.top('物流'), message))
             md.append('## 订单物流\n\n' + message)
             continue
         masked_order_sn = commerce_ui.mask_identifier(query['order_sn'])
@@ -154,7 +148,7 @@ def render(snapshots, fmt='md'):
         caption = '本次返回 %d 个包裹' % len(value['packages'])
         if query['package_no'] is not None: caption += ' · 当前查看指定包裹'
         fetched = display_time(value['fetched_at'])
-        body = '<h2>订单物流 · %s</h2><p class="fm-caption">%s</p><p class="fm-caption">查询时间：%s</p>' % (escaped(heading, identifier=True), caption, fetched)
+        body = card_kit.top('物流', heading)
         lines = ['## 订单物流 · ' + escaped(heading, True, identifier=True), caption, '查询时间：' + fetched]
         if not value['packages']:
             message = '未找到指定包裹，请核对包裹信息。' if value['empty_reason'] == 'package_not_found' else '该订单暂无包裹信息。'
@@ -163,7 +157,8 @@ def render(snapshots, fmt='md'):
             count += 1
             label = {'available': '', 'no_trace': '暂无物流轨迹', 'not_requested': '未查询轨迹'}[pkg['trace_status']]
             badge = '<span class="fm-badge">%s</span>' % label if label else ''
-            card = '<article class="fm-package"><h3>包裹 %s%s</h3>' % (index, badge)
+            card = '<article class="fm-package">%s' % ('<h3>包裹 %s%s</h3>' % (index, badge) if len(value['packages']) > 1 or badge else '')
+            shipped = []
             lines += ['### 包裹 %s%s' % (index, ' · ' + label if label else '')]
             for title, raw in [('快递公司', pkg['logistics_name']), ('运单号', pkg['logistics_no']), ('发货时间', pkg['logistics_time'])]:
                 if title == '发货时间':
@@ -172,41 +167,43 @@ def render(snapshots, fmt='md'):
                     raw = commerce_ui.mask_identifier(raw)
                 value_html = html.escape(raw, quote=True) if title == '运单号' else escaped(raw)
                 value_md = re.sub(r'([\\`*_{}\[\]()#+.!|>~-])', r'\\\1', html.escape(raw)) if title == '运单号' else escaped(raw, True)
-                card += '<p>%s：%s</p>' % (title, value_html or '暂未提供')
+                shipped.append((title, value_html or '暂未提供'))
                 lines.append('%s：%s' % (title, value_md or '暂未提供'))
             if not query['include_items']:
-                card += '<p class="fm-caption">本次不包含商品明细。</p>'; lines.append('本次不包含商品明细。')
+                goods = ''; lines.append('本次不包含商品明细。')
             elif pkg['items']:
-                card += '<ul class="fm-items">'
+                goods = '<ul class="fm-items">'
                 for item in pkg['items']:
                     item_text = '%s / %s / 发货 %s 件' % (item['goods_name'] or '商品名称未提供', item['sku_name'] or '规格未提供', item['deliver_number'])
-                    card += '<li>%s</li>' % escaped(item_text); lines.append('- ' + escaped(item_text, True))
-                card += '</ul>'
+                    goods += '<li>%s</li>' % escaped(item_text.replace(' / 规格未提供', '')); lines.append('- ' + escaped(item_text, True))
+                goods += '</ul>'
             else:
-                card += '<p class="fm-caption">暂未提供商品明细。</p>'; lines.append('暂未提供商品明细。')
+                goods = ''; lines.append('暂未提供商品明细。')
+            sent = '<div class="tile">%s%s</div>' % (card_kit.pairs(shipped, 'bill'), goods)
+            trail = ''
             if not pkg['traces']:
                 message = '本次未查询物流轨迹。' if pkg['trace_status'] == 'not_requested' else '暂未获取到物流轨迹，可稍后在对话中刷新。'
-                card += '<p>%s</p>' % message; lines.append(message)
+                card += '' if label else '<p>%s</p>' % message; lines.append(message)
             else:
                 newest = pkg['traces'][0]
                 title = '最新动态' if pkg['trace_order'] == 'time_desc' else '首条返回轨迹'
                 summary = '%s：%s · %s' % (title, display_time(newest['time']) or '时间未提供', newest['description'] or '描述未提供')
-                card += '<div class="fm-summary">%s</div>' % escaped(summary); lines.append(escaped(summary, True))
+                lines.append(escaped(summary, True))
                 if pkg['trace_order'] == 'source':
                     message = '按返回顺序展示，时间顺序待核实。'
                     card += '<p class="fm-caption">%s</p>' % message; lines.append(message)
-                card += '<ol class="fm-traces" aria-label="完整物流轨迹">'; lines.append('完整物流轨迹：')
+                trail = '<ol class="trail" aria-label="完整物流轨迹">'; lines.append('完整物流轨迹：')
                 for node in pkg['traces']:
                     node_time = display_time(node['time']) or '时间未提供'
-                    card += '<li class="fm-node"><p class="fm-caption">%s</p><p>%s</p>' % (escaped(node_time), escaped(node['description'] or '描述未提供'))
+                    trail += '<li>%s<p>%s</p><p class="fm-caption">%s</p>' % (card_kit.HEX, escaped(node['description'] or '描述未提供'), escaped(node_time))
                     lines.append('- %s · %s' % (escaped(node_time, True), escaped(node['description'] or '描述未提供', True)))
                     for title, key in [('地点', 'location'), ('状态', 'status')]:
                         if node[key]:
-                            card += '<p class="fm-caption">%s：%s</p>' % (title, escaped(node[key])); lines.append('  %s：%s' % (title, escaped(node[key], True)))
-                    card += '</li>'
-                card += '</ol>'
-            body += card + '</article>'
-        parts.append('<section class="fm-logistics-root">%s</section>' % body)
+                            trail += '<p class="fm-caption">%s：%s</p>' % (title, escaped(node[key])); lines.append('  %s：%s' % (title, escaped(node[key], True)))
+                    trail += '</li>'
+                trail += '</ol>'
+            body += '%s<div class="two"><div>%s</div><div>%s</div></div></article>' % (card, trail, sent)
+        parts.append('<section class="fm-logistics-root"><div class="face">%s</div></section>' % body)
         md.append('\n\n'.join(lines))
     if fmt == 'md': return overall, count, '\n\n'.join(md) + '\n'
     content = STYLE + '\n'.join(parts)

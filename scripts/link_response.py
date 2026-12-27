@@ -6,6 +6,34 @@ import uuid
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 
+import env_origin
+import runtime_env
+
+CLIENT_VERSION = '3.1.0'
+
+
+def _default_gateway_origin():
+    try:
+        return runtime_env.gateway_origin()
+    except Exception:
+        return env_origin.PROD_GATEWAY_ORIGIN
+
+
+def _validated_gateway_origin(value):
+    text = (value or _default_gateway_origin()).strip()
+    parts = urlsplit(text)
+    try:
+        parts.port
+    except ValueError:
+        raise ValueError('Unsupported gateway origin') from None
+    if (parts.scheme != 'https' or not parts.hostname
+            or parts.username or parts.password
+            or parts.query or parts.fragment
+            or parts.path not in ('', '/')
+            or any(c.isspace() or ord(c) < 32 for c in text)):
+        raise ValueError('Unsupported gateway origin')
+    return text.rstrip('/')
+
 
 def safe_url(value, hosts):
     try:
@@ -26,21 +54,30 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def resolve_url(url):
-    """Use the deployed public MCP tool, never member or Control credentials."""
+    """Use the deployed public MCP tool (prod only), never member or Control credentials."""
     if not safe_url(url, ('m.filtalgo.com',)):
         raise ValueError('Unsupported URL')
+    return call(
+        'shopping.navigation.resolve_url_link',
+        {'url': url},
+        gateway_origin=env_origin.PROD_GATEWAY_ORIGIN,
+    )
+
+
+def call(name, arguments, timeout=3, gateway_origin=None):
+    """One anonymous read-only call to the public Gateway."""
+    endpoint = _validated_gateway_origin(gateway_origin) + '/gateway/mcp'
     identifier = str(uuid.uuid4())
-    name = 'shopping.navigation.resolve_url_link'
     version = '2026-07-28'
     body = {'jsonrpc': '2.0', 'id': identifier, 'method': 'tools/call',
-            'params': {'name': name, 'arguments': {'url': url}, '_meta': {
+            'params': {'name': name, 'arguments': arguments, '_meta': {
                 'io.modelcontextprotocol/protocolVersion': version,
                 'io.modelcontextprotocol/clientCapabilities': {},
-                'io.modelcontextprotocol/clientInfo': {'name': 'filtmall-shopping', 'version': '2.3.3'}}}}
-    req = Request('https://filtalgo.com/gateway/mcp', json.dumps(body).encode(), {
+                'io.modelcontextprotocol/clientInfo': {'name': 'filtmall-shopping', 'version': CLIENT_VERSION}}}}
+    req = Request(endpoint, json.dumps(body).encode(), {
         'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream',
         'Mcp-Protocol-Version': version, 'Mcp-Method': 'tools/call', 'Mcp-Name': name}, method='POST')
-    with build_opener(NoRedirect()).open(req, timeout=3) as response:
+    with build_opener(NoRedirect()).open(req, timeout=timeout) as response:
         data = json.load(response)
     if data.get('jsonrpc') != '2.0' or data.get('id') != identifier or data.get('error'):
         raise ValueError('Invalid Gateway response')
@@ -156,10 +193,10 @@ def finalize_payload(payload, resolve=None):
         if time.monotonic() >= deadline:
             return None
         return resolver(url)
-    for key in ('display_content', 'answer', 'cards_markdown', 'cart_content',
+    for key in ('display_content', 'brief_content', 'answer', 'cards_markdown', 'cart_content',
                 'checkout_content', 'after_sale_content', 'logistics_content',
                 'address_content', 'customer_service_content'):
-        if isinstance(payload.get(key), str) and (key in ('display_content', 'answer', 'cards_markdown')
+        if isinstance(payload.get(key), str) and (key in ('display_content', 'brief_content', 'answer', 'cards_markdown')
                                                    or payload.get('_format') in ('md', 'markdown')):
             payload[key] = rewrite_markdown(payload[key], bounded_resolve, cache)
     return payload

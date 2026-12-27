@@ -160,8 +160,7 @@ class CheckoutMergeTests(unittest.TestCase):
         content = out['checkout_content']
         self.assertEqual(out['checkout_count'], 1)
         self.assertEqual(content.count('<article class="fm-commerce">'), 1)
-        self.assertIn('预览', content)
-        self.assertIn('可提交结算', content)
+        self.assertIn('确认订单', content); self.assertNotIn('尚未提交', content)
         self.assertIn('商品金额', content)
         self.assertNotIn('支付待核实', content)
 

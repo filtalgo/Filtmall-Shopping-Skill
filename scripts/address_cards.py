@@ -3,6 +3,7 @@ import html
 import math
 import re
 import time
+import card_kit
 import commerce_ui
 import runtime_env
 from phone_privacy import contains_phone
@@ -61,36 +62,26 @@ def validate(value):
     return True
 
 
-STYLE = '<style>' + commerce_ui.theme_css('.fm-address-root') + commerce_ui.card_rule('.fm-address-root .fm-item') + '''
-.fm-address-root{line-height:1.6;min-width:0;width:100%;max-width:100%;padding:1px;box-sizing:border-box}
-.fm-address-root *{box-sizing:border-box}
-.fm-address-root .fm-hd{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:14px;flex-wrap:wrap}
-.fm-address-root h2{font-size:15px;line-height:1.4;font-weight:600;margin:0}
-.fm-address-root .fm-caption{font-size:12px;color:var(--fm-muted);margin:3px 0 0}
-.fm-address-root .fm-count{font-size:12px;color:var(--fm-muted);white-space:nowrap}
-.fm-address-root .fm-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
-.fm-address-root .fm-item{display:flex;gap:12px;align-items:flex-start;width:100%;max-width:100%;min-width:0;border:1px solid var(--fm-line)}
-.fm-address-root .fm-item.is-selected{border:1px solid var(--fm-accent)}
-.fm-address-root .fm-number{width:30px;height:30px;flex:0 0 30px;display:grid;place-items:center;border-radius:8px;background:var(--fm-surface2);color:var(--fm-muted);font-size:12px;font-weight:500;font-variant-numeric:tabular-nums}
-.fm-address-root .is-selected .fm-number{background:var(--fm-accent-bg);color:var(--fm-accent)}
-.fm-address-root .fm-info{min-width:0;flex:1}
-.fm-address-root .fm-person{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap}
-.fm-address-root .fm-name{font-size:14px;font-weight:600;overflow-wrap:anywhere}
-.fm-address-root .fm-phone{font-size:12px;color:var(--fm-muted);font-variant-numeric:tabular-nums}
-.fm-address-root .fm-tags{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
-.fm-address-root .fm-tag{font-size:11px;line-height:1.3;padding:3px 6px;border-radius:4px;white-space:nowrap}
-.fm-address-root .fm-tag--default{border:.5px solid var(--fm-line);color:var(--fm-muted)}
-.fm-address-root .fm-tag--selected{background:var(--fm-accent-bg);color:var(--fm-accent)}
-.fm-address-root .fm-region{font-size:12px;color:var(--fm-muted);margin:8px 0 2px;overflow-wrap:anywhere;white-space:pre-wrap}
-.fm-address-root .fm-detail{font-size:13px;font-weight:500;margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
-.fm-address-root .fm-note{font-size:12px;line-height:1.6;color:var(--fm-muted);margin:12px 2px 0;overflow-wrap:anywhere}
-.fm-address-root .fm-state{padding:26px 18px;text-align:center;border:.5px solid var(--fm-line);border-radius:var(--commerce-card-radius);background:var(--fm-surface)}
-.fm-address-root .fm-state-title{font-size:14px;font-weight:500;margin:0 0 5px}
-.fm-address-root .fm-state-copy{font-size:12px;color:var(--fm-muted);margin:0}
-.fm-address-root .fm-foot{display:flex;justify-content:flex-end;margin-top:12px;padding-top:10px;border-top:.5px solid var(--fm-line)}
-.fm-address-root .fm-link{display:inline-flex;align-items:center;padding:6px 12px;border-radius:6px;border:.5px solid var(--fm-line);background:var(--fm-surface);color:var(--fm-fg);font-size:12px;font-weight:500;text-decoration:none}
-@media(max-width:400px){.fm-address-root .fm-item{gap:10px}.fm-address-root .fm-tags{margin-left:0;flex-basis:100%}}
-</style>'''
+STYLE = card_kit.style('.fm-address-root', '''
+.fm-address-root .fm-list{display:grid;gap:10px}
+.fm-address-root .fm-item .minor{margin-top:10px}
+.fm-address-root .fm-item{padding:14px 16px;border-radius:18px;background:var(--lift);font-size:14px;line-height:22px}
+.fm-address-root .is-selected{box-shadow:inset 0 0 0 1.5px var(--ink)}
+.fm-address-root .fm-person{display:flex;flex-wrap:wrap;align-items:center;gap:0 10px;font-variant-numeric:tabular-nums}
+.fm-address-root .fm-name{font-size:15px;font-weight:600}
+.fm-address-root :is(.fm-phone,.fm-region,.fm-detail){color:var(--soft)}
+.fm-address-root :is(.fm-region,.fm-detail){white-space:pre-wrap}
+.fm-address-root .fm-person+.fm-region{margin-top:4px}
+.fm-address-root .fm-tag{font-size:12.5px;color:var(--soft)}
+.fm-address-root .fm-tag:first-of-type{margin-left:auto}
+.fm-address-root .fm-phone+.fm-tag{margin-left:auto}
+.fm-address-root .fm-tag--selected{font-weight:500;color:var(--hot-ink)}
+.fm-address-root .fm-state{padding:18px 0 10px}
+.fm-address-root .fm-state-title{font-size:16px;font-weight:600}
+.fm-address-root :is(.fm-state-copy,.fm-note){font-size:13.5px;color:var(--soft)}
+.fm-address-root .fm-note{margin-top:12px}
+@container(min-width:561px){.fm-address-root .fm-list{grid-template-columns:1fr 1fr}}
+''')
 
 
 def markdown(value):
@@ -113,6 +104,26 @@ def display_snapshot(values):
     return next((v for v in values if v['status'] == 'authorization_required'), unavailable()), []
 
 
+def region(path):
+    """地区给人看的写法：平台用逗号连着，直辖市的市名会写两遍。只改显示，办事仍用原值。"""
+    names = [name.strip() for name in re.split('[,，]', path) if name.strip()]
+    return ' '.join(name for at, name in enumerate(names) if not at or name != names[at - 1]) or path
+
+
+def chosen(snapshots):
+    """本次结算选中的那一个地址：（门牌，地区、姓名和手机号），都打码，完整的在地址管理里看。拿不准就不给，不猜。"""
+    if not isinstance(snapshots, list) or not snapshots or not all(validate(value) for value in snapshots):
+        return None
+    value, _ = display_snapshot(snapshots)
+    if value['status'] != 'current' or value['scene'] != 'checkout' or value['selection_status'] != 'known':
+        return None
+    item = next((one for one in value['items'] if one['address_id'] == value['selected_address_id']), None)
+    if not item:
+        return None
+    name = item['recipient_name']
+    return (re.sub(r'\d+', '**', item['detail']), '%s，%s %s' % (region(item['region_path']), name[:1] + '*' * max(1, min(2, len(name) - 1)), item['mobile_display']))
+
+
 def render(snapshots, fmt='md'):
     if not isinstance(snapshots, list) or not snapshots or len(snapshots) > 100:
         snapshots = [unavailable()]
@@ -127,10 +138,9 @@ def render(snapshots, fmt='md'):
     statuses = [v['status'] for v in values] + [value['status']]
     overall = 'unavailable' if 'unavailable' in statuses else 'authorization_required' if 'authorization_required' in statuses else 'current'
     status = value['status']; items = value['items']
-    subtitle = '用于本次结算' if value['scene'] == 'checkout' else '管理配送使用的收货地址'
     info = '第%s页 · 本页%s条' % (value['page']['number'], len(items)) if status == 'current' else ''
     if status == 'current' and value['page']['has_more'] is True: info += ' · 还有后页'
-    body = '<header class="fm-hd"><div><h2>收货地址</h2><p class="fm-caption">%s</p></div><span class="fm-count">%s</span></header>' % (subtitle, info)
+    body = card_kit.top('收货地址', '还有后页' if '还有后页' in info else '')
     md = ['## 收货地址\n', info + '\n']
     if status != 'current' or not items:
         if status == 'unavailable':
@@ -147,9 +157,10 @@ def render(snapshots, fmt='md'):
         selected = value['selection_status'] == 'known' and value['selected_address_id'] == item['address_id']
         labels = (['默认地址'] if item['is_default'] else []) + (['本次已选中'] if selected else [])
         badges = ('<span class="fm-tag fm-tag--default">默认地址</span>' if item['is_default'] else '') + ('<span class="fm-tag fm-tag--selected">本次已选中</span>' if selected else '')
-        rows.append('<li class="fm-item%s"><span class="fm-number" aria-hidden="true">%s</span><div class="fm-info"><div class="fm-person"><span class="fm-name">%s</span><span class="fm-phone">%s</span><span class="fm-tags">%s</span></div><p class="fm-region">%s</p><p class="fm-detail">%s</p></div></li>' % (
-            ' is-selected' if selected else '', index, html.escape(item['recipient_name']), html.escape(item['mobile_display']), badges, html.escape(item['region_path']), html.escape(item['detail'])))
-        md.append('%s. %s · %s %s\n\n   %s\n\n   %s\n' % (index, markdown(item['recipient_name']), markdown(item['mobile_display']), ' · '.join(labels), markdown(item['region_path']), markdown(item['detail'])))
+        rows.append('<li class="fm-item%s"><div class="fm-person"><span class="fm-name">%s</span><span class="fm-phone">%s</span>%s</div><p class="fm-region">%s</p><p class="fm-detail">%s</p>%s</li>' % (
+            ' is-selected' if selected else '', html.escape(item['recipient_name']), html.escape(item['mobile_display']), badges, html.escape(region(item['region_path'])), html.escape(item['detail']),
+            '' if selected else card_kit.act('ship', '寄到这里', 'minor', '寄到 ' + item['detail'], address=item['address_id'])))
+        md.append('%s. %s · %s %s\n\n   %s\n\n   %s\n' % (index, markdown(item['recipient_name']), markdown(item['mobile_display']), ' · '.join(labels), markdown(region(item['region_path'])), markdown(item['detail'])))
     if rows: body += '<ol class="fm-list">%s</ol>' % ''.join(rows)
     if value['selection_status'] == 'unknown': notes.append('本次收货地址尚未核实，请在结算前确认。')
     elif value['selection_status'] == 'known' and value['selected_address_id'] not in [i['address_id'] for i in items]: notes.append('本页未列出当前选中地址。')
@@ -159,8 +170,9 @@ def render(snapshots, fmt='md'):
     if status == 'current':
         raw_manage = value.get('manage_url') or value.get('address_url')
         manage_url = raw_manage if (isinstance(raw_manage, str) and raw_manage.startswith('https://') and not re.search(r'[\x00-\x20\x7f]', raw_manage)) else (runtime_env.buyer_mobile_origin().rstrip('/') + '/pages/mine/address/manager')
-        body += '<footer class="fm-foot"><a class="fm-link" href="%s" target="_blank" rel="noopener noreferrer">管理地址 ↗</a></footer>' % html.escape(manage_url, quote=True)
+        told = '<p class="hint">要换这次的收货地址，在对话中说明</p>' if value['scene'] == 'checkout' and card_kit.LIVE.get() is None else ''  # 有「寄到这里」就不用说
+        body += '<footer class="acts">' + told + '<a class="minor" href="%s" target="_blank" rel="noopener noreferrer">管理地址</a></footer>' % html.escape(manage_url, quote=True)
         md.append('[管理地址](%s)\n' % manage_url)
     if fmt == 'md': return overall, '\n'.join(md)
-    content = STYLE + '<section class="fm-address-root" aria-label="收货地址">%s</section>' % body
+    content = STYLE + '<section class="fm-address-root" aria-label="收货地址"><div class="face">%s</div></section>' % body
     return overall, commerce_ui.html_page(content, '收货地址') if fmt == 'html' else content

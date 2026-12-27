@@ -7,14 +7,16 @@ widget 模式将缩略图压缩后以内联 data URI 写入 HTML。
 """
 import base64
 import datetime
-import html
 import re
 import time
 import threading
 import unicodedata
 import urllib.request
 import urllib.parse
-import commerce_ui
+import card_alerts
+import card_kit
+import card_pitch
+import card_views
 import runtime_env
 
 
@@ -25,9 +27,14 @@ BUYER_MOBILE_ORIGIN = runtime_env.buyer_mobile_origin()
 DEFAULT_URL_BASE = BUYER_MOBILE_ORIGIN + '/pages/goods/product/detail'
 IMAGE_MAX_BYTES = 12 * 1024
 IMAGE_MAX_SIDE = 160
+# 商品卡的照片要大：(最长边, 最多字节, 依次尝试的边长和质量)。购物车、订单里的小图仍用上面的上限。
+IMAGE_SIZES = {
+    'thumb': (IMAGE_MAX_SIDE, IMAGE_MAX_BYTES, ((160, 65), (120, 50), (80, 35))),
+    'large': (720, 80 * 1024, ((720, 74), (640, 62), (480, 60), (160, 65))),
+    'medium': (480, 40 * 1024, ((480, 68), (360, 60), (160, 65))),
+}
 
 AVAILABILITY = {
-    'in_stock': '有货',
     'low_stock': '库存紧张',
     'out_of_stock': '缺货',
     'preorder': '预售',
@@ -46,6 +53,8 @@ def money(value):
     if value is None or value == '':
         return None
     text = unescape_markdown(str(value)).strip()
+    if text.lower() in ('null', 'none', 'undefined', 'nan'):  # 后台没有这个价时偶尔会传这几个字
+        return None
     try:
         number = float(text)
     except ValueError:
@@ -125,28 +134,22 @@ def _parse_date_utc(value):
     return None
 
 
-def _is_expired_price_sample(item):
-    if not isinstance(item, dict):
-        return True
-    if item.get('expired') is True or item.get('is_expired') is True:
-        return True
-    status = clean(item.get('status') or item.get('source_status')).lower()
-    if status in ('expired', 'invalid', 'disabled', 'stale', 'inactive'):
-        return True
-    now = datetime.datetime.now(datetime.timezone.utc)
-    for key in ('valid_until', 'expires_at', 'expire_at'):
-        dt = _parse_date_utc(item.get(key))
-        if dt is not None:
-            # 日期字符串（YYYY-MM-DD）按当天 23:59:59 结束判断，避免当天误伤。
-            raw_val = clean(item.get(key))
-            if re.fullmatch(r'\d{4}-\d{2}-\d{2}', raw_val):
-                dt = dt + datetime.timedelta(hours=23, minutes=59, seconds=59)
-            if dt < now:
-                return True
-    compared_dt = _parse_date_utc(item.get('compared_at') or item.get('collected_at'))
-    if compared_dt is not None and (now - compared_dt).days > 90:
-        return True
-    return False
+def _is_withdrawn_price_sample(item):
+    """后台撤下的比价不用。只是过了后台有效期的照留，新旧由采价日期决定（card_kit.old）。"""
+    return not isinstance(item, dict) or clean(item.get('status') or item.get('source_status')).lower() in ('invalid', 'disabled', 'inactive')
+
+
+def _saved(comparison, price, amount, rate):
+    """省多少 = 别处价格 − 现价。不知道现价时才用资料里写好的数；不比别处便宜就不写。"""
+    try:
+        less, share = float(comparison) - float(price), (float(comparison) - float(price)) / float(comparison)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return amount, rate
+    return (money(round(less, 2)), money(round(share * 100, 1))) if less >= 0.01 else (None, None)
+
+
+def _less(advantage):
+    return '，省 %s%%' % advantage['saving_rate'] if advantage.get('saving_rate') else ''
 
 
 def _format_unit_price_compact(unit_price):
@@ -156,13 +159,13 @@ def _format_unit_price_compact(unit_price):
     return re.sub(r'\s*/\s*', '/', text)
 
 
-def _normalize_price_samples(raw):
-    """白名单归一多平台比价样本；过滤过期样本；same_spec=false 强制置空 saving_amount/saving_rate 并补单位价。"""
+def _normalize_price_samples(raw, price=None):
+    """白名单归一多平台比价样本；撤下的不要，旧价留着但不算省多少；price 是现价；same_spec=false 强制置空 saving_amount/saving_rate 并补单位价。"""
     if not isinstance(raw, list):
         return []
     out = []
     for item in raw:
-        if not isinstance(item, dict) or _is_expired_price_sample(item):
+        if not isinstance(item, dict) or _is_withdrawn_price_sample(item):
             continue
         platform = clean(item.get('platform_name') or item.get('platform'))
         comp_price = money(item.get('comparison_price') if item.get('comparison_price') is not None else item.get('price'))
@@ -170,6 +173,11 @@ def _normalize_price_samples(raw):
             continue
         same_spec = item.get('same_spec') is not False
         ext_spec_text = clean(item.get('ext_spec_text')) or None
+        checked = item['spec_checked'] if isinstance(item.get('spec_checked'), bool) else isinstance(item.get('same_spec'), bool)
+        compared_at = clean(item.get('compared_at') or item.get('collected_at')) or None
+        amount = rate = None
+        if same_spec and checked and not card_kit.old({'compared_at': compared_at}):
+            amount, rate = _saved(comp_price, price, money(item.get('saving_amount')), money(item.get('saving_rate')))
         unit_price = None
         if not same_spec:
             raw_unit = clean(item.get('unit_price')) or _infer_unit_price(comp_price, ext_spec_text)
@@ -179,11 +187,12 @@ def _normalize_price_samples(raw):
             'shop_name': clean(item.get('shop_name')) or None,
             'comparison_price': comp_price,
             'same_spec': same_spec,
+            'spec_checked': checked,
             'ext_spec_text': ext_spec_text,
             'unit_price': unit_price,
-            'saving_amount': money(item.get('saving_amount')) if same_spec else None,
-            'saving_rate': money(item.get('saving_rate')) if same_spec else None,
-            'compared_at': clean(item.get('compared_at') or item.get('collected_at')) or None,
+            'saving_amount': amount,
+            'saving_rate': rate,
+            'compared_at': compared_at,
             'source_url': _https_url(item.get('source_url')),
         })
         if len(out) >= 8:
@@ -375,6 +384,8 @@ def pick(doc, payload, product, schema, index):
     brand_profile = _normalize_brand_profile(payload.get('brand'))
     spec_text = clean(product.get('spec_summary'))
     price_str = money(price)
+    advantage_sample = _normalize_price_samples([{**advantage, 'same_spec': True}], price_str) if advantage else []
+    fresh_advantage = bool(advantage_sample) and not card_kit.old(advantage_sample[0])
     item = {
         'schema': schema,
         'document_id': doc.get('document_id'),
@@ -403,23 +414,26 @@ def pick(doc, payload, product, schema, index):
             'platform': clean(advantage.get('platform_name')),
             'current': money(advantage.get('current_price')),
             'comparison': money(advantage.get('comparison_price')),
-            'saving_amount': money(advantage.get('saving_amount')),
-            'saving_rate': money(advantage.get('saving_rate')),
-            'compared_at': clean(advantage.get('compared_at')),
+            'saving_amount': advantage_sample[0]['saving_amount'],
+            'saving_rate': advantage_sample[0]['saving_rate'],
+            'compared_at': advantage_sample[0]['compared_at'],
             'source_url': clean(advantage.get('source_url')),
-        } if (advantage and not _is_expired_price_sample(advantage)) else None,
+        } if fresh_advantage else None,
+        'old_prices': [] if fresh_advantage else advantage_sample,  # 旧价只在详情里当历史参考
         'verified_at': clean(product.get('verified_at')),
         'url': None,
         'match_percent': _normalize_match_percent(payload.get('match_percent')),
         'hit_tags': _normalize_hit_tags(payload.get('hit_tags')),
         'caveat': clean(payload.get('caveat')),
-        'price_samples': _normalize_price_samples(payload.get('price_samples')),
+        'price_samples': _normalize_price_samples(payload.get('price_samples'), price_str),
         'trust': _normalize_trust(payload.get('trust')),
         'certificate': _normalize_certificate(payload.get('certificate')),
         'brand_profile': brand_profile,
         'regulatory_evidence': _normalize_regulatory_evidence(payload.get('regulatory_evidence')),
         'citations': _normalize_citations(payload.get('citations')),
     }
+    # 参数在卡片上最多留 6 项，提醒要从全部参数里找
+    item['alerts'] = card_alerts.of({**item, 'dimensions': payload.get('dimensions'), 'tags': payload.get('hit_tags')})
     return item
 
 
@@ -577,7 +591,7 @@ def attach_answer_analysis(cards, answer):
 
 
 EMPTY_RESULT_RE = re.compile(
-    r'(?:未|没有|没)找到.*(?:商品|候选|匹配)|暂无.*(?:符合|可售|匹配).*(?:商品|候选)|0\s*(?:款|件|个)(?:商品|候选)'
+    r'(?:未|没有|没)找到.*(?:商品|候选|匹配)|暂无.*(?:符合|可售|匹配).*(?:商品|候选)|(?<![\d.])0\s*(?:款|件|个)(?:商品|候选)'
 )
 
 
@@ -598,11 +612,93 @@ def referenced(card, text):
     return False
 
 
+def named(card, items, answer):
+    """回答里常把长标题说短，比如只说“阿恋 黄柿子牛肉干”。标题前两段出现了、又只对得上这一款，也算点到名。"""
+    words = clean(card.get('title')).split()
+    if card.get('schema') not in CARD_SCHEMAS or len(words) < 2:
+        return False
+    whole = words[0] if len(words[0]) >= 7 and '/' not in words[0] and words[0] != card.get('brand') else ''
+    said = strip_space(answer)
+    for core in (strip_space(''.join(words[:2])), whole):
+        if len(core) >= 6 and core in said and sum(strip_space(other.get('title')).startswith(core) for other in items) == 1:
+            return True
+    return False
+
+
+NTH = {'一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5}
+
+
+def by_place(items, answer):
+    """回答里用“第三款”“前两款”说到的。只在后台逐款推荐的卡片里按名次找。"""
+    places = {NTH.get(one) or int(one) for one in re.findall('第\\s*([一二两三四五1-5])\\s*款', answer)}
+    for one in re.findall('前\\s*([二两三四五2-5])\\s*款', answer):
+        places.update(range(1, (NTH.get(one) or int(one)) + 1))
+    return [card for card in items if card.get('schema') in CARD_SCHEMAS and card.get('rank') in places]
+
+
+def all_told(items, answer):
+    """回答说“三款都在 100 元以内”，后台这一轮推荐的正好也是三款：三款都要出，名字说得再短也不能少。"""
+    ours = [card for card in items if card.get('schema') in CARD_SCHEMAS]
+    counts = {NTH.get(one) or int(one) for one in re.findall('(?<![第前后另外余他\\d])([两三四五2-5])\\s*款', answer)}
+    return ours if len(ours) > 1 and len(ours) in counts else []
+
+
+def called(card, items, answer):
+    """名字只说了前面一截，比如“察罕苏力德暖城”。至少六个字，而且只对得上这一款。"""
+    title, said = strip_space(card.get('title')), strip_space(answer)
+    if card.get('schema') not in CARD_SCHEMAS or len(title) < 6 or title[:6] not in said:
+        return False
+    size = max(size for size in range(6, len(title) + 1) if title[:size] in said)
+    return sum(strip_space(other.get('title')).startswith(title[:size]) for other in items) == 1
+
+
+def _card_brand(card):
+    brand = strip_space(card.get('brand'))
+    if brand:
+        return brand.lower()
+    profile = card.get('brand_profile')
+    if isinstance(profile, dict):
+        brand = strip_space(profile.get('brand_name'))
+        if brand:
+            return brand.lower()
+    return ''
+
+
+def branded(card, items, answer):
+    """回答只写品牌名（如“理皙”“颐花品”）时，本轮该品牌只有一款就算点到名。"""
+    if card.get('schema') not in CARD_SCHEMAS:
+        return False
+    brand = _card_brand(card)
+    if len(brand) < 2:
+        return False
+    said = strip_space(answer).lower()
+    if brand.isascii():
+        if not re.search(r'(?<![a-z0-9])' + re.escape(brand) + r'(?![a-z0-9])', said):
+            return False
+    elif brand not in said:
+        return False
+    matches = 0
+    for other in items:
+        other_brand = _card_brand(other)
+        other_title = strip_space(other.get('title')).lower()
+        if other_brand == brand or (not other_brand and other_title.startswith(brand)):
+            matches += 1
+    return matches == 1
+
+
 def select_for_answer(items, answer, all_cards=False):
     """按本轮答复筛选商品：有明确引用时仅保留被点名项；简短导语未逐一点名且非空结果回复时保留本轮推荐卡，不外泄未选候选列表。"""
     if all_cards or not answer or not answer.strip():
         return list(items)
-    kept = [card for card in items if referenced(card, answer)]
+    placed = by_place(items, answer) + all_told(items, answer)
+    kept = [
+        card for card in items
+        if referenced(card, answer)
+        or named(card, items, answer)
+        or called(card, items, answer)
+        or branded(card, items, answer)
+        or any(card is one for one in placed)
+    ]
     if kept:
         return kept
     if EMPTY_RESULT_RE.search(answer):
@@ -669,8 +765,7 @@ def answer_covers_card(card, answer):
     return True
 
 
-def theme_vars(theme):
-    return commerce_ui.theme_vars(theme, 'fcard', 'price')
+
 
 
 def image_type(data, fallback):
@@ -709,19 +804,20 @@ def image_dimensions(data):
     return None
 
 
-def thumbnail_data(url, timeout):
+def thumbnail_data(url, timeout, size='thumb'):
     """通过商品图片源生成缩略图，并校验尺寸和大小。"""
+    max_side, max_bytes, steps = IMAGE_SIZES[size]
     deadline = time.monotonic() + max(0, timeout)
     def valid(data, expected=None):
         kind = image_type(data, None)
         dimensions = image_dimensions(data)
-        if not kind or (expected and kind != expected) or len(data) > IMAGE_MAX_BYTES or not dimensions or not all(0 < x <= IMAGE_MAX_SIDE for x in dimensions):
+        if not kind or (expected and kind != expected) or len(data) > max_bytes or not dimensions or not all(0 < x <= max_side for x in dimensions):
             return None
         return data, kind
     if url.startswith('data:'):
         try:
             prefix, encoded = url.split(',', 1)
-            if prefix not in ('data:image/png;base64', 'data:image/jpeg;base64', 'data:image/gif;base64', 'data:image/webp;base64') or len(encoded) > ((IMAGE_MAX_BYTES + 2) // 3) * 4:
+            if prefix not in ('data:image/png;base64', 'data:image/jpeg;base64', 'data:image/gif;base64', 'data:image/webp;base64') or len(encoded) > ((max_bytes + 2) // 3) * 4:
                 return None
             data = base64.b64decode(encoded, validate=True)
             return valid(data, prefix[5:-7])
@@ -740,8 +836,8 @@ def thumbnail_data(url, timeout):
     params = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
     if all(key == 'x-oss-process' for key, _ in params):
         urls = [urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path,
-                'x-oss-process=image/resize,m_lfit,w_%d,h_%d/quality,q_%d/format,jpg' % (size, size, quality), ''))
-                for size, quality in ((160, 65), (120, 50), (80, 35))]
+                'x-oss-process=image/resize,m_lfit,w_%d,h_%d/quality,q_%d/format,jpg' % (side, side, quality), ''))
+                for side, quality in steps]
     else:
         urls = [url]  # 保留签名及其他参数，不修改已有语义。
     opener = urllib.request.build_opener(NoRedirect())
@@ -753,8 +849,8 @@ def thumbnail_data(url, timeout):
             req = urllib.request.Request(candidate, headers={'User-Agent': 'filtalgo-render-cards/1'})
             with opener.open(req, timeout=remaining) as response:
                 data = bytearray()
-                while len(data) <= IMAGE_MAX_BYTES and time.monotonic() < deadline:
-                    chunk = response.read1(min(4096, IMAGE_MAX_BYTES + 1 - len(data)))
+                while len(data) <= max_bytes and time.monotonic() < deadline:
+                    chunk = response.read1(min(16384, max_bytes + 1 - len(data)))
                     if not chunk:
                         break
                     data.extend(chunk)
@@ -786,258 +882,88 @@ class ImageBudget:
         return self._seconds <= 0 or (self.deadline is not None and time.monotonic() >= self.deadline)
 
 
-def inline_images(cards, timeout, budget=None):
-    """将图片压缩并嵌入卡片，不创建图片文件。"""
+def _start_downloads(wanted, timeout, budget):
+    """这一轮要用的图同时下，最多六张一起。一张接一张下的话，网慢时排在后面的来不及，卡片就缺图。"""
+    if not wanted or budget.remaining_bytes <= 0:
+        return {}
+    seconds = min(timeout, budget.start() - time.monotonic())
+    if seconds <= 0:
+        return {}
+    gate, jobs = threading.Semaphore(6), {}
+    until = time.monotonic() + seconds
+    for key, (url, size) in wanted.items():
+        box = {}
+
+        def download(url=url, size=size, output=box):
+            with gate:
+                left = until - time.monotonic()
+                if left <= 0:
+                    return
+                try:
+                    output['image'] = thumbnail_data(url, left) if size == 'thumb' else thumbnail_data(url, left, size)
+                except Exception:  # 图下不来不影响这张卡，缺图照常出
+                    output['image'] = None
+        # urllib's socket timeout is per blocking read, not a wall-clock
+        # deadline (DNS and slowly arriving bodies can exceed it), so callers
+        # join against the shared deadline instead of trusting the socket.
+        worker = threading.Thread(target=download, daemon=True)
+        worker.start()
+        jobs[key] = (worker, box, until)
+    return jobs
+
+
+def inline_images(cards, timeout, budget=None, large=False):
+    """将图片压缩并嵌入卡片，不创建图片文件。large 用于商品卡：前三款大图，其余中图。"""
     budget = budget or ImageBudget(timeout)
-    for card in cards:
+    keyed, wanted = [], {}
+    for position, card in enumerate(cards):
         thumb = card.get('thumbnail')
         if not thumb:
             continue
-        if thumb not in budget.cache:
-            deadline = budget.start()
-            remaining = min(timeout, deadline - time.monotonic())
-            image = None
-            if remaining > 0 and budget.remaining_bytes > 0:
-                box = {}
-                def download(url=thumb, seconds=remaining, output=box):
-                    try:
-                        output['image'] = thumbnail_data(url, seconds)
-                    except Exception:
-                        output['image'] = None
-                # urllib's socket timeout is per blocking read, not a wall-clock
-                # deadline (DNS and slowly arriving bodies can exceed it).
-                # Never hold the caller beyond the shared render deadline.
-                worker = threading.Thread(target=download, daemon=True)
-                worker.start()
-                worker.join(max(0, min(remaining, deadline - time.monotonic())))
-                if not worker.is_alive():
-                    image = box.get('image')
-            budget.cache[thumb] = ('data:%s;base64,%s' % (image[1], base64.b64encode(image[0]).decode('ascii'))) if image else ''
-        embedded = budget.cache[thumb]
+        size = ('large' if position < 3 else 'medium') if large else 'thumb'
+        key = thumb if size == 'thumb' else (thumb, size)
+        keyed.append((card, key))
+        if key not in budget.cache:
+            wanted[key] = (thumb, size)
+    jobs = _start_downloads(wanted, timeout, budget)
+    for key in wanted:
+        image = None
+        if key in jobs:
+            worker, box, until = jobs[key]
+            worker.join(max(0, until - time.monotonic()))
+            image = None if worker.is_alive() else box.get('image')
+        budget.cache[key] = ('data:%s;base64,%s' % (image[1], base64.b64encode(image[0]).decode('ascii'))) if image else ''
+    for card, key in keyed:
+        embedded = budget.cache[key]
         if len(embedded) > budget.remaining_bytes:
             embedded = ''
         budget.remaining_bytes -= len(embedded)
         card['thumbnail'] = embedded
 
 
-def render_widget(cards, meta, theme, images=True):
-    style_vars = ';'.join('%s:%s' % (k, v) for k, v in theme_vars(theme).items())
-    dark_rule = ''
-    if theme == 'auto':
-        dark_rule = (
-            commerce_ui.dark_rule('.fcard-root', 'fcard', 'price')
-            + '@media(prefers-color-scheme:dark){.fcard-root{'
-            '--fcard-ok:#6EE7A8;--fcard-ok-bg:#162B20;'
-            '--fcard-blue:#8BB8FF;--fcard-blue-bg:#17263B;'
-            '--fcard-tag-bg:#2E2E2A;--fcard-tag-fg:#D5D3CA;'
-            '--fcard-cmp-bg:#271E1E;--fcard-cmp-line:rgba(240,149,149,.26);'
-            '--fcard-cmp-fg:#D8D5CD;--fcard-cmp-hd:#ECEBE6;--fcard-line-soft:rgba(255,255,255,.10);'
-            '--fcard-btn-bg:#C94A4A;--fcard-btn-fg:#ffffff}}'
-        )
-    head_style = 'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap'
-    names = '、'.join(c['title'] for c in cards[:3])
-    summary = '共 %d 件商品：%s%s' % (len(cards), names, '等' if len(cards) > 3 else '')
-    css = (
-        '<style>'
-        '.fcard-root{%s;--fcard-ok:#1d6b43;--fcard-ok-bg:#eaf5ee;--fcard-blue:#1f5599;--fcard-blue-bg:#edf4ff;'
-        '--fcard-tag-bg:#f4f3ee;--fcard-tag-fg:#3d3c37;--fcard-cmp-bg:#fffafa;--fcard-cmp-line:rgba(163,45,45,.22);'
-        '--fcard-cmp-fg:#33322e;--fcard-cmp-hd:#494843;--fcard-line-soft:rgba(0,0,0,.07);'
-        '--fcard-btn-bg:#A32D2D;--fcard-btn-fg:#ffffff;--commerce-card-radius:var(--border-radius-lg,12px);'
-        'font-family:%s;color:var(--fcard-fg);display:flex;flex-direction:column;gap:11px;max-width:100%%;box-sizing:border-box}'
-        '.fcard-root *{box-sizing:border-box}'
-        '.fcard-root a{text-decoration:none;color:inherit}'
-        '.fcard-card{display:flex;flex-direction:column;gap:9px;padding:13px;border-radius:var(--commerce-card-radius);'
-        'border:.5px solid var(--fcard-line);background:var(--fcard-surface)}'
-        '.fcard-card.is-primary-static{border:1.2px solid rgba(163,45,45,.5)}'
-        '.fcard-main-row{display:flex;gap:13px;align-items:flex-start}'
-        '.fcard-thumb{width:108px;height:108px;flex:0 0 108px;border-radius:9px;background:var(--fcard-surface2);'
-        'border:.5px solid var(--fcard-line-soft);overflow:hidden;display:flex;align-items:center;justify-content:center;padding:4px}'
-        '.fcard-thumb-na{font-size:11px;line-height:1.3;color:var(--fcard-muted);text-align:center}'
-        '.fcard-body{min-width:0;flex:1 1 auto}'
-        '.fcard-top-row{display:flex;align-items:center;gap:5px;margin-bottom:5px;flex-wrap:wrap}'
-        '.fcard-rank{font-size:11px;line-height:1;padding:4px 6px;border-radius:4px;background:var(--fcard-price-bg);color:var(--fcard-price);font-weight:600}'
-        '.fcard-match{font-size:11px;line-height:1;padding:4px 6px;border-radius:4px;background:var(--fcard-blue-bg);color:var(--fcard-blue);font-weight:600}'
-        '.fcard-hit{font-size:11px;line-height:1;padding:3.5px 6px;border-radius:4px;background:var(--fcard-ok-bg);color:var(--fcard-ok);font-weight:600}'
-        '.fcard-chip{font-size:11px;line-height:1;padding:4px 6px;border-radius:4px;background:var(--fcard-surface2);color:var(--fcard-muted)}'
-        '.fcard-t{font-size:14px;line-height:1.42;font-weight:650;margin:0;word-break:break-word;overflow-wrap:anywhere}'
-        '.fcard-price-row{display:flex;align-items:baseline;gap:6px;margin-top:5px;flex-wrap:wrap}'
-        '.fcard-price{font-size:18px;font-weight:700;color:var(--fcard-price);font-variant-numeric:tabular-nums}'
-        '.fcard-origin{font-size:12px;color:var(--fcard-muted);text-decoration:line-through}'
-        '.fcard-unit{font-size:11.5px;color:var(--fcard-muted)}'
-        '.fcard-key3{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}'
-        '.fcard-key3 span{font-size:11.5px;line-height:1.3;padding:3px 7px;border-radius:5px;background:var(--fcard-tag-bg);color:var(--fcard-tag-fg)}'
-        '.fcard-reason-box{margin-top:2px;padding:7px 9px;border-radius:6px;background:var(--fcard-surface2)}'
-        '.fcard-reason-label{font-size:11px;color:var(--fcard-price);margin-right:6px;white-space:nowrap;font-weight:600}'
-        '.fcard-r{font-size:12px;line-height:1.55;color:var(--fcard-fg);word-break:break-word}'
-        '.fcard-cmp-box{border:.5px solid var(--fcard-cmp-line);background:var(--fcard-cmp-bg);border-radius:8px;padding:7px 9px;display:flex;flex-direction:column;gap:4.5px}'
-        '.fcard-cmp-box-hd{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:11.5px;font-weight:600;color:var(--fcard-cmp-hd)}'
-        '.fcard-cmp-line{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:11.8px;color:var(--fcard-cmp-fg);padding-top:3px;border-top:1px dashed var(--fcard-line-soft)}'
-        '.fcard-cmp-line:first-of-type{border-top:0;padding-top:0}'
-        '.fcard-save{font-size:11px;line-height:1;padding:3px 5.5px;border-radius:4px;background:var(--fcard-price-bg);color:var(--fcard-price);font-weight:650}'
-        '.fcard-unit-cmp-tag{font-size:11px;line-height:1;padding:3px 5.5px;border-radius:4px;background:var(--fcard-tag-bg);color:var(--fcard-tag-fg);font-weight:600}'
-        '.fcard-cmp-txt{font-size:11.5px;color:var(--fcard-muted)}'
-        '.fcard-src-link{font-size:11.8px;color:var(--fcard-price);text-decoration:none;font-weight:500;white-space:nowrap}'
-        '.fcard-src-link:hover{text-decoration:underline}'
-        '.fcard-foot{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;padding-top:2px}'
-        '.fcard-noad{font-size:11px;color:var(--fcard-muted)}'
-        '.fcard-go{display:inline-flex;align-items:center;padding:4.5px 10px;border-radius:6px;background:var(--fcard-btn-bg);color:var(--fcard-btn-fg) !important;font-size:12px;font-weight:600;white-space:nowrap}'
-        '.fcard-footer-note{font-size:11.5px;color:var(--fcard-muted);padding:0 2px}'
-        'details.fcard-more{font-size:11.5px;color:var(--fcard-muted)}'
-        'details.fcard-more summary{cursor:pointer;color:var(--fcard-fg);font-weight:500}'
-        '@media(max-width:400px){.fcard-main-row{gap:10px}.fcard-thumb{width:88px;height:88px;flex:0 0 88px}}'
-        '%s</style>' % (style_vars, commerce_ui.FONT, dark_rule)
-    )
-    out = [css, '<div class="fcard-root">', '<h2 style="%s">%s</h2>' % (head_style, html.escape(summary))]
-    articles = []
-    for idx, card in enumerate(cards, 1):
-        rank_num = card.get('rank') or idx
-        is_primary = (idx == 1)
-        url = card.get('url') or ''
-        price = card.get('price')
-        price_html = ('<span class="fcard-price">¥%s</span>' % html.escape(price)) if price else ''
-        origin = card.get('origin_price')
-        origin_html = ('<span class="fcard-origin">¥%s</span>' % html.escape(origin)) if origin else ''
-        unit_html = ('<span class="fcard-unit">%s</span>' % html.escape(card['unit_price'])) if card.get('unit_price') else ''
-
-        rank_label = '%s · 首选' % rank_num if is_primary else '%s · 备选' % rank_num
-        rank_badge = '<span class="fcard-rank">%s</span>' % html.escape(rank_label)
-        match_badge = ('<span class="fcard-match">匹配 %d%%</span>' % card['match_percent']) if card.get('match_percent') is not None else ''
-        hit_badges = ''.join(
-            '<span class="fcard-hit">%s</span>' % html.escape(t if t.startswith('✓') else ('✓ ' + t))
-            for t in (card.get('hit_tags') or [])
-        )
-        availability = AVAILABILITY.get(card.get('availability') or '', '')
-        avail_badge = ('<span class="fcard-chip">%s</span>' % html.escape(availability)) if availability else ''
-        score_badge = ('<span class="fcard-chip">评分 %s</span>' % html.escape(card['score'])) if (card.get('score') and card.get('match_percent') is None) else ''
-
-        title_full = card['title']
-        if card.get('spec') and card['spec'] != '默认' and card['spec'] not in title_full:
-            title_full = '%s · %s' % (title_full, card['spec'])
-        title_p = '<p class="fcard-t">%s</p>' % html.escape(title_full)
-        if url:
-            title_p = '<a href="%s" target="_blank" rel="noopener noreferrer">%s</a>' % (html.escape(url, quote=True), title_p)
-
-        key3 = []
-        for d in (card.get('dimensions') or [])[:3]:
-            key3.append(d)
-        cert = card.get('certificate') or {}
-        if cert.get('number') and len(key3) < 3:
-            key3.append('备案：' + cert['number'])
-        if card.get('brand') and len(key3) < 3:
-            key3.append('品牌：' + card['brand'])
-        key3_html = ('<div class="fcard-key3">%s</div>' % ''.join('<span>%s</span>' % html.escape(k) for k in key3[:3])) if key3 else ''
-
-        thumb = card.get('thumbnail') if images else ''
-        thumb_inner = (
-            '<img src="%s" alt="" style="width:100%%;height:100%%;object-fit:contain;display:block">'
-            % html.escape(thumb, quote=True)
-        ) if thumb else '<span class="fcard-thumb-na">商品图片<br>暂不可用</span>'
-        if url:
-            thumb_html = '<a href="%s" target="_blank" rel="noopener noreferrer" class="fcard-thumb" title="打开原 H5 商品页">%s</a>' % (html.escape(url, quote=True), thumb_inner)
-        else:
-            thumb_html = '<div class="fcard-thumb">%s</div>' % thumb_inner
-
-        # 宽幅「推荐与注意」区
-        reason_text = card.get('reason') or card.get('analysis') or card.get('overview') or ''
-        caveat_text = card.get('caveat') or ''
-        combined_reason = reason_text
-        if caveat_text:
-            combined_reason = (combined_reason + ' · 注意：' + caveat_text) if combined_reason else ('注意：' + caveat_text)
-        reason_html = (
-            '<div class="fcard-reason-box"><span class="fcard-reason-label">推荐与注意</span>'
-            '<span class="fcard-r">%s</span></div>' % html.escape(combined_reason)
-        ) if combined_reason else ''
-
-        # 独立浅红边框「多平台比价」框
+def render_widget(cards, meta, theme, images=True, asked=''):
+    """推荐卡。数据在这里整理，样子在 card_views.product / products。"""
+    views, shared = [], [tag for tag in card_pitch.common(cards) if not (tag in asked and any(tag in str(card.get('title') or '') for card in cards))]  # 要牛肉干，就不用再说三款都是牛肉干
+    for number, card in zip(card_pitch.numbers(cards), cards):
         samples = list(card.get('price_samples') or [])
-        if not samples:
-            advantage = card.get('advantage') or {}
-            if advantage.get('platform') and advantage.get('comparison'):
-                samples = [{
-                    'platform_name': advantage['platform'],
-                    'comparison_price': advantage['comparison'],
-                    'same_spec': True,
-                    'saving_amount': advantage.get('saving_amount'),
-                    'saving_rate': advantage.get('saving_rate'),
-                    'compared_at': advantage.get('compared_at'),
-                    'source_url': comparison_source(advantage.get('source_url')) or None,
-                }]
-        if samples:
-            cmp_date = _short_date(samples[0].get('compared_at'))
-            hd_left = ('多平台比价（%s 采集）' % cmp_date) if cmp_date else '多平台比价'
-            cmp_rows = []
-            for s in samples[:4]:
-                src = comparison_source(s.get('source_url') or '')
-                src_a = ('<a class="fcard-src-link" href="%s" target="_blank" rel="noopener noreferrer">来源 ↗</a>' % html.escape(src, quote=True)) if src else ''
-                if s.get('same_spec', True):
-                    save_txt = ''
-                    if s.get('saving_amount') and s.get('saving_rate'):
-                        save_txt = ' · <span class="fcard-save">省 ¥%s (%s%%)</span>' % (html.escape(str(s['saving_amount'])), html.escape(str(s['saving_rate'])))
-                    elif s.get('saving_amount'):
-                        save_txt = ' · <span class="fcard-save">省 ¥%s</span>' % html.escape(str(s['saving_amount']))
-                    elif s.get('saving_rate'):
-                        save_txt = ' · <span class="fcard-save">省 %s%%</span>' % html.escape(str(s['saving_rate']))
-                    cmp_rows.append(
-                        '<div class="fcard-cmp-line"><span><strong>%s</strong> ¥%s%s</span>%s</div>'
-                        % (html.escape(s['platform_name']), html.escape(str(s['comparison_price'])), save_txt, src_a)
-                    )
-                else:
-                    ext_spec = html.escape(s.get('ext_spec_text') or '异规格')
-                    unit_part = (' · <span class="fcard-unit">%s</span>' % html.escape(s['unit_price'])) if s.get('unit_price') else ''
-                    cmp_rows.append(
-                        '<div class="fcard-cmp-line"><span><strong>%s</strong> %s ¥%s%s · '
-                        '<span class="fcard-unit-cmp-tag">规格不同按单位价对比</span></span>%s</div>'
-                        % (html.escape(s['platform_name']), ext_spec, html.escape(str(s['comparison_price'])), unit_part, src_a)
-                    )
-            cmp_html = (
-                '<div class="fcard-cmp-box">'
-                '<div class="fcard-cmp-box-hd"><span>%s</span><span>规格不同按单位价对比</span></div>'
-                '%s</div>' % (html.escape(hd_left), ''.join(cmp_rows))
-            )
-        else:
-            cmp_html = '<div class="fcard-cmp-txt">当前规格暂无已核实的同货源外部比价</div>'
-
-        # PRD 3.3.5：完整品牌长介绍下沉至单品详情卡，首屏推荐卡不再渲染折叠品牌背景块
-        details_html = ''
-
-        # 底部信任脚注 + 红色实体「查看商品 ›」按钮
-        trust = card.get('trust') or {}
-        if trust.get('license_verified') and trust.get('license_number_masked'):
-            noad_txt = '客观排序无竞价 · ✓ 营业执照已核验（%s）（详情与出处可对话展开）' % trust['license_number_masked']
-        elif trust.get('store_name'):
-            noad_txt = '客观排序无竞价 · 店铺：%s（详情与出处可对话展开）' % trust['store_name']
-        else:
-            noad_txt = '客观排序无竞价（详情与出处可对话展开）'
-        go_btn = (
-            '<a class="fcard-go" href="%s" target="_blank" rel="noopener noreferrer">查看商品 ›</a>'
-            % html.escape(url, quote=True)
-        ) if url else ''
-        foot_html = '<div class="fcard-foot"><span class="fcard-noad">%s</span>%s</div>' % (html.escape(noad_txt), go_btn)
-
-        body_html = (
-            '<div class="fcard-body">'
-            '<div class="fcard-top-row">%s%s%s%s%s</div>'
-            '%s'
-            '<div class="fcard-price-row">%s%s%s</div>'
-            '%s</div>'
-            % (rank_badge, match_badge, hit_badges, avail_badge, score_badge, title_p, price_html, origin_html, unit_html, key3_html)
-        )
-        card_cls = 'fcard-card is-primary-static' if is_primary else 'fcard-card'
-        articles.append(
-            '<article class="%s"><div class="fcard-main-row">%s%s</div>%s%s%s%s</article>'
-            % (card_cls, thumb_html, body_html, reason_html, cmp_html, details_html, foot_html)
-        )
-    out.extend(articles[:3])
-    if len(articles) > 3:
-        out.append(
-            '<details class="fcard-more"><summary>展开其余 %d 款商品</summary>'
-            '<div style="display:flex;flex-direction:column;gap:11px;margin-top:9px">%s</div></details>'
-            % (len(articles) - 3, '\n'.join(articles[3:]))
-        )
-    if meta.get('footer'):
-        out.append('<div class="fcard-footer-note">%s</div>' % html.escape(meta['footer']))
-    out.append('</div>')
-    return '\n'.join(out)
+        advantage = card.get('advantage') or {}
+        if not samples and advantage.get('platform') and advantage.get('comparison'):
+            samples = [{
+                'platform_name': advantage['platform'],
+                'comparison_price': advantage['comparison'],
+                'same_spec': True,
+                'saving_amount': advantage.get('saving_amount'),
+                'saving_rate': advantage.get('saving_rate'),
+                'compared_at': advantage.get('compared_at'),
+                'source_url': advantage.get('source_url'),
+            }]
+        samples = samples or list(card.get('old_prices') or [])
+        samples = [{**sample, 'source_url': comparison_source(sample.get('source_url') or '')} for sample in samples]
+        views.append(card_views.product(card, samples, card.get('trust') or {}, AVAILABILITY.get(card.get('availability') or '', ''), images,
+                                        number=number if len(cards) > 1 else 0, shared=shared, asked=asked))
+    names = '、'.join(card['title'] for card in cards[:3])
+    summary = '共 %d 件商品：%s%s' % (len(cards), names, '等' if len(cards) > 3 else '')
+    return card_views.products(views, summary, theme, meta.get('footer') or '', shared)
 
 
 PALETTE = {
@@ -1171,10 +1097,10 @@ def render_single_header(card):
     lines.append('')
     advantage = card.get('advantage') or {}
     if advantage.get('platform') and advantage.get('comparison'):
-        lines.append('比价：%s ¥%s，当前 ¥%s，省 %s%%'
+        lines.append('比价：%s ¥%s，当前 ¥%s%s'
                      % (advantage['platform'], advantage['comparison'],
                         advantage.get('current') or card.get('price') or '?',
-                        advantage.get('saving_rate') or '?'))
+                        _less(advantage)))
     entries = []
     source = comparison_source(advantage.get('source_url'))
     if source:
@@ -1204,10 +1130,10 @@ def render_reused(cards, saved_at, title='上一轮商品信息'):
         lines.append('')
         advantage = card.get('advantage') or {}
         if advantage.get('platform') and advantage.get('comparison'):
-            lines.append('   比价：%s ¥%s，当前 ¥%s，省 %s%%'
+            lines.append('   比价：%s ¥%s，当前 ¥%s%s'
                          % (advantage['platform'], advantage['comparison'],
                             advantage.get('current') or card.get('price') or '?',
-                            advantage.get('saving_rate') or '?'))
+                            _less(advantage)))
         entries = []
         source = comparison_source(advantage.get('source_url'))
         if source:
@@ -1231,11 +1157,11 @@ def render_entries(cards, title='比价与入口'):
         return ''
     lines = ['### ' + title, '']
     for index, (card, advantage) in enumerate(rows, 1):
-        lines.append('%d. **%s** · 比价：%s ¥%s，当前 ¥%s，省 %s%%'
+        lines.append('%d. **%s** · 比价：%s ¥%s，当前 ¥%s%s'
                      % (index, card.get('title') or '商品', advantage['platform'],
                         advantage['comparison'],
                         advantage.get('current') or card.get('price') or '?',
-                        advantage.get('saving_rate') or '?'))
+                        _less(advantage)))
         entries = []
         source = comparison_source(advantage.get('source_url'))
         if source:
@@ -1287,10 +1213,10 @@ def render_markdown(cards, meta, omit_answer_extracts=False):
         advantage = card.get('advantage') or {}
         source = ''
         if advantage.get('platform') and advantage.get('comparison'):
-            lines.append('   比价：%s ¥%s，当前 ¥%s，省 %s%%'
+            lines.append('   比价：%s ¥%s，当前 ¥%s%s'
                          % (advantage['platform'], advantage['comparison'],
                             advantage.get('current') or card.get('price') or '?',
-                            advantage.get('saving_rate') or '?'))
+                            _less(advantage)))
             source = comparison_source(advantage.get('source_url'))
         entries = []
         if source:
@@ -1307,41 +1233,38 @@ def render_markdown(cards, meta, omit_answer_extracts=False):
     return '\n'.join(lines).rstrip() + '\n'
 
 
-def _short_date(value):
-    text = clean(value)
-    match = re.search(r'\d{4}-(\d{2}-\d{2})', text)
-    if match:
-        return match.group(1)
-    match = re.search(r'(\d{2}-\d{2})', text)
-    return match.group(1) if match else ''
-
-
 def _format_price_sample_p3(sample):
     platform = sample['platform_name']
     price = sample['comparison_price']
     src = sample.get('source_url')
     src_link = (' [来源](%s)' % src.replace('(', '%28').replace(')', '%29')) if src else ''
+    past = card_kit.old(sample)
+    when = '历史参考' if past else ''
+    if when:
+        src_link = '%s%s' % (when, src_link)
     if sample.get('same_spec'):
         save_parts = []
-        if sample.get('saving_amount'):
+        if past or not sample.get('spec_checked', True):
+            save_parts += [] if sample.get('spec_checked', True) else ['未核对是否同规格']
+        elif sample.get('saving_amount'):
             save_parts.append('**省 ¥%s**' % sample['saving_amount'])
         elif sample.get('saving_rate'):
             save_parts.append('**省 %s%%**' % sample['saving_rate'])
-        inner = (' '.join(save_parts) + src_link).strip()
+        inner = (' '.join(save_parts) + ('，' if save_parts and when else '') + src_link).strip()
         return ('%s ¥%s（%s）' % (platform, price, inner)) if inner else ('%s ¥%s' % (platform, price))
-    # 异规格硬红线：绝不渲染省钱金额、总价差额或立省字样，可折算时展示单位价并注明“规格不同按单位价对比”
+    # 异规格硬红线：绝不渲染省钱金额、总价差额或立省字样，可折算时展示单位价并注明规格不同
     ext_spec = sample.get('ext_spec_text')
-    label = ('%s %s ¥%s' % (platform, ext_spec, price)) if ext_spec else ('%s 异规格 ¥%s' % (platform, price))
+    label = ('%s %s ¥%s' % (platform, ext_spec, price)) if ext_spec else ('%s 其他规格 ¥%s' % (platform, price))
     unit_price = sample.get('unit_price') or _format_unit_price_compact(_infer_unit_price(price, ext_spec))
     if unit_price:
-        return '%s（%s · 规格不同按单位价对比%s）' % (label, unit_price, src_link)
-    return '%s（规格不同按单位价对比%s）' % (label, src_link)
+        return '%s（%s · 规格不同，按单位价参考%s%s）' % (label, unit_price, '，' if when else '', src_link)
+    return '%s（规格不同，只供参考%s%s）' % (label, '，' if when else '', src_link)
 
 
 def render_markdown_p3(items, meta=None, host_profile=None):
     """P3.0 A1 极简 3 行单列 Markdown 图文底座渲染器。
 
-    - 第 1 行：匹配度（命中标签）+ 融合推荐理由 + 注意事项（缺项自然收敛禁编造）
+    - 第 1 行：命中标签 + 推荐理由 + 注意事项（缺项自然收敛禁编造）
     - 第 2 行：多平台比价（same_spec=true 展示省钱额，same_spec=false 严禁展示省钱额）
     - 第 3 行：库存/单位价 + 入口链接
     """
@@ -1370,15 +1293,17 @@ def render_markdown_p3(items, meta=None, host_profile=None):
             lines.append(img if img else '> 商品图片暂不可用')
         lines.append('')
 
-        # Line 1: 匹配度 + 命中标签 + 推荐理由/概要 + 注意事项
+        # Line 1: 命中标签 + 推荐理由/概要 + 注意事项
         head_parts = []
-        if card.get('match_percent') is not None:
-            head_parts.append('**匹配 %d%%**' % card['match_percent'])
         if card.get('hit_tags'):
-            tags = [t if t.startswith('✓') else ('✓ ' + t) for t in card['hit_tags']]
-            head_parts.append('（%s）' % ' · '.join(tags))
+            tags = [t if t.startswith('✓') else ('✓ ' + t) for t in card['hit_tags'] if not card_alerts.warns(t)]
+            head_parts.append(' · '.join(tags))
         body_text = card.get('reason') or card.get('analysis') or card.get('overview') or ''
-        caveat_text = card.get('caveat') or ''
+        no_return = ((card.get('trust') or {}).get('service_guarantees') or {}).get('return_status') == 'NOT_APPLICABLE'
+        caveat_text = card_alerts.left(card.get('caveat'), no_return)
+        told = (['不支持七天无理由退货'] if no_return else []) + card_alerts.of(card)
+        if told:
+            lines.append('- **先看清**：%s' % '；'.join(told))
         prefix = ''.join(head_parts)
         line1_parts = []
         if prefix and body_text:
@@ -1408,12 +1333,12 @@ def render_markdown_p3(items, meta=None, host_profile=None):
                     'compared_at': adv.get('compared_at'),
                     'source_url': comparison_source(adv.get('source_url')) or None,
                 }]
+        samples = [sample for sample in samples if not card_kit.old(sample)]  # 旧价不放进推荐
         if samples:
-            cmp_date = _short_date(samples[0].get('compared_at'))
-            cmp_head = ('**比价（%s）**' % cmp_date) if cmp_date else '**比价**'
-            lines.append('- %s：%s' % (cmp_head, ' ｜ '.join(_format_price_sample_p3(s) for s in samples)))
+            cmp_name = '同款同规格比价' if all(s.get('same_spec') and s.get('spec_checked', True) for s in samples) else '比价'
+            lines.append('- **%s**：%s' % (cmp_name, ' ｜ '.join(_format_price_sample_p3(s) for s in samples)))
         else:
-            lines.append('- **比价**：当前规格暂无已核实的同货源比价样本')
+            lines.append('- **比价**：还没有核实过的同款同规格价格')
 
         # Line 3: 库存 / 单位价 + 入口链接
         stock_label = AVAILABILITY.get(card.get('availability') or '') or ''

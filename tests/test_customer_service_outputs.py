@@ -82,12 +82,12 @@ class CustomerService(unittest.TestCase):
     def test_shared_card_layout_and_primary_action(self):
         content = cards.render([fixture('order')], 'widget')[2]
         self.assertIn('class="fm-service-card"', content)
-        self.assertIn('border:1px solid var(--fm-line)', content)
+        self.assertIn('--commerce-card-radius', content)
         self.assertIn('订单客服</h2>', content)
         self.assertIn('关联订单</dt>', content)
         self.assertIn('class="fm-primary"', content)
         self.assertIn('>联系客服</a>', content)
-        self.assertIn('>电脑页面入口</a>', content)
+        self.assertIn('>用电脑联系客服</a>', content)
         self.assertNotIn('store_id：', content)
         self.assertNotIn('<script', content)
 

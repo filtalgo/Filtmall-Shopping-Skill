@@ -1,0 +1,74 @@
+{
+ "document_id": "d4",
+ "kind": "filtalgo.product-analysis.block:external-product-candidates",
+ "schema_version": 1,
+ "revision": 8,
+ "request_id": "R",
+ "value": {
+  "block": {
+   "schema": "filtalgo.external-product-candidates/v1",
+   "payload": {
+    "mode": "search_only",
+    "items": [
+     {
+      "price": "11.84",
+      "title": "防伪可查 珀莱雅红宝石面霜3.0滋润轻盈轻润版紧致淡纹50g/15g/5g",
+      "pic_url": "https://g.search.alicdn.com/img/bao/uploaded/i4/i4/2369265476/O1CN01HYDOKd1qK3ja3vBNz_!!2369265476.jpg",
+      "platform": "淘宝",
+      "detail_url": "https://item.taobao.com/item.htm?id=684540225308",
+      "channel_code": "TAOBAO",
+      "candidate_ref": {
+       "sku_key": "50g",
+       "version_key": "3.0",
+       "channel_code": "TAOBAO",
+       "source_goods_id": "684540225308"
+      }
+     },
+     {
+      "price": "39",
+      "title": "顺丰包邮｜珀莱雅红宝石面霜3.0 50g 滋润版 轻润版 轻盈版",
+      "pic_url": "https://g.search1.alicdn.com/img/bao/uploaded/i4/i4/2536811401/O1CN019vUQDY1MDhzSJhfUn_!!2536811401.heic",
+      "platform": "淘宝",
+      "detail_url": "https://item.taobao.com/item.htm?id=992654392191",
+      "channel_code": "TAOBAO",
+      "candidate_ref": {
+       "sku_key": "50g",
+       "version_key": "3.0",
+       "channel_code": "TAOBAO",
+       "source_goods_id": "992654392191"
+      }
+     },
+     {
+      "price": "28.12",
+      "title": "珀莱雅红宝石面霜3.0版本50g轻盈轻润滋润霜红瓶抗皱紧致补水保湿",
+      "pic_url": "https://g.search2.alicdn.com/img/bao/uploaded/i4/i3/2829182142/O1CN01OOAEYVkUcBF2vH2e_!!2829182142.jpg",
+      "platform": "淘宝",
+      "detail_url": "https://item.taobao.com/item.htm?id=728897432326",
+      "channel_code": "TAOBAO",
+      "candidate_ref": {
+       "sku_key": "50g",
+       "version_key": "3.0",
+       "channel_code": "TAOBAO",
+       "source_goods_id": "728897432326"
+      }
+     },
+     {
+      "price": "17.9",
+      "title": "珀莱雅红宝石面霜3.0补水滋润保湿修护抗皱秋冬轻盈版泊莱雅50g5g",
+      "pic_url": "https://g.search3.alicdn.com/img/bao/uploaded/i4/i1/2442043326/O1CN01mvWwXRUbCCD1chua_!!2442043326.png",
+      "platform": "淘宝",
+      "detail_url": "https://item.taobao.com/item.htm?id=834630192743",
+      "channel_code": "TAOBAO",
+      "candidate_ref": {
+       "sku_key": "50g",
+       "version_key": "3.0",
+       "channel_code": "TAOBAO",
+       "source_goods_id": "834630192743"
+      }
+     }
+    ]
+   },
+   "fallbackText": "为您找到以下外站相关商品，可查看原页或点击分析。"
+  }
+ }
+}

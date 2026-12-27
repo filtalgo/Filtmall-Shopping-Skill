@@ -88,7 +88,7 @@ class OutputTests(unittest.TestCase):
                         self.assertIn(r'未选 · 数量 2 · 单价 ¥9\.50', cart_content)
                     else:
                         self.assertIn('class="fm-commerce"', cart_content)
-                        self.assertIn('数量 2', cart_content)
+                        self.assertIn('2 件', cart_content)
                         self.assertIn('单价 ¥9.50', cart_content)
                         self.assertIn('未选', cart_content)
                         self.assertNotIn('合计', cart_content)
@@ -140,8 +140,9 @@ class OutputTests(unittest.TestCase):
         cart = {'status': 'current', 'items': [{'sku_id': 's', 'title': '商品',
                  'quantity': 1, 'checked': True}]}
         _, content = service.render_cart(cart, 'widget')
-        self.assertIn('已选 · 数量 1 · 价格待确认', content)
-        self.assertIn('数量 1', content)
+        self.assertIn('已选中', content)
+        self.assertIn('价格待确认', content)
+        self.assertIn('1 件', content)
         self.assertNotIn('单价 ¥', content)
         self.assertNotIn('合计', content)
         self.assertNotIn('首单优惠', content)

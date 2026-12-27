@@ -132,3 +132,5 @@ current 还须有远端的 `authorization_binding`（完整匹配64位小写十�
 ## Markdown 链接解析（2.3.3）
 
 公开会话业务仍只使用 Control。Markdown 产物落盘前，额外匿名调用 `https://filtalgo.com/gateway/mcp` 的 `shopping.navigation.resolve_url_link`，参数为 `{"url":"原始生产 H5 链接"}`，使用 MCP `2026-07-28`。不发送访客 token、会员 session 或 Control 凭据，不直连后端 service，不跟随重定向。仅接受 HTTPS 的 `m.filtalgo.com` H5 地址和 `wxaurl.cn`／`wxmpurl.cn` 小程序地址；无效响应或错误保留原链接。预发、开发链接不发送到生产 Gateway。
+
+推荐卡的“评价”一行同样匿名调用这个 Gateway 的 `product_feedback_get`，只发商品名（`{"goodsName":"…","type":"tester_review","pageNumber":1,"pageSize":20}`），最多五款同时查、最多等 2.5 秒。只放一条写得最具体的；有人反映用着不舒服时再补一条；体验的是另一规格时写明。商品名对不上、只有系统默认好评，或没查到时，不显示这一行。

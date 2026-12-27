@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import env_origin
+
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
 DEFAULTS_FILE = SKILL_DIR / 'defaults.json'
@@ -19,6 +21,10 @@ ENVIRONMENT_VARIABLE = 'FILTALGO_ENVIRONMENT'
 CONTROL_URL_VARIABLE = 'FILTALGO_CONTROL_URL'
 AGENT_ID_VARIABLE = 'FILTALGO_AGENT_ID'
 BUYER_ORIGIN_VARIABLE = 'FILTALGO_BUYER_MOBILE_ORIGIN'
+GATEWAY_URL_VARIABLE = 'FILTALGO_GATEWAY_URL'
+AUTH_URL_VARIABLE = 'FILTALGO_AUTH_URL'
+DEVICE_CLIENT_ID_VARIABLE = 'FILTALGO_DEVICE_CLIENT_ID'
+DEFAULT_DEVICE_CLIENT_ID = 'cli_45967998b39d33fef027f496f95fe021'
 SUPPORTED_ENVIRONMENTS = ('prod', 'pre')
 BUYER_MOBILE_ORIGINS = (
     'https://m.filtalgo.com',
@@ -42,6 +48,10 @@ class Target:
     agent_id: str
     buyer_mobile_origin: str
     regions_file: Path
+    gateway_origin: str = env_origin.PROD_GATEWAY_ORIGIN
+    auth_origin: str = env_origin.PROD_AUTH_ORIGIN
+    buyer_pc_origin: str = env_origin.PROD_BUYER_PC_ORIGIN
+    device_client_id: str = DEFAULT_DEVICE_CLIENT_ID
 
 
 def _read_defaults():
@@ -106,7 +116,7 @@ def regions_file():
     return path
 
 
-def _control_url(value):
+def _https_origin(value, var_name):
     text = value.strip() if isinstance(value, str) else ''
     try:
         parts = urlsplit(text)
@@ -121,9 +131,13 @@ def _control_url(value):
     if not valid:
         raise ConfigurationError(
             'TARGET_INVALID',
-            '%s 必须是不含路径、查询和凭据的 https 地址。' % CONTROL_URL_VARIABLE,
+            '%s 必须是不含路径、查询和凭据的 https 地址。' % var_name,
         )
     return text.rstrip('/')
+
+
+def _control_url(value):
+    return _https_origin(value, CONTROL_URL_VARIABLE)
 
 
 def _agent_id(value):
@@ -131,6 +145,68 @@ def _agent_id(value):
     if not value or len(value) > 128 or any(ch.isspace() for ch in value):
         raise ConfigurationError('TARGET_INVALID', '%s 必须是 1-128 位且不含空白。' % AGENT_ID_VARIABLE)
     return value
+
+
+def _device_client_id(value):
+    value = value.strip() if isinstance(value, str) else ''
+    if not value or len(value) > 128 or any(ch.isspace() for ch in value):
+        raise ConfigurationError('TARGET_INVALID', '%s 必须是 1-128 位且不含空白。' % DEVICE_CLIENT_ID_VARIABLE)
+    return value
+
+
+def _validate_env_origin(name, url, var_name):
+    try:
+        env_origin.validate_origin_for_environment(name, url, label=var_name)
+    except env_origin.EnvironmentConflictError as exc:
+        raise ConfigurationError('ENVIRONMENT_CONFLICT', str(exc)) from None
+    return url
+
+
+def _resolve_optional_origin(name, var_name, default_value):
+    explicit = os.environ.get(var_name)
+    if explicit is None:
+        return default_value
+    if name == 'prod':
+        raise ConfigurationError(
+            'ENVIRONMENT_CONFLICT',
+            '生产环境不允许设置 %s；测试请设置 %s=pre 后注入。' % (var_name, ENVIRONMENT_VARIABLE),
+        )
+    origin = _https_origin(explicit, var_name)
+    return _validate_env_origin(name, origin, var_name)
+
+
+def gateway_origin():
+    """返回当前环境对应的公开/会员 MCP Gateway 域名。"""
+    name, _profile = _environment(_read_defaults())
+    derived = env_origin.derive_origins(name)['gateway_origin']
+    return _resolve_optional_origin(name, GATEWAY_URL_VARIABLE, derived)
+
+
+def auth_origin():
+    """返回当前环境对应的 OAuth 授权服务域名。"""
+    name, _profile = _environment(_read_defaults())
+    derived = env_origin.derive_origins(name)['auth_origin']
+    return _resolve_optional_origin(name, AUTH_URL_VARIABLE, derived)
+
+
+def buyer_pc_origin():
+    """返回当前环境对应的 PC 端买家域（用于设备登录页与 buyer_base_url）。"""
+    return env_origin.resolve_buyer_pc_origin(buyer_mobile_origin())
+
+
+def device_client_id():
+    """返回 MCP 会员 OAuth Device Flow client_id；仅非生产允许覆盖。"""
+    name, _profile = _environment(_read_defaults())
+    explicit = os.environ.get(DEVICE_CLIENT_ID_VARIABLE)
+    if explicit is None:
+        return DEFAULT_DEVICE_CLIENT_ID
+    if name == 'prod':
+        raise ConfigurationError(
+            'ENVIRONMENT_CONFLICT',
+            '生产环境不允许设置 %s；测试请设置 %s=pre 后注入。'
+            % (DEVICE_CLIENT_ID_VARIABLE, ENVIRONMENT_VARIABLE),
+        )
+    return _device_client_id(explicit)
 
 
 def resolve(control_url=None, agent_id=None):
@@ -146,6 +222,7 @@ def resolve(control_url=None, agent_id=None):
     if (control_url is None) != (agent_id is None):
         raise ConfigurationError('TARGET_REQUIRED', '--control-url 和 --agent-id 必须成对出现。')
 
+    derived = env_origin.derive_origins(name)
     explicit_origin = os.environ.get(CONTROL_URL_VARIABLE)
     explicit_agent = os.environ.get(AGENT_ID_VARIABLE)
     if name == 'prod':
@@ -170,9 +247,15 @@ def resolve(control_url=None, agent_id=None):
         origin = _control_url(explicit_origin)
         agent = _agent_id(explicit_agent)
         prod_profile = data['profiles'].get('prod') if isinstance(data['profiles'].get('prod'), dict) else {}
-        # 非生产环境误填生产目标时直接拒绝，避免 pre 授权落到生产 Agent。
+        # 非生产环境误填生产目标或生产域名时直接拒绝，避免 pre 授权落到生产 Agent。
         if origin == prod_profile.get('control_url') and agent == prod_profile.get('agent_id'):
             raise ConfigurationError('ENVIRONMENT_CONFLICT', '%s=%s 不能指向生产目标。' % (ENVIRONMENT_VARIABLE, name))
+        _validate_env_origin(name, origin, CONTROL_URL_VARIABLE)
+
+    resolved_gateway = _resolve_optional_origin(name, GATEWAY_URL_VARIABLE, derived['gateway_origin'])
+    resolved_auth = _resolve_optional_origin(name, AUTH_URL_VARIABLE, derived['auth_origin'])
+    resolved_buyer_pc = derived['buyer_pc_origin']
+    resolved_client_id = device_client_id()
 
     if control_url is not None and (_control_url(control_url), _agent_id(agent_id)) != (origin, agent):
         raise ConfigurationError(
@@ -183,4 +266,14 @@ def resolve(control_url=None, agent_id=None):
     path = DATA_DIR / profile['regions']
     if not path.is_file():
         raise ConfigurationError('CONFIG_INVALID', '缺少 %s 地区快照 %s。' % (name, path.name))
-    return Target(name, origin, agent, profile['buyer_mobile_origin'], path)
+    return Target(
+        name,
+        origin,
+        agent,
+        profile['buyer_mobile_origin'],
+        path,
+        gateway_origin=resolved_gateway,
+        auth_origin=resolved_auth,
+        buyer_pc_origin=resolved_buyer_pc,
+        device_client_id=resolved_client_id,
+    )

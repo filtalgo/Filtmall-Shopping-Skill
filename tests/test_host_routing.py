@@ -160,7 +160,7 @@ def _p3_product_result(same_spec_second=False, include_legacy_text=False):
                                     'same_spec': True,
                                     'saving_amount': '22',
                                     'saving_rate': '32.4',
-                                    'compared_at': '2026-12-10T10:00:00Z',
+                                    'compared_at': __import__('time').strftime('%Y-%m-%dT00:00:00Z'),
                                     'source_url': 'https://detail.tmall.com/item.htm?id=123',
                                 },
                                 {
@@ -170,7 +170,7 @@ def _p3_product_result(same_spec_second=False, include_legacy_text=False):
                                     'ext_spec_text': '10片装',
                                     'saving_amount': '83',
                                     'saving_rate': '64',
-                                    'compared_at': '2026-12-10T10:00:00Z',
+                                    'compared_at': __import__('time').strftime('%Y-%m-%dT00:00:00Z'),
                                     'source_url': 'javascript:alert(1)',
                                 },
                             ],
@@ -247,7 +247,9 @@ class M1P3PresentationTests(unittest.TestCase):
             host_profile={'host': 'lingguang', 'format': 'md', 'images': 'local_first', 'cards': 'none'},
         )
         self.assertEqual((status, count, html_out, err), ('completed', 1, '', None))
-        self.assertIn('当前在售核心品类目录', md)
+        self.assertIn('可以这样问', md)
+        self.assertNotIn('品类目录', md)
+        self.assertNotIn('竞价', md)
 
     def test_welcome_op_for_workbuddy_and_lingguang(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -280,9 +282,10 @@ class M1P3PresentationTests(unittest.TestCase):
         self.assertIsNone(jd['source_url'])
 
         md = cards.render_markdown_p3(items, host_profile={'images': 'remote'})
-        self.assertIn('**匹配 92%**（✓ 敏感肌友好 · ✓ 药监备案）', md)
+        self.assertIn('- ✓ 敏感肌友好 · ✓ 药监备案', md)
+        self.assertNotIn('匹配 92%', md)
         self.assertIn('天猫 ¥68（**省 ¥22** [来源](https://detail.tmall.com/item.htm?id=123)）', md)
-        self.assertIn('京东 10片装 ¥129（折合 ¥12.90/片 · 规格不同按单位价对比）', md)
+        self.assertIn('京东 10片装 ¥129（折合 ¥12.90/片 · 规格不同，按单位价参考）', md)
         self.assertNotIn('省 ¥83', md)
         self.assertNotIn('javascript:', md)
 
@@ -296,7 +299,7 @@ class M1P3PresentationTests(unittest.TestCase):
             display = Path(out['display_file']).read_text(encoding='utf8')
             self.assertIn('> 当前端不支持显示商品图片', display)
             self.assertNotIn('**价格**：46 元', display)
-            self.assertIn('**比价（12-10）**', display)
+            self.assertIn('**比价**', display)
             self.assertIn('#### 1. 金陵丝白麒麟竭面膜', display)
 
 
@@ -304,15 +307,13 @@ class M2M3StaticCardsAndMatrixTests(unittest.TestCase):
     def test_products_html_slim_constraints(self):
         items = cards.collect(_p3_product_result(same_spec_second=False), 'https://m.filtalgo.com/pages/goods/product/detail')
         frag = cards.render_widget(items, {'title': '', 'footer': ''}, 'auto', images=True)
-        self.assertIn('width:108px;height:108px', frag)
+        self.assertIn('object-fit:cover', frag)
         self.assertNotIn('-webkit-line-clamp', frag)
         self.assertNotIn('<script', frag.lower())
-        self.assertIn('fcard-cmp-box', frag)
-        self.assertIn('fcard-reason-box', frag)
         self.assertIn('fcard-hit', frag)
-        self.assertIn('查看商品 ›', frag)
+        self.assertIn('>查看商品<', frag)
         self.assertIn('省 ¥22', frag)
-        self.assertNotIn('省 ¥83', frag)
+        self.assertNotIn('便宜 ¥83', frag)
         self.assertNotIn('javascript:', frag)
 
     def test_detail_compare_analysis_blocks_end_to_end_and_lingguang_isolation(self):
@@ -419,8 +420,8 @@ class M2M3StaticCardsAndMatrixTests(unittest.TestCase):
             host_profile={'cards': 'required'},
         )
         self.assertEqual((st, cnt, err), ('completed', 1, None))
-        self.assertIn('站外未上架口碑调研', r_md)
-        self.assertIn('部分来源本次降级', r_html)
+        self.assertIn('商品分析 · 站外测试款', r_md)
+        self.assertIn('部分来源本次未查到', r_html)
 
     def test_p3_polish_compare_detail_analysis_and_unit_price(self):
         self.assertEqual(cards._infer_unit_price('39.90', '250g/袋'), '折合 ¥15.96 / 100g')
@@ -443,7 +444,7 @@ class M2M3StaticCardsAndMatrixTests(unittest.TestCase):
                         'hit_tags': ['100元预算内', '备案含舒缓修护'],
                         'key_params_3': ['罐装水洗涂抹式', '积雪草/白薇/多肽', '粤G妆网备字2025307054'],
                         'price_samples': [
-                            {'platform_name': '淘宝旗舰店', 'comparison_price': '99.00', 'same_spec': True, 'saving_rate': '67.7'},
+                            {'platform_name': '淘宝旗舰店', 'comparison_price': '99.00', 'same_spec': True, 'saving_rate': '67.7', 'compared_at': __import__('time').strftime('%Y-%m-%d')},
                         ],
                         'reason': '持专利自建实验室，敏感肌友好',
                         'caveat': '无美白特证勿信一敷焕白',
@@ -471,13 +472,14 @@ class M2M3StaticCardsAndMatrixTests(unittest.TestCase):
         )
         self.assertEqual((st, cnt, err), ('completed', 2, None))
         self.assertIn('fcard-cmp-col-img', c_html)
-        self.assertIn('匹配 95%', c_html)
+        self.assertNotIn('匹配 95%', c_html)
         self.assertIn('折合 ¥64.00 / 100g', c_html)
-        self.assertIn('命中条件打勾', c_html)
-        self.assertIn('3 条核心参数', c_html)
-        self.assertIn('多平台同规格比价', c_html)
-        self.assertIn('综合推荐与注意', c_html)
-        self.assertIn('查看商品 ›', c_html)
+        for fact in ('省 ¥67', '持专利自建实验室', '无美白特证勿信一敷焕白'):
+            self.assertIn(fact, c_html)
+        # 写给开发看的话不能露给买东西的人
+        for note in ('命中条件打勾', '3 条核心参数', '静态 HTML', '分载体'):
+            self.assertNotIn(note, c_html)
+        self.assertIn('查看商品', c_html)
 
         # Rich detail card with Hero, SKU pills, param groups, CTA, CS link, [1] superscript
         st, cnt, d_md, d_html, err = p3_cards.render_card(
@@ -513,9 +515,9 @@ class M2M3StaticCardsAndMatrixTests(unittest.TestCase):
         self.assertIn('fcard-sku-static-list', d_html)
         self.assertIn('fcard-param-grp', d_html)
         self.assertNotIn('/pages/im/chat', d_html)
-        self.assertIn('前置透明核验', d_html)
+        self.assertNotIn('静态', d_html)
         self.assertIn('营业执照已核验', d_html)
-        self.assertIn('<sup class="fcard-cite-sup">[1]</sup>', d_html)
+        self.assertNotIn('<sup class="fcard-cite-sup">', d_html)  # 没有对应出处的角标不显示
 
         _, _, _, d_html_cs, _ = p3_cards.render_card(
             'detail',
@@ -555,9 +557,11 @@ class M2M3StaticCardsAndMatrixTests(unittest.TestCase):
         self.assertEqual((st, cnt, err), ('completed', 1, None))
         self.assertIn('fcard-ver-pill', a_html)
         self.assertIn('fcard-depuff-item', a_html)
-        self.assertIn('<sup class="fcard-cite-sup">[1]</sup>', a_html)
-        self.assertIn('查看商品 ›', a_html)
-        self.assertIn('核心优势与局限对照', a_html)
+        self.assertRegex(a_html, r'<sup class="fcard-cite-sup"><label [^>]+>\[1\]</label></sup>')
+        self.assertIn('>查看商品<', a_html)
+        self.assertIn('药企备案清晰', a_html)
+        self.assertRegex(a_html, r'优点</h3>.*药企备案清晰')
+        self.assertRegex(a_html, r'购买前留意</h3>.*无美白特证')
 
         # Missing-data degradation: empty cons/price_samples should be omitted, no 暂无 placeholders
         st, cnt, _, a_deg, err = p3_cards.render_card(
@@ -603,8 +607,8 @@ class M2M3StaticCardsAndMatrixTests(unittest.TestCase):
             self.assertIn('orders_file', out_ord)
             ord_html = Path(out_ord['orders_file']).read_text(encoding='utf8')
             self.assertIn('FT20261126095821', ord_html)
-            self.assertIn('打开收银台 ↗', ord_html)
-            self.assertIn('打开订单详情 ↗', ord_html)
+            self.assertNotIn('payOrder', ord_html)  # 平台没给付款入口，不自己拼
+            self.assertIn('>订单详情<', ord_html)
 
     def test_detail_license_visibility_by_verification(self):
         st, cnt, md_unverified, html_unverified = p3_cards.render_detail(
@@ -675,10 +679,10 @@ class M2M3StaticCardsAndMatrixTests(unittest.TestCase):
         self.assertIn('- **苏***4**（好评 · 已购：110g/盒 · 2026-12-10）：换季起皮厚敷十五分钟很舒服，不刺激。', md_with_rev)
         self.assertIn('- **受邀体验反馈**（规格：100g · 2026-11-10）：乳霜质地延展性好，干皮更合适。 *[组织方：筛选算法（北京）科技有限公司，无现金报酬]*', md_with_rev)
         for out in (md_with_rev, html_with_rev):
-            self.assertIn('全网口碑调研与精选真实评价', out)
             self.assertIn('干敏皮厚敷温和', out)
-            self.assertIn('已购：110g/盒', out)
-            self.assertIn('规格：100g', out)
+            self.assertIn('110g/盒', out)
+            self.assertIn('已购', out)
+            self.assertIn('100g', out)
             self.assertIn('换季起皮厚敷十五分钟很舒服', out)
             self.assertIn('受邀体验反馈', out)
             self.assertIn('筛选算法（北京）科技有限公司', out)
@@ -695,10 +699,18 @@ class M2M3StaticCardsAndMatrixTests(unittest.TestCase):
             host_profile={'cards': 'required', 'images': 'remote'},
         )
         self.assertNotIn('全网口碑调研与精选真实评价', md_empty)
-        self.assertNotIn('全网口碑调研与精选真实评价', html_empty)
+        self.assertNotIn('用过的人怎么说', html_empty)
+
+    def test_detail_hides_default_reviews_and_image_urls(self):
+        item = {'source_type': 'BUYER_REVIEW', 'rating': 'GOOD', 'sku_spec': 'https://example.test/a.jpg'}
+        html_text = p3_cards.render_detail({'title': '面膜', 'reviews': {'buyer_count': 5, 'items': [
+            {**item, 'content': '系统默认好评'}, {**item, 'content': '很水润'}]}}, 'html', host_profile={'cards': 'required'})[3]
+        self.assertIn('很水润', html_text)
+        self.assertNotIn('系统默认好评', html_text)
+        self.assertNotIn('example.test/a.jpg', html_text)
 
     def test_v302_skill_fixes_expired_unit_price_order_freight_fold_and_onboarding(self):
-        # TC15-01: expired comparison samples filtered out
+        # TC15-01: old comparison samples never claim a saving
         expired_items = cards._normalize_price_samples([
             {
                 'platform_name': '京东',
@@ -711,7 +723,8 @@ class M2M3StaticCardsAndMatrixTests(unittest.TestCase):
                 'status': 'expired',
             }
         ])
-        self.assertEqual(expired_items, [])
+        self.assertEqual([(one['saving_amount'], one['saving_rate']) for one in expired_items], [(None, None)])
+        self.assertIn('历史参考', cards._format_price_sample_p3(expired_items[0]))
 
         # TC72-02: cross-spec unit price computed without saving amount
         cross = cards._normalize_price_samples([
@@ -729,7 +742,7 @@ class M2M3StaticCardsAndMatrixTests(unittest.TestCase):
         self.assertEqual(cross[0]['unit_price'], '折合 ¥17.80/100g')
         md_cross = cards._format_price_sample_p3(cross[0])
         self.assertIn('折合 ¥17.80/100g', md_cross)
-        self.assertIn('规格不同按单位价对比', md_cross)
+        self.assertIn('规格不同，按单位价参考', md_cross)
         self.assertNotIn('立省', md_cross)
         self.assertNotIn('49.10', md_cross)
 
@@ -763,7 +776,7 @@ class M2M3StaticCardsAndMatrixTests(unittest.TestCase):
         five_cards = [{'rank': i, 'title': f'商品{i}', 'price': '39.9'} for i in range(1, 6)]
         w_html = cards.render_widget(five_cards, {'title': '', 'footer': ''}, 'auto', images=False)
         self.assertIn('<details class="fcard-more">', w_html)
-        self.assertIn('展开其余 2 款商品', w_html)
+        self.assertIn('再看 2 款', w_html)
 
         # TC71-01: onboarding regex matches longer natural phrasing
         self.assertRegex('筛电有什么？能帮我买什么、怎么用？', service.ONBOARDING_TEXT_RE)
