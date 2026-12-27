@@ -1389,10 +1389,21 @@ def write_outputs(payload, request, default_out_dir, *, client=None, live_ctx=No
             written_state = live.write_state(state_dir, conversation, single_state)
             rev = int(written_state['rev'])
             card_name = _multi_card_name(written_state)
-            card_path = directory / 'turns' / ('turn-' + stamp) / ('%s-%s.html' % (card_name, time.strftime('%m%d-%H%M')))
+            explicit_card_path = None
+            if fmt == 'widget' and 'fragment_path' in custom:
+                explicit_card_path = Path(custom['fragment_path']).expanduser().resolve()
+            elif 'page_path' in custom:
+                explicit_card_path = Path(custom['page_path']).expanduser().resolve()
+            elif 'fragment_path' in custom:
+                explicit_card_path = Path(custom['fragment_path']).expanduser().resolve()
+            card_path = explicit_card_path or (directory / 'turns' / ('turn-' + stamp) / ('%s-%s.html' % (card_name, time.strftime('%m%d-%H%M'))))
             shell_html = card_kit.build_single_card_shell(written_state, title=card_name)
-            if save(card_path, shell_html):
+            if save(card_path, shell_html, allow_replace=bool(explicit_card_path)):
                 payload['html_file'] = str(card_path)
+                if fmt == 'widget':
+                    payload['fragment_file'] = str(card_path)
+                elif explicit_card_path is not None:
+                    payload.setdefault('page_file', str(card_path))
                 payload['card_pushed'] = False
                 payload['card_rev'] = rev
                 if not live_ctx.get('running') or not live.running(conf):
@@ -1515,11 +1526,11 @@ def handle(client, request, default_format, default_out_dir=None, update_checker
 
 
 def _go_live(client, conversation, host, fmt, request, default_out_dir):
-    """WorkBuddy 多卡共享本机实时服务：预留端口并返回 live_ctx，非 WorkBuddy 恒返回 None。"""
+    """实时直连 MCP 多卡共享本机服务（WorkBuddy/豆包工作/千问办公/Qoder）：预留端口并返回 live_ctx，非实时宿主恒返回 None。"""
     if request.get('_from_live'):
         return None
     directory = getattr(getattr(client, 'store', None), 'directory', None)
-    if host != 'workbuddy' or fmt != 'html' or directory is None or os.environ.get('FILTALGO_NO_LIVE') == '1':
+    if not hosts.is_live_host(host) or fmt not in ('html', 'widget') or directory is None or os.environ.get('FILTALGO_NO_LIVE') == '1':
         return None
     try:
         conf, on = live.reserve(directory, conversation, environment=client_environment(client))

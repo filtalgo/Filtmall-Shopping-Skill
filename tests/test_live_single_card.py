@@ -408,9 +408,41 @@ class SingleCardIntegrationTests(unittest.TestCase):
             service.handle(failing, {'op': 'send', 'conversation': 'conv-err', 'text': '面膜', 'host': 'workbuddy'}, 'md', str(self.out_dir))
         self.assertIsNone(card_kit.LIVE.get())
 
-    def test_non_workbuddy_hosts_zero_js_and_no_live_command(self):
-        for host in ('qoder', 'doubao', 'qianwen', 'lingguang', 'today', 'default'):
-            with self.subTest(host=host):
+    def test_live_hosts_vs_static_hosts_and_qoder_fragment_path(self):
+        # All 4 live hosts activate interactive multi-card HTML + direct-MCP live_command
+        for host in ('workbuddy', 'doubao', 'qianwen', 'qoder'):
+            with self.subTest(live_host=host):
+                client = StubClient(self.state_dir, sends=[_product_reply()])
+                req = {'op': 'send', 'conversation': 'c-live-' + host, 'text': '推荐面膜', 'host': host}
+                if host == 'qoder':
+                    qoder_target = str(self.out_dir / 'visualizations' / 'products.html')
+                    req['out_dirs'] = {'fragment_path': qoder_target}
+                out = service.handle(client, req, 'md', str(self.out_dir))
+                self.assertIn('live_command', out)
+                self.assertEqual(out['card_pushed'], False)
+                html_text = Path(out['html_file']).read_text('utf-8')
+                self.assertIn('<script', html_text.lower())
+                self.assertIn('"cardMode":"multi"', html_text)
+                if host == 'qoder':
+                    self.assertEqual(Path(out['html_file']).resolve(), Path(qoder_target).resolve())
+                    self.assertEqual(out['fragment_file'], out['html_file'])
+
+        # FILTALGO_NO_LIVE=1 falls back to zero-JS static on live hosts (incl. qoder fragment_path)
+        with patch.dict(os.environ, {'FILTALGO_NO_LIVE': '1'}):
+            qoder_static = str(self.out_dir / 'visualizations' / 'static.html')
+            out_no_live = service.handle(
+                StubClient(self.state_dir, sends=[_product_reply()]),
+                {'op': 'send', 'conversation': 'c-nolive-qoder', 'text': '推荐面膜', 'host': 'qoder', 'out_dirs': {'fragment_path': qoder_static}},
+                'md',
+                str(self.out_dir),
+            )
+            self.assertNotIn('live_command', out_no_live)
+            self.assertNotIn('card_pushed', out_no_live)
+            self.assertNotIn('<script', Path(out_no_live['fragment_file']).read_text('utf-8').lower())
+
+        # Non-live hosts remain strictly zero-JS static/Markdown with NO live_command
+        for host in ('lingguang', 'today', 'default'):
+            with self.subTest(static_host=host):
                 client = StubClient(self.state_dir, sends=[_product_reply()])
                 out = service.handle(client, {'op': 'send', 'conversation': 'c-' + host, 'text': '推荐面膜', 'host': host}, 'html', str(self.out_dir))
                 self.assertNotIn('live_command', out)

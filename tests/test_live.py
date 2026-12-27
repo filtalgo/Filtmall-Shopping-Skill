@@ -215,8 +215,16 @@ class LiveTests(unittest.TestCase):
         finally:
             card_kit.LIVE.reset(token)
 
-    def test_command_only_for_workbuddy_and_platform_quoting(self):
-        for host, fmt, expected in (('workbuddy', 'html', True), ('qoder', 'widget', False), ('default', 'html', False)):
+    def test_command_only_for_live_hosts_and_platform_quoting(self):
+        for host, fmt, expected in (
+            ('workbuddy', 'html', True),
+            ('doubao', 'html', True),
+            ('qianwen', 'html', True),
+            ('qoder', 'widget', True),
+            ('lingguang', 'md', False),
+            ('today', 'md', False),
+            ('default', 'html', False),
+        ):
             with self.subTest(host=host):
                 out = service.handle(
                     Fake(self.folder, sends=[cart()]),
@@ -234,6 +242,8 @@ class LiveTests(unittest.TestCase):
                     self.assertEqual(card_p.parent.parent.name, 'turns')
                     self.assertEqual(out['card_pushed'], False)
                     self.assertEqual(out['card_rev'], 1)
+                    if host == 'qoder':
+                        self.assertEqual(out.get('fragment_file'), out['html_file'])
                 else:
                     self.assertNotIn('card_pushed', out)
         cmd = live.command('talk workbuddy')

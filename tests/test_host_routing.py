@@ -48,9 +48,18 @@ class NormalizeTests(unittest.TestCase):
 
     def test_profile_formats(self):
         self.assertEqual(hosts.profile('workbuddy')['format'], 'html')
-        self.assertEqual(hosts.profile('doubao')['format'], 'md')
+        self.assertEqual(hosts.profile('doubao')['format'], 'html')
+        self.assertEqual(hosts.profile('doubao')['cards'], 'required')
+        self.assertEqual(hosts.profile('qianwen')['format'], 'html')
+        self.assertEqual(hosts.profile('qianwen')['cards'], 'required')
+        self.assertEqual(hosts.profile('qoder')['format'], 'widget')
         self.assertEqual(hosts.profile('not-exist')['format'], 'md')
         self.assertEqual(hosts.profile('workbuddy')['cards'], 'required')
+        self.assertEqual(hosts.LIVE_HOSTS, frozenset(('workbuddy', 'doubao', 'qianwen', 'qoder')))
+        for h in ('workbuddy', 'doubao', 'qianwen', 'qoder'):
+            self.assertTrue(hosts.is_live_host(h), h)
+        for h in ('lingguang', 'today', 'default'):
+            self.assertFalse(hosts.is_live_host(h), h)
 
 
 class ResolveHostTests(unittest.TestCase):

@@ -138,7 +138,7 @@ class BriefTests(unittest.TestCase):
         self.assertIn('结论：解馋可以', text['brief_file'])
         self.assertNotIn('很多内容', text['brief_file'])
         self.assertIn('很多内容', text['display_file'])
-        for host in ('lingguang', 'today', 'qianwen', 'default'):
+        for host in ('lingguang', 'today', 'default'):
             self.assertNotIn('brief_file', self.run_once(result(MODEL), host)[0], host)
 
     def test_trade_and_login_always_get_the_full_text(self):

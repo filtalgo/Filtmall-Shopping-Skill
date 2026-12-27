@@ -25,15 +25,22 @@ ALIASES = {
     'unsure': 'default',
 }
 
+LIVE_HOSTS = frozenset(('workbuddy', 'doubao', 'qianwen', 'qoder'))
+
 PROFILES = {
     'workbuddy': {'format': 'html', 'images': 'remote', 'cards': 'required'},
-    'doubao': {'format': 'md', 'images': 'local_first', 'cards': 'required'},
+    'doubao': {'format': 'html', 'images': 'local_first', 'cards': 'required'},
     'qoder': {'format': 'widget', 'images': 'remote_data', 'cards': 'required'},
     'lingguang': {'format': 'md', 'images': 'local_first', 'cards': 'none'},
     'today': {'format': 'md', 'images': 'none', 'cards': 'optional'},
-    'qianwen': {'format': 'md', 'images': 'remote', 'cards': 'optional'},
+    'qianwen': {'format': 'html', 'images': 'remote', 'cards': 'required'},
     'default': {'format': 'md', 'images': 'remote', 'cards': 'optional'},
 }
+
+
+def is_live_host(host):
+    """是否启用本地实时直连 MCP 交互卡片模式。"""
+    return host in LIVE_HOSTS
 
 
 def normalize(value):
