@@ -12,6 +12,7 @@ import urllib.request
 
 import cards
 import card_kit as kit
+import env_origin
 from card_kit import esc
 from citations import alike
 
@@ -56,7 +57,7 @@ def _tidy(raw):
     url, label = _entry(title, shop, raw.get('detail_url'), number)
     price = cards.money(raw.get('price'))
     return {'title': title, 'shop': shop, 'price': price if re.fullmatch(r'\d+(?:\.\d+)?', price or '') and float(price) > 0 else '', 'url': url, 'open': label,
-            'image': cards.comparison_source(raw.get('pic_url') or ''),
+            'image': env_origin.normalize_alicdn_image(cards.comparison_source(raw.get('pic_url') or '')),
             'code': '[product:ext:%s:%s]' % (channel, number) if re.fullmatch('[A-Z0-9_]+', channel) and re.fullmatch(r'[\w-]+', number) else ''}
 
 
@@ -113,7 +114,7 @@ def from_analysis(model):
     url = next((page_of(one.get('url')) for one in model.get('citations') or [] if isinstance(one, dict) and page_of(one.get('url'))), '')
     shop = '淘宝' if 'taobao' in url else '天猫' if 'tmall' in url else '京东' if 'jd.com' in url else ''
     return [{'title': title, 'shop': shop, 'price': (price.group(1) or price.group(2)) if price else '', 'url': url, 'open': '打开商品页' if url else '',
-             'image': cards.comparison_source(model.get('thumbnail') or ''), 'code': ''}]
+             'image': env_origin.normalize_alicdn_image(cards.comparison_source(model.get('thumbnail') or '')), 'code': ''}]
 
 
 def find(result, answer, model=None):
@@ -187,10 +188,9 @@ def settled(saved, model):
 
 def _picture(url):
     """淘宝的小图。只取它自己的图片域名，固定尺寸，不跟着跳转。"""
-    parsed = urllib.parse.urlsplit(url)
+    normalized = env_origin.normalize_alicdn_image(url or '')
+    parsed = urllib.parse.urlsplit(normalized)
     host, path = parsed.hostname or '', parsed.path
-    if re.fullmatch(r'g\.search\d*\.alicdn\.com', host):
-        host, path = 'img.alicdn.com', re.sub(r'^/img/bao/uploaded/i\d/', '/bao/uploaded/', path)
     if host not in ('img.alicdn.com', 'gw.alicdn.com') or not path.startswith(('/bao/', '/imgextra/', '/tfscom/')):
         return ''
     return 'https://%s%s' % (host, urllib.parse.quote(urllib.parse.unquote(path), safe='/!._-') + ('' if re.search(r'_\d+x\d+[^/]*$', path) else '_300x300.jpg'))
@@ -261,6 +261,24 @@ def card(offers):
         tail = ('在对话中回复“第几个”，再开始分析。' if not one else '是的话，在对话中回复“就是这个”。') + tail
     return '%s<article class="fcard-root"><section class="face">%s<p class="ask">筛电没有卖这款。%s认准了再分析，大约一分钟。%s</p><ul class="offers-list">%s</ul><p class="quiet">%s</p></section></article>' % (
         kit.style('.fcard-root', CSS), kit.top('是这一个吗？' if one else '你要看的是哪一个？'), '下面是在别的平台找到的，', esc(careful(offers)), rows, tail)
+
+
+def candidates_state(offers):
+    """Structured state payload for WorkBuddy single-card Candidates view (A10)."""
+    items = []
+    for no, offer in enumerate((offers or ())[:6], 1):
+        img = offer.get('image') or ''
+        items.append({
+            'no': no,
+            'title': str(offer.get('title') or ''),
+            'shop': str(offer.get('shop') or ''),
+            'price': str(offer.get('price') or ''),
+            'url': str(offer.get('url') or ''),
+            'open': str(offer.get('open') or ''),
+            'image': env_origin.normalize_alicdn_image(img) if img.startswith('https://') else img,
+            'code': str(offer.get('code') or ''),
+        })
+    return {'items': items, 'warning': careful(offers or ())}
 
 
 def words(offers, opened=False):

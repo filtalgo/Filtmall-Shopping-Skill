@@ -9,12 +9,17 @@ import card_asks
 import card_voices
 import card_kit as kit
 import card_parts as parts
+import env_origin
 from card_kit import cite, esc
 from card_parts import saving
 from card_pitch import MONEY, headline, telling
-from card_study import analysis, detail, figures, verdict
+from card_study import analysis, analysis_state, detail, detail_state, figures, verdict
 
-__all__ = ['analysis', 'compare', 'detail', 'figures', 'login', 'product', 'products', 'saving', 'verdict', 'welcome']
+__all__ = [
+    'analysis', 'analysis_state', 'compare', 'compare_state', 'detail', 'detail_state',
+    'figures', 'login', 'product', 'products', 'recommendations_state', 'saving',
+    'verdict', 'welcome', 'welcome_state',
+]
 
 OPEN = ':is(.v1:checked~.face .c1,.v2:checked~.face .c2,.v3:checked~.face .c3,.fcard-root .solo)'
 SLIM = ':is(.v1:checked~.face .trio>:not(.c1),.v2:checked~.face .trio>:not(.c2),.v3:checked~.face .trio>:not(.c3))'
@@ -168,8 +173,14 @@ COMPARE_CSS = '''
 .fcard-root .buys{margin-top:14px}.fcard-root .buys .minor{padding:0 16px}
 .fcard-root .fcard-more .row b{font-size:16px}.fcard-root .fcard-more>.row{padding:14px 0 6px}
 .fcard-root .fcard-more .marks{gap:6px}
-@container(max-width:560px){.fcard-root .row{gap:0 12px}.fcard-root .heads .photo{height:auto;aspect-ratio:1}.fcard-root .names{font-size:14.5px;line-height:20px}.fcard-root .fact .row{font-size:13.5px;line-height:19px}
-.fcard-root .row .marks{font-size:12.5px;line-height:18px}.fcard-root .row .marks svg{display:none}.fcard-root .prices .yen{font-size:19px}.fcard-root .buys .minor{width:100%;padding:0}}
+.fcard-root .cmp-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.fcard-root .cmp-img{flex:none;width:64px;height:64px;border-radius:10px;object-fit:cover}
+.fcard-root .cmp-dims>div{display:grid;grid-template-columns:5.4em minmax(0,1fr);gap:8px}
+.fcard-root .cmp-dims dt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fcard-root .cmp-dims dd{text-align:left;overflow-wrap:anywhere}
+@container(max-width:560px){.fcard-root .row{gap:0 10px}.fcard-root .heads .photo{height:auto;aspect-ratio:1}.fcard-root .names{font-size:14px;line-height:19px}.fcard-root .fact .row{font-size:13px;line-height:18px}
+.fcard-root .row .marks{font-size:12.5px;line-height:18px}.fcard-root .row .marks svg{display:none}.fcard-root .prices .yen{font-size:17px}.fcard-root .buys .minor{width:100%;padding:0 6px;font-size:13px}}
+@container(max-width:520px){.fcard-root .cmp-grid{grid-template-columns:1fr}.fcard-root .row{gap:0 8px}.fcard-root .row>div{min-width:0;overflow-wrap:anywhere}.fcard-root .prices .yen{font-size:16px}}
 '''
 
 
@@ -248,3 +259,102 @@ def login(url):
     return '%s<article class="fcard-root"><div class="face hello login"%s>%s<h2>登录筛电</h2><p>购物车、订单、收货地址和下单需要登录后使用</p>%s%s%s</div></article>' % (
         kit.style('.fcard-root', HELLO_CSS), ' data-login' if live else '', kit.SIEVE, kit.go(url, '前往登录'),
         '' if live else '<p class="hint">登录完成后，在对话中回复“已登录”，将继续刚才的操作</p>', kit.act('cancel', '取消登录', 'off'))
+
+
+def welcome_state(title, intro, tries):
+    """Structured state payload for WorkBuddy single-card welcome view."""
+    return {
+        'title': str(title or '筛电购物'),
+        'intro': str(intro or ''),
+        'tries': [[str(line), str(note)] for line, note in (tries or ())],
+    }
+
+
+def recommendations_state(cards_list, summary='', shared=(), asked='', images=True):
+    """Structured state payload for WorkBuddy single-card Deck recommendations view."""
+    briefs = kit.names([str(c.get('title') or '') for c in (cards_list or ())]) if len(cards_list or ()) > 1 else [str(c.get('title') or '') for c in (cards_list or ())]
+    items = []
+    for idx, (card, brief) in enumerate(zip(cards_list or (), briefs), 1):
+        ids = parts.goods_of(card.get('url') or '') or {}
+        goods_id = str(card.get('goods_id') or ids.get('goodsId') or '')
+        sku_id = str(card.get('sku_id') or ids.get('skuId') or '')
+        trust = card.get('trust') if isinstance(card.get('trust'), dict) else {}
+        no_return = (trust.get('service_guarantees') or {}).get('return_status') == 'NOT_APPLICABLE'
+        sheet = [*(card.get('dimensions') or []), card.get('reason') or '', card.get('caveat') or '']
+        every = [t for t in card_asks.honest(card.get('hit_tags') or [], sheet) if not card_alerts.warns(t)]
+        tags = [t for t in telling(every) if t not in shared]
+        yes, off = card_asks.check(asked, [*every, *(card.get('dimensions') or []), card.get('title') or '', card.get('spec') or ''], [card.get('reason') or '', card.get('analysis') or '', card.get('caveat') or ''])
+        caveat = card_alerts.left(card.get('caveat'), no_return)
+        warning = kit.short(caveat)
+        good = (yes + parts.few(card_asks.rest(tags, yes + off), card.get('title') or '', warning))[:max(len(yes), 3 - len(off))]
+        raw_img = card.get('thumbnail') if images else ''
+        items.append({
+            'rank': card.get('rank') or idx,
+            'goods_id': goods_id,
+            'sku_id': sku_id,
+            'title': str(card.get('title') or ''),
+            'short_name': brief,
+            'spec': str(card.get('spec') or ''),
+            'price': str(card.get('price') or ''),
+            'unit_price': str(card.get('unit_price') or ''),
+            'origin_price': str(card.get('origin_price') or ''),
+            'availability': str(card.get('availability') or ''),
+            'sold': str(card.get('availability_code') or '').lower() in ('out_of_stock', 'sold_out', 'off_shelf', 'unavailable'),
+            'image': env_origin.normalize_alicdn_image(raw_img) if raw_img else '',
+            'url': str(card.get('url') or ''),
+            'who': str(card.get('who') or ''),
+            'tag': str(card.get('tag') or card.get('who') or (good[0] if good else '')),
+            'good': good,
+            'off': off,
+            'but': [warning] if warning else [],
+            'alerts': card_alerts.of(card),
+            'samples': list(card.get('price_samples') or ()),
+            'dimensions': list(card.get('dimensions') or ()),
+            'trust': trust,
+            'return_status': (trust.get('service_guarantees') or {}).get('return_status') or '',
+            'shipping_scope': str(card.get('shipping_scope') or ''),
+            'free_shipping': card.get('free_shipping'),
+            'voices': card.get('voices'),
+            'certificate': card.get('certificate'),
+            'kinds': int(card.get('kinds') or len(card.get('specs') or ()) or 1),
+            'specs': list(card.get('specs') or ()),
+        })
+    return {
+        'summary': str(summary or ''),
+        'shared': list(shared or ()),
+        'items': items,
+    }
+
+
+def compare_state(items):
+    """Structured state payload for WorkBuddy single-card Compare view."""
+    labels = []
+    for item in items or ():
+        for label, _ in item.get('facts') or ():
+            if label and label not in labels:
+                labels.append(label)
+    values = {label: [dict(item.get('facts') or ()).get(label) or '' for item in items or ()] for label in labels}
+    brief = {label: [_cell(v) for v in values[label]] for label in labels}
+    plain_labels = [l for l in labels if not re.search('价格|[手售]价|^单?价$', l) and '库存' not in l and all(brief[l]) and len(set(brief[l])) > 1]
+    front = [l for l in plain_labels if l in sorted(plain_labels, key=lambda n: max(map(len, brief[n])))[:3]] or [l for l in labels if len(set(values[l])) > 1][:3]
+
+    out = []
+    for item in items or ():
+        ids = parts.goods_of(item.get('url') or '') or {}
+        fact_map = dict(item.get('facts') or ())
+        out.append({
+            'goods_id': str(item.get('goods_id') or ids.get('goodsId') or ''),
+            'sku_id': str(item.get('sku_id') or ids.get('skuId') or ''),
+            'title': str(item.get('title') or ''),
+            'image': env_origin.normalize_alicdn_image(item.get('image') or '') if item.get('image') else '',
+            'price': str(item.get('price') or ''),
+            'unit_price': str(item.get('unit_price') or ''),
+            'url': str(item.get('url') or ''),
+            'reason': str(item.get('reason') or ''),
+            'caveat': str(item.get('caveat') or ''),
+            'good': list(item.get('good') or ()),
+            'samples': list(item.get('samples') or ()),
+            'front_facts': [[_label(l, values.get(l, ())), _cell(fact_map.get(l) or '')] for l in front if fact_map.get(l)],
+            'facts': [[str(k), str(v)] for k, v in (item.get('facts') or ()) if k and v],
+        })
+    return {'items': out}

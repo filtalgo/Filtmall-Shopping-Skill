@@ -4,6 +4,8 @@
 """
 import hashlib
 import html
+import json
+from pathlib import Path
 import re
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
@@ -310,7 +312,7 @@ def short_name(title):
 def photo(src, url='', css='photo'):
     if not src:
         return ''
-    image = '<img src="%s" alt="">' % esc(src)
+    image = '<img src="%s" alt="" referrerpolicy="no-referrer">' % esc(src)
     if url:
         return '<a class="%s" href="%s" target="_blank" rel="noopener noreferrer" tabindex="-1" aria-hidden="true">%s</a>' % (css, esc(url), image)
     return '<div class="%s">%s</div>' % (css, image)
@@ -374,3 +376,94 @@ def offers(samples, limit=4):
             text += '（规格不同，仅供参考）'
         rows.append('<div>%s%s</div>' % (text, '，历史参考' if old(sample) else ''))
     return '<div class="offers fcard-cmp-box">%s</div>' % ''.join(rows) if rows else ''
+
+
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+_FORBIDDEN_STATE_KEYS = frozenset({
+    'access_token', 'refresh_token', 'device_code', 'delegation_id',
+    'guest_token', 'authorization', 'authorization_binding', 'cookie',
+    'secret', 'client_secret', 'password', 'bearer', 'token',
+})
+
+
+def sanitize_state_value(value):
+    """Recursively strip any secret/token keys before serializing state to HTML/JSON."""
+    if isinstance(value, dict):
+        return {
+            str(k): sanitize_state_value(v)
+            for k, v in value.items()
+            if str(k).lower() not in _FORBIDDEN_STATE_KEYS
+        }
+    if isinstance(value, (list, tuple)):
+        return [sanitize_state_value(item) for item in value]
+    return value
+
+
+def safe_json_for_script(value):
+    """Serialize JSON safely for inline <script type="application/json"> (prevents </script> breakout)."""
+    raw = json.dumps(sanitize_state_value(value), ensure_ascii=False, separators=(',', ':'))
+    return (
+        raw.replace('&', '\\u0026')
+        .replace('<', '\\u003c')
+        .replace('>', '\\u003e')
+        .replace('\u2028', '\\u2028')
+        .replace('\u2029', '\\u2029')
+    )
+
+
+def build_single_card_state(
+    view,
+    payload,
+    *,
+    rev=1,
+    turn_id='',
+    live_base='',
+    environment='prod',
+    mcp_signed=False,
+    a2a_signed=False,
+    a2a_auth_url='',
+    chat_summary='',
+    history_title='',
+    member_tail='',
+):
+    """Build canonical sanitized state envelope consumed by scripts/card_app.txt."""
+    return sanitize_state_value({
+        'rev': int(rev or 1),
+        'turn_id': str(turn_id or ''),
+        'view': str(view or 'welcome'),
+        'payload': payload if isinstance(payload, dict) else {},
+        'liveBase': str(live_base or ''),
+        'environment': str(environment or 'prod'),
+        'mcpSigned': bool(mcp_signed),
+        'a2aSigned': bool(a2a_signed),
+        'a2aAuthUrl': str(a2a_auth_url or ''),
+        'chatSummary': str(chat_summary or ''),
+        'historyTitle': str(history_title or ''),
+        'memberTail': str(member_tail or ''),
+    })
+
+
+def standalone_commerce_state(kind, title='', summary='', items=(), url=''):
+    """Structured state payload for standalone commerce snapshots (view='standalone_commerce')."""
+    return {
+        'kind': str(kind or 'commerce'),
+        'title': str(title or '购物服务'),
+        'summary': str(summary or ''),
+        'items': list(items or ()),
+        'url': str(url or ''),
+    }
+
+
+def build_single_card_shell(initial_state, title='筛电购物'):
+    """Build self-contained WorkBuddy single-card SPA HTML loading card_style.txt + card_app.txt."""
+    style_text = (_SCRIPTS_DIR / 'card_style.txt').read_text(encoding='utf-8')
+    app_text = (_SCRIPTS_DIR / 'card_app.txt').read_text(encoding='utf-8')
+    state_json = safe_json_for_script(initial_state if isinstance(initial_state, dict) else {})
+    return (
+        '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<title>%s</title><style>%s</style></head>'
+        '<body><div id="sd-root" class="sd sd-single-card"></div>'
+        '<script id="sd-initial-state" type="application/json">%s</script>'
+        '<script>%s</script></body></html>'
+    ) % (esc(title or '筛电购物'), style_text, state_json, app_text)

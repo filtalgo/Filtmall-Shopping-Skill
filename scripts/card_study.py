@@ -6,6 +6,7 @@ import card_alerts
 import card_facts
 import card_kit as kit
 import card_parts as parts
+import env_origin
 from card_kit import cite, esc
 from card_parts import saving, shop_rows
 from card_pitch import headline
@@ -33,8 +34,9 @@ STUDY_CSS = '''
 .fcard-root .verdict{margin-top:4px;font-size:22px;font-weight:600;line-height:31px;letter-spacing:-.015em;text-wrap:pretty}
 .fcard-root .rest{margin-top:6px;font-size:15px;color:var(--soft)}
 .fcard-root .offer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin-top:10px}.fcard-root .offer .yen{font-size:26px;line-height:34px}
-.fcard-root .figures{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:12px;margin-top:18px;padding:14px 18px;border-radius:16px;background:var(--lift)}
-.fcard-root .figures b{display:block;font-size:22px;font-weight:600;line-height:30px;letter-spacing:-.02em;white-space:nowrap;font-variant-numeric:tabular-nums}
+.fcard-root .figures{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:12px;margin-top:18px;padding:14px 18px;border-radius:16px;background:var(--lift)}
+.fcard-root .figures>div{min-width:0}
+.fcard-root .figures b{display:block;font-size:22px;font-weight:600;line-height:30px;letter-spacing:-.02em;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .fcard-root .figures small{margin-left:2px;font-size:13px;font-weight:500;letter-spacing:0;color:var(--soft)}
 .fcard-root .figures span{font-size:12.5px;color:var(--soft)}
 .fcard-root .base{margin-top:6px}
@@ -331,3 +333,71 @@ def analysis(view):
     body = '<section class="face">%s%s%s</section>' % (kit.top('选购分析', '筛电在售' if view['in_stock'] else '筛电未上架', own=view['in_stock']), face, pages)
     return linked('%s<article class="fcard-root study">%s</article>' % (
         kit.style('.fcard-root', parts.pick_css('.fcard-root .solo') + STUDY_CSS), body), view['citations'], places.get('来源', ''))
+
+
+def detail_state(view):
+    """Structured state payload for WorkBuddy single-card Detail view."""
+    ids = parts.goods_of(view.get('url') or '') or {}
+    flat_params = []
+    if view.get('now'):
+        flat_params.append(['当前规格', str(view['now'])])
+    for _, grp in view.get('params') or ():
+        for k, v in grp or ():
+            if k and v:
+                flat_params.append([str(k), str(v)])
+    return {
+        'goods_id': str(view.get('goods_id') or ids.get('goodsId') or ''),
+        'sku_id': str(view.get('sku_id') or ids.get('skuId') or ''),
+        'title': str(view.get('title') or ''),
+        'spec': str(view.get('now') or ''),
+        'price': str(view.get('price') or ''),
+        'unit_price': str(view.get('unit_price') or ''),
+        'origin_price': str(view.get('origin_price') or ''),
+        'availability': str(view.get('stock') or ''),
+        'image': env_origin.normalize_alicdn_image(view.get('image') or '') if view.get('image') else '',
+        'url': str(view.get('url') or ''),
+        'skus': list(view.get('skus') or ()),
+        'params': flat_params,
+        'samples': list(view.get('samples') or ()),
+        'alerts': list(view.get('alerts') or ()),
+        'caveat': str(view.get('caveat') or ''),
+        'good': list(view.get('good') or ()),
+        'service_url': str(view.get('service_url') or ''),
+        'brand': view.get('brand') or {},
+        'citations': list(view.get('citations') or ()),
+    }
+
+
+def analysis_state(view):
+    """Structured state payload for WorkBuddy single-card Analysis view (A9 / A11)."""
+    lead, rest = verdict(view.get('summary') or '', view.get('answer') or '')
+    offer = view.get('offer') or {}
+    cost = cost_of(view)
+    cost = cost if view.get('in_stock') else (offer.get('price') or cost)
+    numbers, base = card_facts.metrics(view)
+    ids = parts.goods_of(view.get('url') or '') or {}
+    depuffs = []
+    for said_txt, real_txt in view.get('depuffs') or ():
+        depuffs.append({'claim': str(said_txt), 'reality': str(real_txt), 'stamp': stamp(real_txt)})
+    raw_img = view.get('image') or ''
+    return {
+        'in_stock': bool(view.get('in_stock')),
+        'goods_id': str(view.get('goods_id') or ids.get('goodsId') or ''),
+        'sku_id': str(view.get('sku_id') or ids.get('skuId') or ''),
+        'title': str(view.get('title') or ''),
+        'version': str(view.get('version') or ''),
+        'verdict_lead': lead,
+        'verdict_rest': rest,
+        'summary': str(view.get('summary') or ''),
+        'price': str(cost or ''),
+        'image': env_origin.normalize_alicdn_image(raw_img) if raw_img else '',
+        'url': str(view.get('url') or offer.get('url') or ''),
+        'figures': [[str(k), str(v)] for k, v in numbers],
+        'figures_note': base,
+        'pros': list(view.get('pros') or ()),
+        'cons': list(view.get('cons') or ()),
+        'depuffs': depuffs,
+        'facts': list(view.get('facts') or ()),
+        'caveat': str(view.get('caveat') or ''),
+        'citations': list(view.get('citations') or ()),
+    }
