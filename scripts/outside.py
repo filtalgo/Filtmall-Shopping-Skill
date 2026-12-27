@@ -56,8 +56,9 @@ def _tidy(raw):
         return None
     url, label = _entry(title, shop, raw.get('detail_url'), number)
     price = cards.money(raw.get('price'))
+    raw_pic = raw.get('pic_url') or raw.get('image') or raw.get('image_url') or raw.get('thumbnail') or ''
     return {'title': title, 'shop': shop, 'price': price if re.fullmatch(r'\d+(?:\.\d+)?', price or '') and float(price) > 0 else '', 'url': url, 'open': label,
-            'image': env_origin.normalize_alicdn_image(cards.comparison_source(raw.get('pic_url') or '')),
+            'image': env_origin.normalize_alicdn_image(cards.comparison_source(raw_pic)),
             'code': '[product:ext:%s:%s]' % (channel, number) if re.fullmatch('[A-Z0-9_]+', channel) and re.fullmatch(r'[\w-]+', number) else ''}
 
 
@@ -113,8 +114,9 @@ def from_analysis(model):
     price = re.search(r'(\d+(?:\.\d+)?)\s*元|[¥￥]\s*(\d+(?:\.\d+)?)', cards.clean(model.get('price_summary')))
     url = next((page_of(one.get('url')) for one in model.get('citations') or [] if isinstance(one, dict) and page_of(one.get('url'))), '')
     shop = '淘宝' if 'taobao' in url else '天猫' if 'tmall' in url else '京东' if 'jd.com' in url else ''
+    raw_pic = model.get('thumbnail') or model.get('image') or model.get('pic_url') or model.get('image_url') or ''
     return [{'title': title, 'shop': shop, 'price': (price.group(1) or price.group(2)) if price else '', 'url': url, 'open': '打开商品页' if url else '',
-             'image': env_origin.normalize_alicdn_image(cards.comparison_source(model.get('thumbnail') or '')), 'code': ''}]
+             'image': env_origin.normalize_alicdn_image(cards.comparison_source(raw_pic)), 'code': ''}]
 
 
 def find(result, answer, model=None):
@@ -186,14 +188,32 @@ def settled(saved, model):
 
 # —— 图 ——
 
+_ALICDN_IMG_HOSTS = frozenset({'img.alicdn.com', 'gw.alicdn.com'})
+_ALICDN_IMG_PATH_RE = re.compile(r'^/(?:i[1-4]|img|bao|imgextra|tfscom)/')
+_JD_IMG_HOST_RE = re.compile(r'^(?:img\d*|m)\.360buyimg\.com$')
+
+
 def _picture(url):
-    """淘宝的小图。只取它自己的图片域名，固定尺寸，不跟着跳转。"""
+    """站外商品小图：严格白名单（淘宝/天猫 alicdn 与京东 360buyimg），不跟跳转。"""
     normalized = env_origin.normalize_alicdn_image(url or '')
-    parsed = urllib.parse.urlsplit(normalized)
-    host, path = parsed.hostname or '', parsed.path
-    if host not in ('img.alicdn.com', 'gw.alicdn.com') or not path.startswith(('/bao/', '/imgextra/', '/tfscom/')):
+    if not normalized or re.search(r'[\x00-\x20\x7f]', normalized):
         return ''
-    return 'https://%s%s' % (host, urllib.parse.quote(urllib.parse.unquote(path), safe='/!._-') + ('' if re.search(r'_\d+x\d+[^/]*$', path) else '_300x300.jpg'))
+    try:
+        parsed = urllib.parse.urlsplit(normalized)
+        port = parsed.port
+    except ValueError:
+        return ''
+    if parsed.scheme != 'https' or parsed.username is not None or parsed.password is not None or port is not None:
+        return ''
+    host = (parsed.hostname or '').lower()
+    unquoted = urllib.parse.unquote(parsed.path or '')
+    if not unquoted.startswith('/') or '..' in unquoted.split('/') or '\\' in unquoted or re.search(r'[\x00-\x20\x7f]', unquoted):
+        return ''
+    if host in _ALICDN_IMG_HOSTS and _ALICDN_IMG_PATH_RE.match(unquoted):
+        return 'https://%s%s' % (host, urllib.parse.quote(unquoted, safe='/!._-') + ('' if re.search(r'_\d+x\d+[^/]*$', unquoted) else '_300x300.jpg'))
+    if _JD_IMG_HOST_RE.fullmatch(host) and len(unquoted) > 1:
+        return 'https://%s%s' % (host, urllib.parse.quote(unquoted, safe='/!._-'))
+    return ''
 
 
 def _fetch(url, seconds, limit=120_000):
@@ -211,18 +231,23 @@ def _fetch(url, seconds, limit=120_000):
 
 
 def with_pictures(offers, seconds=4):
-    """几张一起下，到点就不等了。没下来的不放图，不留破图标。"""
-    done, until, jobs = {}, time.monotonic() + seconds, []
+    """几张一起下，到点就不等了；拉取失败时保留已校验的白名单 HTTPS 图，非白名单一律置空。"""
+    done, fallback, until, jobs = {}, {}, time.monotonic() + seconds, []
     for at, offer in enumerate(offers):
-        url = _picture(offer.get('image') or '')
+        raw_img = str(offer.get('image') or '').strip()
+        if raw_img.startswith('data:image/'):
+            done[at] = raw_img
+            continue
+        url = _picture(raw_img)
         if url:
+            fallback[at] = url
             job = threading.Thread(target=lambda at=at, url=url: done.__setitem__(at, _fetch(url, seconds)), daemon=True)
             job.start()
             jobs.append(job)
     for job in jobs:
         job.join(max(0, until - time.monotonic()))
     ready = dict(done)
-    return [{**offer, 'image': ready.get(at) or ''} for at, offer in enumerate(offers)]
+    return [{**offer, 'image': ready.get(at) or fallback.get(at) or ''} for at, offer in enumerate(offers)]
 
 
 # —— 给用户看的 ——

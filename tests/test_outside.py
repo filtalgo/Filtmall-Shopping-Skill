@@ -128,7 +128,55 @@ class OutsideTests(unittest.TestCase):
     def test_only_shop_pages_and_pictures(self):
         self.assertEqual(outside.page_of('https://item.taobao.com.evil.cn/item.htm?id=1'), '')
         self.assertEqual(outside._picture('https://evil.cn/bao/a.jpg'), '')
+        self.assertEqual(outside._picture('http://img.alicdn.com/bao/a.jpg'), '')
+        self.assertEqual(outside._picture('https://img.alicdn.com/bao/../secret.jpg'), '')
+        self.assertEqual(outside._picture('https://img.alicdn.com/i1/%2e%2e/secret.jpg'), '')
+        self.assertEqual(outside._picture('https://img.alicdn.com/i1/%2e%2e%5csecret.jpg'), '')
+        self.assertEqual(outside._picture('https://img.alicdn.com:8443/i1/a.jpg'), '')
+        self.assertEqual(outside._picture('https://img14.360buyimg.com.evil.cn/n1/a.jpg'), '')
         self.assertTrue(outside._picture('https://g.search2.alicdn.com/img/bao/uploaded/i4/i3/1/a.jpg').startswith('https://img.alicdn.com/bao/uploaded/i3/1/a.jpg'))
+        self.assertEqual(
+            outside._picture('https://img.alicdn.com/i2/12345/TB2abc.jpg'),
+            'https://img.alicdn.com/i2/12345/TB2abc.jpg_300x300.jpg',
+        )
+        self.assertEqual(
+            outside._picture('https://gw.alicdn.com/img/uploaded/i1/999/pic.jpg'),
+            'https://gw.alicdn.com/img/uploaded/i1/999/pic.jpg_300x300.jpg',
+        )
+        self.assertEqual(
+            outside._picture('https://img14.360buyimg.com/n1/jfs/t1/123/abc.jpg'),
+            'https://img14.360buyimg.com/n1/jfs/t1/123/abc.jpg',
+        )
+        self.assertEqual(
+            outside._picture('https://m.360buyimg.com/mobilecms/s750x750_jfs/t1/a.jpg'),
+            'https://m.360buyimg.com/mobilecms/s750x750_jfs/t1/a.jpg',
+        )
+
+    def test_tidy_image_fallbacks_and_outside_analysis_keeps_image(self):
+        jd_offer = outside._tidy({
+            'title': '耐克飞马41 跑鞋',
+            'platform': '京东',
+            'price': '599',
+            'detail_url': 'https://item.jd.com/100012345.html',
+            'image_url': 'https://img14.360buyimg.com/n1/jfs/t1/pegasus41.jpg',
+        })
+        self.assertEqual(jd_offer['image'], 'https://img14.360buyimg.com/n1/jfs/t1/pegasus41.jpg')
+        pictured = outside.with_pictures([jd_offer])
+        # Even when _fetch fails (mocked to ''), validated HTTPS image URL is preserved
+        self.assertEqual(pictured[0]['image'], 'https://img14.360buyimg.com/n1/jfs/t1/pegasus41.jpg')
+
+        # Chosen offer image flows into outside analysis state
+        shop = Shop(
+            self.folder.name,
+            reply(documents=[REAL], answer='站外候选'),
+            reply(AWAY | {'title': '珀莱雅红宝石面霜3.0 50g'}),
+        )
+        self.say(shop, '珀莱雅红宝石面霜3.0怎么样')
+        _out2, files2 = self.say(shop, '第 2 个')
+        st2 = self._state_of(files2['analysis_file'])
+        self.assertEqual(st2['view'], 'analysis')
+        self.assertTrue(st2['payload']['image'].startswith('https://img.alicdn.com/'))
+        self.assertTrue(st2['historyTitle'].startswith('分析 · '))
 
 
 class WordingTests(unittest.TestCase):

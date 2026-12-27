@@ -216,7 +216,7 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
         self.assertNotIn('<details name=', self.app)
         self.assertIn("state.studyTab = 'sources'", self.app)
         self.assertIn('[data-no="${no}"]', self.app)
-        self.assertIn('class="subject"', self.app)
+        self.assertIn('class="subject', self.app)
         self.assertIn('优点与不足', self.app)
         self.assertIn('查到的事实', self.app)
 
@@ -383,6 +383,10 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
             '返回分析',
             '已复制，去左侧发送',
             'aria-current="page"',
+            'function cleanPlainSummary(',
+            '请重新启动筛电购物卡片的本地实时服务',
+            '已复制 · 去左侧发送',
+            'id="sd-study-photo"',
         ):
             self.assertIn(token, self.app)
         self.assertNotIn('class="sd-basket"', self.app)
@@ -400,6 +404,7 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
             '.exp-deep{margin-top:14px',
             '.fold-text .cut',
             '.sd-conn-pill',
+            '.study .subject.bare{grid-template-columns:minmax(0,1fr)}',
             '.qr-box .qr-svg,.qr-box .qr-svg *{stroke:none;stroke-width:0}',
         ):
             self.assertIn(css_tok, self.css)

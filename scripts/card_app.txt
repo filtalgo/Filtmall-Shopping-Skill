@@ -1221,12 +1221,13 @@ return `<li data-no="${no}" class="${state.activeCite === no ? 'on' : ''}"><i>${
 }).join('')}</ol>`;
 }
 const photoEl = imgTag(p.image || p.thumbnail, '', cleanTitle);
+const expectPhoto = Boolean(photoEl || (inStock && gId && (state.online || state.connecting)));
 const offerHtml = inStock
 ? `<div class="offer">${p.price ? `<span class="yen">${esc(yuanText(p.price))}</span>` : ''}<div class="offer-acts">${hasDetailIds ? '<button type="button" class="detail-jump" data-analysis-detail="1">查看商品</button>' : ''}${hasDetailIds ? (cartRow ? `<button type="button" class="out-link" data-chrome="cart">已在购物车 (${cartRow.quantity})</button>` : '<button type="button" class="out-link" data-analysis-add="1">加入购物车</button>') : ''}${link ? `<a class="out-link" href="${esc(link)}" ${EXT}>去商城看 ↗</a>` : ''}</div></div>`
 : ((p.price || link) ? `<div class="offer">${p.price ? `<span class="yen">${esc(yuanText(p.price))}</span>` : ''}<span class="quiet">${esc(p.offer?.shop || platMatch?.[1] || '站外参考价')}</span>${link ? `<div class="offer-acts"><a class="out-link" href="${esc(link)}" ${EXT}>${esc(p.offer?.open || '打开商品页')} ↗</a></div>` : ''}</div>` : '');
 return `<section class="study" id="sd-study" aria-label="选购分析">
-<div class="subject">
-${photoEl ? `<span class="subject-photo">${photoEl}</span>` : '<span></span>'}
+<div class="subject${expectPhoto ? '' : ' bare'}">
+${expectPhoto ? `<span class="subject-photo" id="sd-study-photo">${photoEl || '<div class="photo-empty">加载中</div>'}</span>` : ''}
 <div>
 <h3 class="name">${esc(cleanTitle)}</h3>
 <h2 class="verdict">${citeHtml(lead, citations)}</h2>
@@ -1321,9 +1322,29 @@ state.exp.spu = spu;
 if (!state.exp.selectedSkuId && specs.length) state.exp.selectedSkuId = specs[0].skuId;
 patchExpandedSections();
 }
+} else if (view === 'analysis' && !item.image && !item.thumbnail) {
+const pic = photoOf((Array.isArray(spu.gallery_images) && spu.gallery_images[0]) || spu.image || spu.thumbnail || spu.skus?.[0]?.image || '');
+const box = document.getElementById('sd-study-photo');
+if (pic) {
+item.image = pic;
+if (box) box.innerHTML = imgTag(pic, '', item.title || '') || box.innerHTML;
+} else if (box && !box.querySelector('img')) {
+const subj = box.closest('.subject');
+box.remove();
+if (subj) subj.classList.add('bare');
+}
 }
 if (specs.length > 1) prefetchSiblings(gId, specs, sId || specs[0].skuId);
-}).catch(() => {});
+}).catch(() => {
+if (view === 'analysis' && !item.image && !item.thumbnail) {
+const box = document.getElementById('sd-study-photo');
+if (box && !box.querySelector('img')) {
+const subj = box.closest('.subject');
+box.remove();
+if (subj) subj.classList.add('bare');
+}
+}
+});
 }
 if (sId) {
 fetchSku(sId, gId, false).then((sku) => {
@@ -2413,15 +2434,40 @@ SH.returnState.terms = /not_allowed/i.test(e.code || e.message || '') ? { over: 
 renderSheet();
 });
 }
+function cleanPlainSummary(raw) {
+return String(raw || '')
+.replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+.replace(/^#{1,6}\s+/gm, '')
+.replace(/\\\*/g, '*')
+.replace(/\*\*(.*?)\*\*/g, '$1')
+.replace(/^\s*[-*•]\s+/gm, '')
+.replace(/\n{2,}/g, ' · ')
+.replace(/\n/g, ' ')
+.replace(/\s{2,}/g, ' ')
+.trim();
+}
 function renderOfflineTradeSnapshot(override) {
 const p = override || state.payload || {};
 const isCart = p.kind === 'cart';
+const isAddr = p.kind === 'address';
 const items = Array.isArray(p.items) ? p.items : [];
 const link = safeHttps(p.url);
+const cleanSum = cleanPlainSummary(p.summary);
+const summary = isAddr
+? ((cleanSum && !/收货地址|管理地址/.test(cleanSum)) ? cleanSum : (items.length ? `共 ${items.length} 个收货地址，本地服务暂未连接。` : '本地服务暂未连接，点击上方「重连」即可实时管理收货地址。'))
+: (cleanSum || '本地服务暂未连接，以下为最近一次快照。点击上方「重连」即可实时操作。');
+const listHtml = isAddr
+? (items.length ? `<div class="homes grid-two" style="margin-bottom:12px">${items.map((a) => {
+const isDef = Boolean(a.is_default || a.isDefault);
+const addrLine = whereTo(a) || [a.region || a.region_display, a.detail || a.address].filter(Boolean).join(' ');
+return `<div class="home${isDef ? ' on' : ''}"><b>${esc(a.name || a.recipient_name || '')}<span>${esc(hidePhone(a.mobile || a.mobile_display || ''))}</span><em>${isDef ? '默认' : ''}</em></b>${addrLine ? `<p>${esc(addrLine)}</p>` : ''}</div>`;
+}).join('')}</div>` : '')
+: (items.length ? boughtListHtml(items, { check: true }) : '');
 return `<div class="mc-page"><div class="mc-tile">
 <h3>${esc(p.title || tradeHeading())}</h3>
-<p style="font-size:14px;color:var(--soft);margin-bottom:12px">${esc(p.summary || '本地服务暂未连接，以下为最近一次快照。点击上方「重连」即可实时操作。')}</p>
-${items.length ? boughtListHtml(items, { check: true }) : ''}
+<p style="font-size:14px;color:var(--soft);margin-bottom:12px">${esc(summary)}</p>
+${listHtml}
 <div class="mc-foot">
 ${isCart ? '<button type="button" class="mc-main" data-chrome="offline-retry">在购物车里管理</button>' : '<button type="button" class="mc-main" data-chrome="offline-retry">重新连接并查看</button>'}
 ${link ? `<a class="mc-minor" href="${esc(link)}" ${EXT}>在筛电打开 ↗</a>` : ''}
@@ -2740,7 +2786,14 @@ if (act === 'toggle-hist') { state.historyOpen = !state.historyOpen; renderChrom
 state.historyOpen = false;
 if (act === 'latest') { state.historyIdx = -1; state.trioOpen = -1; state.inDetail = false; state.exp.idx = -1; renderChrome(); renderStage(); prefetchRecommendations(); return; }
 if (act === 'dismiss-a2a') { state.a2aDismissed = true; renderChrome(); return; }
-if (act === 'reconnect') { connectLive(); return; }
+if (act === 'reconnect') {
+await copyText('请重新启动筛电购物卡片的本地实时服务');
+showToast('已复制重连指令，粘贴到左侧对话发送即可恢复实时交互', { ms: 6000 });
+chromeBtn.textContent = '已复制 · 去左侧发送';
+clearTimeout(chromeBtn._t);
+chromeBtn._t = setTimeout(() => { if (chromeBtn.isConnected) chromeBtn.textContent = '本地服务已断开 · 重连'; }, 3000);
+return;
+}
 if (act === 'offline-retry') {
 connectLive();
 const ok = await probeOnline(1500);

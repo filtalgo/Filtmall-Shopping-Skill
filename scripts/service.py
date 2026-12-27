@@ -589,6 +589,28 @@ def _resolve_order_limit(request_text='', max_cards=0, all_cards=False):
     return commerce_render.DEFAULT_ORDER_LIMIT
 
 
+def _plain_commerce_summary(text, limit=240):
+    """Strip Markdown headings/escapes/links so standalone_commerce never leaks raw Markdown."""
+    s = str(text or '')
+    s = re.sub(r'\[([^\]]+)\]\(https?://[^)]+\)', r'\1', s)
+    s = re.sub(r'(?m)^\s{0,3}#{1,6}\s+', '', s)
+    s = re.sub(r'(?m)^\s*>\s*', '', s)
+    s = re.sub(r'\\([\\`*_{}\[\]()#+.!|>~-])', r'\1', s)
+    s = s.replace('**', '').replace('`', '')
+    lines = [re.sub(r'\s+', ' ', ln).strip() for ln in s.splitlines()]
+    lines = [ln for ln in lines if ln]
+    return ' · '.join(lines)[:limit]
+
+
+def _short_hist_title(title, limit=14):
+    """Clean short title for card history labels (strips trailing outside platform/price suffix)."""
+    s = re.sub(r'\s*[（(][^（）()]*(?:淘宝|天猫|京东|[¥￥])[^（）()]*[）)]\s*$', '', str(title or ''))
+    s = re.sub(r'\s+', ' ', s).strip()
+    if len(s) <= limit:
+        return s
+    return s[: max(1, limit - 1)].rstrip() + '…'
+
+
 def render(result, fmt, max_cards, all_cards=False, host_profile=None, cached_cards=None, request_text='', sure=False, saved_offers=None, hinted=False):
     budget = cards.ImageBudget()
     cards_none = (host_profile or {}).get('cards') == 'none'
@@ -634,7 +656,7 @@ def render(result, fmt, max_cards, all_cards=False, host_profile=None, cached_ca
                                 break
                     if isinstance(cand, str) and cand.startswith('https://'):
                         cs_url = cand
-        single_commerce['customer_service'] = {'summary': customer_service_md.strip()[:320], 'items': [], 'url': cs_url, 'raw_data': cs_raw}
+        single_commerce['customer_service'] = {'summary': _plain_commerce_summary(customer_service_md, 320), 'items': [], 'url': cs_url, 'raw_data': cs_raw}
     if 'logistics_snapshots' in result:
         out['logistics_status'], out['logistics_count'], logistics_md = logistics_cards.render(result['logistics_snapshots'], 'md')
         out['logistics_content'] = (
@@ -660,7 +682,7 @@ def render(result, fmt, max_cards, all_cards=False, host_profile=None, cached_ca
                             'logistics_no': str(pkg.get('logistics_no') or ''),
                             'trace_status': str(pkg.get('trace_status') or ''),
                         })
-        single_commerce['logistics'] = {'summary': logistics_md.strip()[:320], 'items': log_items, 'url': '', 'raw_data': log_raw}
+        single_commerce['logistics'] = {'summary': _plain_commerce_summary(logistics_md, 320), 'items': log_items, 'url': '', 'raw_data': log_raw}
     if 'address_snapshots' in result:
         out['address_status'], address_md = address_cards.render(result['address_snapshots'], 'md')
         out['address_content'] = (
@@ -669,7 +691,29 @@ def render(result, fmt, max_cards, all_cards=False, host_profile=None, cached_ca
         )
         chosen_addr = address_cards.chosen(result.get('address_snapshots'))
         addr_raw = {'chosen': list(chosen_addr)} if chosen_addr else {}
-        single_commerce['address'] = {'summary': address_md.strip()[:320], 'items': [], 'url': '', 'raw_data': addr_raw}
+        addr_items, addr_url = [], ''
+        raw_snaps = result.get('address_snapshots')
+        if isinstance(raw_snaps, list) and raw_snaps:
+            valid_snaps = [v for v in raw_snaps if address_cards.validate(v)]
+            snap, _notes = address_cards.display_snapshot(valid_snaps) if valid_snaps else (address_cards.unavailable(), [])
+            if snap.get('status') == 'current':
+                for it in (snap.get('items') or [])[:50]:
+                    addr_items.append({
+                        'name': str(it.get('recipient_name') or ''),
+                        'mobile': str(it.get('mobile_display') or ''),
+                        'region': address_cards.region(str(it.get('region_path') or '')),
+                        'detail': str(it.get('detail') or ''),
+                        'is_default': bool(it.get('is_default')),
+                    })
+                addr_url = str(snap.get('manage_url') or snap.get('address_url') or '').strip()
+                addr_summary = ('共 %d 个收货地址' % len(addr_items)) if addr_items else '暂无收货地址'
+            elif snap.get('status') == 'authorization_required':
+                addr_summary = '查看收货地址需要先登录授权'
+            else:
+                addr_summary = '收货地址暂不可用，请稍后刷新查看'
+        else:
+            addr_summary = '暂无收货地址'
+        single_commerce['address'] = {'summary': addr_summary, 'items': addr_items, 'url': addr_url, 'raw_data': addr_raw}
     orders_md = ''
     if result.get('orders'):
         try:
@@ -703,7 +747,7 @@ def render(result, fmt, max_cards, all_cards=False, host_profile=None, cached_ca
                         break
                 orders_raw = {'order_sn': first_order_sn, 'order_id': first_order_sn} if first_order_sn else {}
                 single_commerce['orders'] = {
-                    'summary': ('共 %d 笔订单' % o_cnt) if not orders_md.strip() else orders_md.strip()[:320],
+                    'summary': ('共 %d 笔订单' % o_cnt) if not orders_md.strip() else _plain_commerce_summary(orders_md, 320),
                     'items': order_items,
                     'url': '',
                     'raw_data': orders_raw,
@@ -815,7 +859,7 @@ def render(result, fmt, max_cards, all_cards=False, host_profile=None, cached_ca
                     if 'order_sn' in field_raw and 'order_id' not in field_raw:
                         field_raw['order_id'] = field_raw['order_sn']
             single_commerce[field] = {
-                'summary': md_combined.strip()[:320],
+                'summary': _plain_commerce_summary(md_combined, 320),
                 'items': [],
                 'url': (out.get('payment_links') or [''])[0] if field == 'checkout' else '',
                 'raw_data': field_raw,
@@ -893,13 +937,18 @@ def render(result, fmt, max_cards, all_cards=False, host_profile=None, cached_ca
         def _enrich_from_pool(obj):
             if not isinstance(obj, dict):
                 return obj
-            src = by_gid.get(obj.get('goods_id')) or by_title.get(obj.get('title'))
-            if not src and obj.get('title'):
-                t_norm = str(obj['title']).strip()
+            merged = dict(obj)
+            if not merged.get('thumbnail'):
+                for img_k in ('image', 'pic_url', 'image_url'):
+                    if isinstance(merged.get(img_k), str) and merged[img_k].strip():
+                        merged['thumbnail'] = merged[img_k].strip()
+                        break
+            src = by_gid.get(merged.get('goods_id')) or by_title.get(merged.get('title'))
+            if not src and merged.get('title'):
+                t_norm = str(merged['title']).strip()
                 src = next((it for t, it in by_title.items() if t and (t in t_norm or t_norm in t)), None)
             if not src:
-                return obj
-            merged = dict(obj)
+                return merged
             for k in ('thumbnail', 'url', 'sku_id', 'spec', 'unit_price', 'price', 'price_samples', 'alerts'):
                 if not merged.get(k) and src.get(k):
                     merged[k] = src[k]
@@ -911,7 +960,7 @@ def render(result, fmt, max_cards, all_cards=False, host_profile=None, cached_ca
             if kind == 'compare' and isinstance(block_model, dict) and isinstance(block_model.get('items'), list) and pool:
                 block_model = {**block_model, 'items': [_enrich_from_pool(x) for x in block_model['items'] if isinstance(x, dict)]}
             elif kind in ('detail', 'analysis') and isinstance(block_model, dict):
-                block_model = citations.fill_urls(_enrich_from_pool(block_model) if pool else block_model, out['answer'])
+                block_model = citations.fill_urls(_enrich_from_pool(block_model), out['answer'])
             if kind == 'analysis' and isinstance(block_model, dict):
                 mode = block_model.get('mode')  # 站外商品有时也带编号，写明了站外就按站外
                 away = 'summary' in block_model and (mode != 'in_stock' if mode else not block_model.get('goods_id'))
@@ -933,6 +982,21 @@ def render(result, fmt, max_cards, all_cards=False, host_profile=None, cached_ca
                 out[kind + '_content'] = html_part
                 state_part = p3_cards.build_card_state(kind, block_model, host_profile=host_profile, budget=budget)
                 if state_part:
+                    if kind == 'analysis' and isinstance(state_part, dict) and not state_part.get('image') and (host_profile or {}).get('images') != 'none':
+                        offer_img = ((block_model.get('_offer') or {}).get('image') if isinstance(block_model, dict) and isinstance(block_model.get('_offer'), dict) else '') or ''
+                        fallback_img = (
+                            (block_model.get('thumbnail') if isinstance(block_model, dict) else '')
+                            or (block_model.get('image') if isinstance(block_model, dict) else '')
+                            or (block_model.get('pic_url') if isinstance(block_model, dict) else '')
+                            or (block_model.get('image_url') if isinstance(block_model, dict) else '')
+                            or offer_img
+                        )
+                        if isinstance(fallback_img, str):
+                            fallback_img = fallback_img.strip()
+                            if fallback_img.startswith('data:image/'):
+                                state_part['image'] = fallback_img
+                            elif fallback_img.startswith('https://'):
+                                state_part['image'] = outside._picture(fallback_img) or env_origin.normalize_alicdn_image(fallback_img)
                     single_views[kind] = state_part
                 if kind == 'compare' or not brief_items:
                     brief_items = p3_cards.brief_items(kind, block_model)
@@ -1117,22 +1181,28 @@ def _select_single_card(
     if 'candidates' in single_views:
         view = 'candidates'
         view_payload = single_views['candidates']
-        history_title = '确认商品'
+        cand_items = view_payload.get('items') if isinstance(view_payload, dict) and isinstance(view_payload.get('items'), list) else []
+        first_cand = _short_hist_title((cand_items[0] or {}).get('title') or '') if cand_items and isinstance(cand_items[0], dict) else ''
+        history_title = ('确认 · ' + first_cand) if first_cand else '确认商品'
         alias_keys.append('candidates_file')
     elif 'analysis' in single_views:
         view = 'analysis'
         view_payload = single_views['analysis']
-        history_title = '选购分析'
+        ana_title = _short_hist_title(view_payload.get('title') or '') if isinstance(view_payload, dict) else ''
+        history_title = ('分析 · ' + ana_title) if ana_title else '选购分析'
         alias_keys.append('analysis_file')
     elif 'compare' in single_views:
         view = 'compare'
         view_payload = single_views['compare']
-        history_title = '商品对比'
+        cmp_items = view_payload.get('items') if isinstance(view_payload, dict) and isinstance(view_payload.get('items'), list) else []
+        cmp_names = [_short_hist_title((it or {}).get('title') or '', 8) for it in cmp_items[:2] if isinstance(it, dict) and (it or {}).get('title')]
+        history_title = ('对比 · %s vs %s' % (cmp_names[0], cmp_names[1])) if len(cmp_names) >= 2 else '商品对比'
         alias_keys.append('compare_file')
     elif 'detail' in single_views:
         view = 'detail'
         view_payload = single_views['detail']
-        history_title = '商品详情'
+        det_title = _short_hist_title(view_payload.get('title') or '') if isinstance(view_payload, dict) else ''
+        history_title = ('详情 · ' + det_title) if det_title else '商品详情'
         alias_keys.append('detail_file')
     elif payload.get('widget_cards'):
         items = payload['widget_cards']
@@ -1147,7 +1217,11 @@ def _select_single_card(
             asked=asked,
             images=images_allowed,
         )
-        history_title = '推荐 %d 款' % len(items)
+        first_rec = _short_hist_title((items[0] or {}).get('title') or '', 10 if len(items) > 1 else 14) if items and isinstance(items[0], dict) else ''
+        if first_rec:
+            history_title = ('推荐 · %s' % first_rec) if len(items) == 1 else ('推荐 · %s 等 %d 款' % (first_rec, len(items)))
+        else:
+            history_title = '推荐 %d 款' % len(items)
         alias_keys.append('page_file')
     elif 'welcome_content' in payload or 'welcome' in single_views:
         view = 'welcome'
@@ -1160,7 +1234,7 @@ def _select_single_card(
             primary = commerce_present[0]
             view = 'standalone_commerce'
             snap = single_commerce.get(primary) if isinstance(single_commerce.get(primary), dict) else {}
-            summary_text = str(snap.get('summary') or raw_display or raw_answer).strip()[:320]
+            summary_text = _plain_commerce_summary(snap.get('summary') or raw_display or raw_answer, 320)
             snap_items = snap.get('items') if isinstance(snap.get('items'), list) else []
             pay_links = payload.get('payment_links') or []
             snap_url = str(snap.get('url') or (pay_links[0] if pay_links else '')).strip()

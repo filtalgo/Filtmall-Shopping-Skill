@@ -380,7 +380,16 @@ def analysis_state(view):
     depuffs = []
     for said_txt, real_txt in view.get('depuffs') or ():
         depuffs.append({'claim': str(said_txt), 'reality': str(real_txt), 'stamp': stamp(real_txt)})
-    raw_img = view.get('image') or ''
+    raw_img = (
+        view.get('image')
+        or (offer.get('image') if isinstance(offer, dict) else '')
+        or view.get('thumbnail')
+        or ''
+    )
+    if isinstance(raw_img, str) and raw_img.startswith('https://'):
+        raw_img = env_origin.normalize_alicdn_image(raw_img)
+    elif not (isinstance(raw_img, str) and raw_img.startswith('data:image/')):
+        raw_img = ''
     return {
         'in_stock': bool(view.get('in_stock')),
         'goods_id': str(view.get('goods_id') or ids.get('goodsId') or ''),
@@ -391,7 +400,7 @@ def analysis_state(view):
         'verdict_rest': rest,
         'summary': str(view.get('summary') or ''),
         'price': str(cost or ''),
-        'image': env_origin.normalize_alicdn_image(raw_img) if raw_img else '',
+        'image': raw_img,
         'url': str(view.get('url') or offer.get('url') or ''),
         'figures': [[str(k), str(v)] for k, v in numbers],
         'figures_note': base,
