@@ -271,24 +271,12 @@ history: [],
 historyIdx: -1,
 historyOpen: false,
 trioOpen: -1,
-studyFolds: { whole: false, sources: false },
+inDetail: false,
+detailBackLabel: '',
+studyTab: 'sides',
 activeCite: 0,
 exp: {
 idx: -1,
-item: null,
-spu: null,
-sku: null,
-selectedSkuId: '',
-initialSkuId: '',
-galleryIdx: 0,
-loading: false,
-error: '',
-serviceFallbackUrl: '',
-},
-detail: {
-open: false,
-closing: false,
-sourceEl: null,
 item: null,
 spu: null,
 sku: null,
@@ -507,17 +495,11 @@ state.rootHydrated = true;
 hydrateRootTrade();
 } else {
 prefetchRecommendations();
-if (state.trioOpen >= 0 && (!state.exp.spu || !state.exp.sku)) {
+if ((state.trioOpen >= 0 || state.inDetail) && (!state.exp.spu || !state.exp.sku)) {
 const it = state.exp.item || {};
 const gId = String(it.goods_id || it.goodsId || '');
 const sId = String(state.exp.selectedSkuId || it.sku_id || it.skuId || '');
 if (gId || sId) loadExpandedData(gId, sId);
-}
-if (state.detail.open && !state.detail.spu && !state.detail.sku) {
-const it = state.detail.item || {};
-const gId = String(it.goods_id || it.goodsId || '');
-const sId = String(state.detail.selectedSkuId || it.sku_id || it.skuId || '');
-if (gId || sId) loadDetailData(gId, sId);
 }
 }
 }
@@ -588,8 +570,9 @@ state.payload = data.payload || {};
 state.chatSummary = String(data.chat_summary ?? data.chatSummary ?? '');
 state.historyIdx = -1;
 state.trioOpen = -1;
+state.inDetail = false;
 state.exp.idx = -1;
-state.studyFolds = { whole: false, sources: false };
+state.studyTab = 'sides';
 state.activeCite = 0;
 pushHistory(state.rev, state.view, state.payload, data.history_title ?? data.historyTitle);
 renderChrome();
@@ -704,12 +687,12 @@ d.className = 'sd sd-single-card';
 document.body.appendChild(d);
 return d;
 })();
-rootEl.innerHTML = '<div class="sd-shell"><section class="sd-face"><header class="sd-top" id="sd-chrome"></header><div id="sd-a2a"></div><main class="sd-stage-wrap" id="sd-stage"></main></section></div><div id="sd-detail-host"></div><div id="sd-sheet-host"></div>';
+rootEl.innerHTML = '<div class="sd-shell"><section class="sd-face"><header class="sd-top" id="sd-chrome"></header><div id="sd-a2a"></div><main class="sd-stage-wrap" id="sd-stage"></main></section></div><div id="sd-sheet-host"></div>';
 const chromeEl = document.getElementById('sd-chrome');
 const a2aEl = document.getElementById('sd-a2a');
 const stageEl = document.getElementById('sd-stage');
-const detailHostEl = document.getElementById('sd-detail-host');
 const sheetHostEl = document.getElementById('sd-sheet-host');
+const scrollTop = () => { try { window.scrollTo({ top: 0, behavior: 'instant' }); } catch {} };
 document.addEventListener('error', (ev) => {
 const t = ev.target;
 if (t && t.tagName === 'IMG') t.hidden = true;
@@ -743,23 +726,29 @@ function renderChrome() {
 const snap = activeSnap();
 const count = cartTotalCount();
 const viewingOld = !isMulti() && state.historyIdx >= 0 && state.historyIdx < state.history.length - 1;
-const expandedRec = !SH.open && snap.view === 'recommendations' && state.trioOpen >= 0;
+const expandedRec = !SH.open && !state.inDetail && snap.view === 'recommendations' && state.trioOpen >= 0;
 const canPopPage = state.pageStack.length > 0;
-const shared = !SH.open && snap.view === 'recommendations' && !expandedRec && Array.isArray(snap.payload?.shared) ? snap.payload.shared : [];
+const shared = !SH.open && !state.inDetail && snap.view === 'recommendations' && !expandedRec && Array.isArray(snap.payload?.shared) ? snap.payload.shared : [];
 const recCount = snap.view === 'recommendations' && Array.isArray(snap.payload?.items) ? snap.payload.items.length : 0;
-const aboutTerms = shared.length ? [`${recCount} 款均符合`, ...shared] : [];
-const heading = SH.open ? tradeHeading() : (snap.view === 'recommendations' ? (snap.payload?.title || '推荐') : snap.title);
+const isAnalysisRoot = !SH.open && !state.inDetail && snap.view === 'analysis';
+const aboutTerms = isAnalysisRoot
+? [snap.payload?.in_stock ?? snap.payload?.here ? '筛电在售' : '筛电未上架']
+: (shared.length ? [`${recCount} 款均符合`, ...shared] : []);
+const heading = SH.open ? tradeHeading() : (state.inDetail ? '商品详情' : (isAnalysisRoot ? '选购分析' : (snap.view === 'recommendations' ? (snap.payload?.title || '推荐') : snap.title)));
 const histItems = state.history.slice().reverse().map((h, revIdx) => {
 const idx = state.history.length - 1 - revIdx;
 const on = (state.historyIdx < 0 && idx === state.history.length - 1) || state.historyIdx === idx;
 return `<button type="button" class="sd-hist-item${on ? ' on' : ''}" data-hist="${idx}"><span>${esc(h.title)}</span><small>#${h.rev} ${esc(h.ts || '')}</small></button>`;
 }).join('');
+const backLbl = state.inDetail && state.detailBackLabel ? state.detailBackLabel : '';
 const backBtn = canPopPage
-? `<button type="button" class="sd-back-btn" data-mc="back" aria-label="返回上一页">${IC.back}</button>`
+? (backLbl ? `<button type="button" class="sd-back-btn labeled" data-mc="back" aria-label="${esc(backLbl)}">${IC.back}<span>${esc(backLbl)}</span></button>` : `<button type="button" class="sd-back-btn" data-mc="back" aria-label="返回上一页">${IC.back}</button>`)
 : (expandedRec
 ? `<button type="button" class="sd-back-btn" data-trio="close" aria-label="返回全部推荐">${IC.back}</button>`
 : (viewingOld ? `<button type="button" class="sd-back-btn" data-chrome="latest" aria-label="回到最新">${IC.back}</button>` : ''));
 const hideLogin = state.mcpSigned || (SH.open && SH.stage === 'auth');
+const cartOn = SH.open && SH.tab === 'cart' && SH.stage !== 'auth' && SH.stage !== 'customer_service';
+const boughtOn = SH.open && ['bought', 'address', 'me'].includes(SH.tab);
 chromeEl.innerHTML = `
 <div class="sd-brand">
 ${backBtn}
@@ -774,8 +763,8 @@ ${!isMulti() && state.history.length > 1 ? `
 ${state.historyOpen ? `<div class="sd-hist-pop" role="menu">${histItems}</div>` : ''}
 </div>` : ''}
 ${!hideLogin ? `<button type="button" class="sd-pill-btn hot" data-chrome="login">${IC.user}<span>登录</span></button>` : ''}
-<button type="button" class="sd-pill-btn" data-chrome="cart">${IC.bag}<span>购物车</span><span class="badge">${count || ''}</span></button>
-<button type="button" class="sd-pill-btn" data-chrome="bought"><span>订单·我的</span></button>
+<button type="button" class="sd-pill-btn${cartOn ? ' on' : ''}" data-chrome="cart"${cartOn ? ' aria-current="page"' : ''}>${IC.bag}<span>购物车</span><span class="badge">${count || ''}</span></button>
+<button type="button" class="sd-pill-btn${boughtOn ? ' on' : ''}" data-chrome="bought"${boughtOn ? ' aria-current="page"' : ''}><span>订单·我的</span></button>
 </div>`;
 if (state.a2aAuthUrl && !state.a2aDismissed) {
 a2aEl.innerHTML = `<div class="sd-a2a-banner" role="region" aria-label="对话授权提示"><span>对话检索需要完成一次筛电授权（不影响当前卡片购物车操作）</span><a href="${esc(state.a2aAuthUrl)}" ${EXT}>前往授权</a><button type="button" data-chrome="dismiss-a2a">稍后</button></div>`;
@@ -841,13 +830,15 @@ buyBtn.textContent = info.label;
 }
 }
 function syncVisibleCartButtons() {
+if (state.inDetail) { patchExpandedSections(); return; }
 const snap = activeSnap();
 if (snap.view === 'recommendations') {
 const items = Array.isArray(snap.payload?.items) ? snap.payload.items : [];
 items.forEach((_, idx) => patchTrioCardMeta(idx));
 if (state.trioOpen >= 0) patchExpandedSections();
+} else if (snap.view === 'analysis' && !SH.open) {
+renderStage();
 }
-if (state.detail.open) renderDetail();
 }
 function renderTrioCard(item, idx) {
 const price = yuanText(item.price) || '待核价';
@@ -891,16 +882,16 @@ const mainSrc = d.gallery[Math.min(ctx.galleryIdx || 0, Math.max(0, d.gallery.le
 return {
 titleText: d.detTitle,
 vnoteText: d.variantNote,
-media: `<div class="exp-main-photo">${mainSrc ? imgTag(mainSrc, 'det-shot', d.detTitle) : '<div class="photo-empty" style="min-height:220px">暂无主图</div>'}</div>${d.gallery.length > 1 ? `<div class="exp-thumbs">${d.gallery.map((g, i) => `<button type="button" class="${i === (ctx.galleryIdx || 0) ? 'on' : ''}" data-exp-img="${i}" aria-label="看第 ${i + 1} 张图">${imgTag(g, 'det-shot', '')}</button>`).join('')}</div>` : ''}`,
+media: `<div class="exp-main-photo">${mainSrc ? imgTag(mainSrc, 'det-shot', d.detTitle) : '<div class="photo-empty" style="min-height:200px">暂无主图</div>'}</div>${d.gallery.length > 1 ? `<div class="exp-thumbs">${d.gallery.map((g, i) => `<button type="button" class="${i === (ctx.galleryIdx || 0) ? 'on' : ''}" data-exp-img="${i}" aria-label="看第 ${i + 1} 张图">${imgTag(g, 'det-shot', '')}</button>`).join('')}</div>` : ''}`,
 price: `${esc(d.currentPrice)}${Number.isFinite(d.currentStock) && d.currentStock > 0 && d.currentStock <= 10 ? `<small class="gone">仅剩 ${d.currentStock} 件</small>` : ''}`,
 picker: d.pickerHtml.replace(/data-det-sku=/g, 'data-exp-sku='),
 know: d.knowHtml,
 facts: d.detFactsHtml ? `<ul class="facts">${d.detFactsHtml}</ul>` : '',
+acts: `${d.activeCartRow ? `<span class="count"><button type="button" data-exp-qty="-1" aria-label="少一件"${SH.busy ? ' disabled' : ''}>${d.activeCartRow.quantity > 1 ? IC.minus : IC.bin}</button><span>${d.activeCartRow.quantity}</span><button type="button" data-exp-qty="1" aria-label="多一件"${SH.busy || d.activeCartRow.quantity >= 99 ? ' disabled' : ''}>${IC.plus}</button></span>` : `<button type="button" class="det-buy" data-exp="add"${d.soldOut ? ' disabled' : ''}>${d.soldOut ? '暂时没货' : '加入购物车'}</button>`}<button type="button" class="det-ask" data-exp="ask">问问它</button><button type="button" class="det-sub" data-exp="ask-seller">问商家</button>${d.mallUrl ? `<a class="det-sub" href="${esc(d.mallUrl)}" ${EXT}>去商城看 ↗</a>` : ''}`,
 loading: `${ctx.loading ? `<div class="fetching">${sieveSvg('spin')}<span>正在读取完整规格与评价…</span></div>` : ''}${ctx.error ? `<p class="variant-note">${esc(ctx.error)}</p>` : ''}`,
+csfb: ctx.serviceFallbackUrl ? `<p class="service-fallback" style="margin-top:8px"><a href="${esc(ctx.serviceFallbackUrl)}" ${EXT}>点此直接打开商家客服</a></p>` : '',
 more: `${(d.cmpRows.length || d.paramRows) ? `<h4>参数</h4><dl>${d.cmpRows.length ? `<div><dt>比价</dt><dd>${d.cmpRows.join('<br>')}</dd></div>` : ''}${d.paramRows}</dl>` : ''}${d.voicesHtml}${d.tailRows ? `<dl class="tail">${d.tailRows}</dl>` : ''}`,
-tales: d.detailImages.length ? `<h4>商品详情图</h4><div class="exp-tales">${d.detailImages.slice(0, 12).map((u) => imgTag(u, 'det-tale', '')).join('')}</div>` : '',
-csfb: ctx.serviceFallbackUrl ? `<p class="service-fallback" style="margin-top:10px"><a href="${esc(ctx.serviceFallbackUrl)}" ${EXT}>点此直接打开商家客服</a></p>` : '',
-foot: `<div class="sum"><b>${esc(d.currentPrice)}</b><small>${esc(d.activeSpec?.specText || ctx.item?.spec || '')}</small></div>${d.activeCartRow ? `<span class="count"><button type="button" data-exp-qty="-1" aria-label="少一件"${SH.busy ? ' disabled' : ''}>${d.activeCartRow.quantity > 1 ? IC.minus : IC.bin}</button><span>${d.activeCartRow.quantity}</span><button type="button" data-exp-qty="1" aria-label="多一件"${SH.busy || d.activeCartRow.quantity >= 99 ? ' disabled' : ''}>${IC.plus}</button></span>` : `<button type="button" class="det-buy" data-exp="add"${d.soldOut ? ' disabled' : ''}>${d.soldOut ? '暂时没货' : '加入购物车'}</button>`}<button type="button" class="det-ask" data-exp="ask">问问它</button><button type="button" class="det-sub" data-exp="ask-seller">问商家</button>${d.mallUrl ? `<a class="det-sub" href="${esc(d.mallUrl)}" target="_blank" rel="noopener noreferrer">去商城看 ↗</a>` : ''}`,
+tales: d.detailImages.length ? `<details class="extra-fold"><summary>展开商品详情图 (${d.detailImages.length} 张)</summary><div class="exp-tales">${d.detailImages.slice(0, 12).map((u) => imgTag(u, 'det-tale', '')).join('')}</div></details>` : '',
 };
 }
 function renderExpandedCard(ctx) {
@@ -916,31 +907,33 @@ return `<article class="trio-open" id="sd-trio-open" data-exp-idx="${ctx.idx}">
 <p class="variant-note" data-exp-slot="vnote">${esc(s.vnoteText)}</p>
 <div data-exp-slot="know">${s.know}</div>
 <div data-exp-slot="facts">${s.facts}</div>
+<div class="exp-acts" data-exp-slot="acts">${s.acts}</div>
+<div data-exp-slot="csfb">${s.csfb}</div>
 <div data-exp-slot="loading">${s.loading}</div>
 </div>
 </div>
-<div class="exp-deep">
-<div class="more" data-exp-slot="more">${s.more}</div>
-<div class="more" data-exp-slot="tales">${s.tales}</div>
-<div data-exp-slot="csfb">${s.csfb}</div>
-</div>
-<div class="exp-foot" data-exp-slot="foot">${s.foot}</div>
 </article>`;
+}
+function renderExpandedDeep(ctx) {
+const s = ctx._slots || expSlotMap(ctx);
+return `<section class="exp-deep" id="sd-exp-deep"><div class="more" data-exp-slot="more">${s.more}</div><div data-exp-slot="tales">${s.tales}</div></section>`;
 }
 function patchExpandedSections() {
 const host = document.getElementById('sd-trio-open');
-if (!host || state.trioOpen < 0 || !state.exp.item) return;
+if (!host || (state.trioOpen < 0 && !state.inDetail) || !state.exp.item) return;
+const deep = document.getElementById('sd-exp-deep');
 const s = expSlotMap(state.exp);
 const prev = state.exp._slots || (state.exp._slots = {});
 const titleEl = host.querySelector('[data-exp-slot="title"]');
 if (titleEl && titleEl.textContent !== s.titleText) titleEl.textContent = s.titleText;
 const vEl = host.querySelector('[data-exp-slot="vnote"]');
 if (vEl && vEl.textContent !== s.vnoteText) vEl.textContent = s.vnoteText;
-for (const name of ['media', 'price', 'picker', 'know', 'facts', 'loading', 'more', 'tales', 'csfb', 'foot']) {
-const el = host.querySelector(`[data-exp-slot="${name}"]`);
+for (const name of ['media', 'price', 'picker', 'know', 'facts', 'acts', 'csfb', 'loading', 'more', 'tales']) {
+const el = (name === 'more' || name === 'tales' ? deep : host)?.querySelector(`[data-exp-slot="${name}"]`);
 const html = s[name];
 if (!el || prev[name] === html) continue;
 const opened = new Set([...el.querySelectorAll('details[open] .cut')].map((n) => n.textContent));
+const foldOpen = Boolean(el.querySelector('details.extra-fold[open]'));
 prev[name] = html;
 el.innerHTML = html;
 if (opened.size) {
@@ -949,6 +942,7 @@ const cut = det.querySelector('.cut');
 if (cut && opened.has(cut.textContent)) det.open = true;
 });
 }
+if (foldOpen) { const f = el.querySelector('details.extra-fold'); if (f) f.open = true; }
 }
 }
 function animateFlipRect(el, srcRect) {
@@ -1008,7 +1002,9 @@ else if (!ok && state.trioOpen === idx) { state.exp.loading = false; patchExpand
 }
 async function loadExpandedData(goodsId, skuId) {
 const myIdx = state.trioOpen;
+const myDet = state.inDetail;
 const mySku = String(skuId || '');
+const alive = () => (myDet ? state.inDetail : state.trioOpen === myIdx);
 const cachedSpu = goodsId ? cacheGet(spuCache, goodsId) : null;
 const cachedSku = skuId ? cacheGet(skuCache, `${skuId}|${goodsId}`) : null;
 if (cachedSpu && state.exp.spu !== cachedSpu) {
@@ -1028,7 +1024,7 @@ state.exp.loading = true;
 state.exp.error = '';
 patchExpandedSections();
 const spuP = (goodsId && !cachedSpu) ? fetchSpu(goodsId).then((spu) => {
-if (!spu || state.trioOpen !== myIdx) return spu;
+if (!spu || !alive()) return spu;
 state.exp.spu = spu;
 const specs = normalizeSpecs(spu.skus);
 if (!state.exp.selectedSkuId && specs.length) state.exp.selectedSkuId = specs[0].skuId;
@@ -1037,13 +1033,13 @@ patchExpandedSections();
 return spu;
 }) : Promise.resolve(cachedSpu);
 const skuP = (skuId && !cachedSku) ? fetchSku(skuId, goodsId, false).then((sku) => {
-if (!sku || state.trioOpen !== myIdx || state.exp.selectedSkuId !== mySku) return sku;
+if (!sku || !alive() || state.exp.selectedSkuId !== mySku) return sku;
 state.exp.sku = sku;
 patchExpandedSections();
 return sku;
 }) : Promise.resolve(cachedSku);
 const [spuRes, skuRes] = await Promise.allSettled([spuP, skuP]);
-if (state.trioOpen === myIdx && state.exp.selectedSkuId === mySku) {
+if (alive() && state.exp.selectedSkuId === mySku) {
 if (spuRes.status === 'rejected' && skuRes.status === 'rejected') state.exp.error = '详情读取超时，已展示基础信息';
 state.exp.loading = false;
 patchExpandedSections();
@@ -1082,7 +1078,7 @@ loading: false,
 error: '',
 serviceFallbackUrl: '',
 };
-return `<div class="trio expanded" id="sd-trio">${renderExpandedCard(state.exp)}</div>`;
+return `<div class="trio expanded" id="sd-trio">${renderExpandedCard(state.exp)}</div>${renderExpandedDeep(state.exp)}`;
 }
 if (state.trioOpen >= 0) {
 const openIdx = state.trioOpen;
@@ -1090,7 +1086,7 @@ const mainExpanded = openIdx < main.length;
 const cells = mainExpanded
 ? main.map((it, i) => (i === openIdx ? renderExpandedCard(state.exp) : renderTrioStrip(it, i))).join('')
 : renderExpandedCard(state.exp);
-return `<div class="trio expanded" id="sd-trio">${cells}</div>`;
+return `<div class="trio expanded" id="sd-trio">${cells}</div>${renderExpandedDeep(state.exp)}`;
 }
 const extraHtml = extra.length ? `<details class="extra-fold"><summary>再看 ${extra.length} 款</summary><div class="trio" style="--n:${Math.min(3, extra.length)}">${extra.map((it, j) => renderTrioCard(it, j + 3)).join('')}</div></details>` : '';
 return `<div class="trio" id="sd-trio" style="--n:${main.length}">${main.map((it, i) => renderTrioCard(it, i)).join('')}</div>${extraHtml}`;
@@ -1098,33 +1094,36 @@ return `<div class="trio" id="sd-trio" style="--n:${main.length}">${main.map((it
 function renderCompare(p) {
 const items = Array.isArray(p.items) ? p.items : [];
 if (items.length < 2) return '<section class="sd-welcome"><p class="hint">暂无可对比的商品</p></section>';
+const normFacts = (list) => (Array.isArray(list) ? list : []).filter((d) => d && (d[0] || d.label)).map((d) => [String(Array.isArray(d) ? d[0] : d.label), String((Array.isArray(d) ? d[1] : d.value) || '—')]);
+let hasMoreParams = false;
+const allMaps = items.map((item) => {
+const f = normFacts(item.front_facts || (Array.isArray(item.facts) ? item.facts.slice(0, 5) : []));
+const all = normFacts(item.facts);
+if (all.length > f.length) hasMoreParams = true;
+return new Map(all);
+});
+const allKeys = [];
+allMaps.forEach((m) => m.forEach((_, k) => { if (!allKeys.includes(k)) allKeys.push(k); }));
+const shortNames = items.map((it, idx) => String(it.short_name || it.title || `第 ${idx + 1} 款`).slice(0, 14));
 const cols = items.map((item, idx) => {
-const dims = (Array.isArray(item.front_facts) ? item.front_facts : (Array.isArray(item.facts) ? item.facts.slice(0, 5) : [])).filter((d) => d && (d[0] || d.label));
-const allDims = (Array.isArray(item.facts) ? item.facts : []).filter((d) => d && (d[0] || d.label));
-const img = imgTag(item.image || item.thumbnail, 'cmp-img', item.title) || '<i class="cmp-img cmp-img-empty" aria-hidden="true"></i>';
+const dims = normFacts(Array.isArray(item.front_facts) ? item.front_facts : (Array.isArray(item.facts) ? item.facts.slice(0, 5) : []));
+const rawImg = imgTag(item.image || item.thumbnail, 'cmp-img', item.title);
+const img = rawImg ? `<span class="cmp-photo">${rawImg}</span>` : '<i class="cmp-img cmp-img-empty" aria-hidden="true"></i>';
 const price = yuanText(item.price);
 const save = bestLiveSaving(item.samples || item.price_samples, item.price);
 const hasIds = Boolean((item.goods_id || item.goodsId) && (item.sku_id || item.skuId));
 const link = safeHttps(item.url);
 return `<article>
-<header class="cmp-head">${img}<div class="cmp-meta">${price ? `<span class="cmp-price">${esc(price)}</span>` : ''}${save ? `<span class="save"><b>省 ${esc(save.diff)}</b>${esc(save.platform)} ${esc(save.compText)}</span>` : ''}<h4 class="cmp-title" title="${esc(item.title || '')}">${esc(item.title || '商品')}</h4></div></header>
-${dims.length ? `<dl class="cmp-dims">${dims.map((d) => {
-const k = Array.isArray(d) ? d[0] : d.label;
-const v = Array.isArray(d) ? d[1] : d.value;
-return `<div><dt title="${esc(k)}">${esc(k)}</dt><dd>${esc(v || '—')}</dd></div>`;
-}).join('')}</dl>` : ''}
+<header class="cmp-head">${img}<div class="cmp-meta">${price ? `<span class="cmp-price">${esc(price)}</span>` : ''}${save ? `<span class="save"><b>省 ${esc(save.diff)}</b> ${esc(save.platform)} ${esc(save.compText)}</span>` : ''}<h4 class="cmp-title" title="${esc(item.title || '')}">${esc(item.title || '商品')}</h4></div></header>
+${dims.length ? `<dl class="cmp-dims">${dims.map(([k, v]) => `<div><dt title="${esc(k)}">${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>` : ''}
 ${(item.reason || item.caveat) ? `<div class="cmp-notes">${item.reason ? `<p class="cmp-reason">${esc(item.reason)}</p>` : ''}${item.caveat ? `<p class="cmp-caveat"><b>留意：</b>${esc(item.caveat)}</p>` : ''}</div>` : ''}
-${allDims.length > dims.length ? `<details class="cmp-all"><summary>全部参数 (${allDims.length})</summary><dl class="cmp-dims">${allDims.map((d) => {
-const k = Array.isArray(d) ? d[0] : d.label;
-const v = Array.isArray(d) ? d[1] : d.value;
-return `<div><dt title="${esc(k)}">${esc(k)}</dt><dd>${esc(v || '—')}</dd></div>`;
-}).join('')}</dl></details>` : ''}
 <div class="cmp-foot">
 ${hasIds ? `<button type="button" class="btn-dark" data-cmp-detail="${idx}">看详情</button><button type="button" class="btn-light" data-cmp-add="${idx}">加入购物车</button>` : (link ? `<a class="btn-light" href="${esc(link)}" ${EXT}>查看商品</a>` : '')}
 </div>
 </article>`;
 }).join('');
-return `<section class="compare-card" aria-label="商品对比"><div class="cmp-grid">${cols}</div></section>`;
+const allTable = hasMoreParams && allKeys.length ? `<details class="cmp-all"><summary>展开全部参数对比 (${allKeys.length} 项)</summary><div class="cmp-all-box" style="--cols:${items.length}"><div class="cmp-all-head"><span>参数</span>${shortNames.map((n) => `<span>${esc(n)}</span>`).join('')}</div><dl>${allKeys.map((k) => `<div class="cmp-all-row"><dt>${esc(k)}</dt>${allMaps.map((m, i) => `<dd data-name="${esc(shortNames[i])}">${esc(m.get(k) || '—')}</dd>`).join('')}</div>`).join('')}</dl></div></details>` : '';
+return `<section class="compare-card" aria-label="商品对比"><div class="cmp-grid">${cols}</div>${allTable}</section>`;
 }
 function renderCandidates(p) {
 const items = (Array.isArray(p.items) ? p.items : []).slice(0, 6);
@@ -1139,7 +1138,8 @@ ${spreadWarn ? `<p class="warn-spread">${esc(spreadWarn)}</p>` : ''}
 <ul>${items.map((it, i) => {
 const no = it.no || i + 1;
 const url = safeHttps(it.url);
-return `<li>${imgTag(it.image, '', it.title)}<div><b>${esc(it.title)}</b><small>${!one ? `<span>第 ${no} 个</span>` : ''}${it.shop ? `<span>${esc(it.shop)}</span>` : ''}<span>${it.price ? esc(yuanText(it.price)) : '未提供价格'}</span>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(it.open || '打开商品页')} ↗</a>` : ''}</small></div><button type="button" data-study-cand="${i}">分析这个</button></li>`;
+const th = imgTag(it.image, '', it.title);
+return `<li>${th ? `<span class="cand-thumb">${th}</span>` : ''}<div><b>${esc(it.title)}</b><small>${!one ? `<span>第 ${no} 个</span>` : ''}${it.shop ? `<span>${esc(it.shop)}</span>` : ''}<span>${it.price ? esc(yuanText(it.price)) : '未提供价格'}</span>${url ? `<a href="${esc(url)}" ${EXT}>${esc(it.open || '打开商品页')} ↗</a>` : ''}</small></div><button type="button" data-study-cand="${i}">分析这个</button></li>`;
 }).join('')}</ul>
 <p style="font-size:13px;color:var(--soft)">${one ? '不是的话' : '都不是的话'}，可以直接在左侧对话发送商品链接。</p>
 </section>`;
@@ -1151,6 +1151,18 @@ const n = Number(num);
 return validNos.has(n) ? `<button type="button" class="ref" data-cite-no="${n}" aria-label="看来源 ${n}">${n}</button>` : '';
 });
 }
+function splitSayLine(text) {
+const clean = String(text || '').trim().replace(/[。；]\s*((?:\[\d+\])*)$/, '$1');
+const parts = clean.split(/(?<=[，；：])(?![^（“]*[）”])/);
+let head = parts[0] || '';
+for (let i = 1; i < parts.length; i++) {
+const zh = (head.match(/[\u4e00-\u9fff]/g) || []).length;
+if ((zh >= 5 && !/^\D{0,6}\d[^，]*[，；：]$/.test(head)) || head.length + parts[i].length > 40) break;
+head += parts[i];
+}
+const lead = head.replace(/[，；：]+$/, '');
+return [lead, clean.slice(head.length).trim()];
+}
 function renderAnalysis(p) {
 const citations = Array.isArray(p.citations) ? p.citations : [];
 const figures = Array.isArray(p.figures) ? p.figures : [];
@@ -1160,43 +1172,70 @@ const cons = Array.isArray(p.cons) ? p.cons : [];
 const facts = Array.isArray(p.facts) ? p.facts : [];
 const inStock = Boolean(p.in_stock ?? p.here);
 const link = safeHttps(p.url);
-const hasDetailIds = inStock && (p.goods_id || p.goodsId) && (p.sku_id || p.skuId);
-const hasWhole = Boolean(claims.length || pros.length || cons.length || facts.length || p.caveat);
-const wholeOpen = Boolean(state.studyFolds.whole);
-const sourcesOpen = Boolean(state.studyFolds.sources);
-const claimsHtml = (list) => `<ul class="claims">${list.map((c) => {
+const gId = String(p.goods_id || p.goodsId || '');
+const sId = String(p.sku_id || p.skuId || '');
+const hasDetailIds = inStock && Boolean(gId || sId);
+const cartRow = sId ? (SH.cart || []).find((c) => String(c.skuId) === sId) : null;
+const rawTitle = String(p.title || '');
+const platMatch = !inStock ? rawTitle.match(/[（(][^（）()]*(淘宝|天猫|京东|拼多多|抖音|小红书)/) : null;
+const cleanTitle = inStock ? rawTitle : rawTitle.replace(/\s*[（(][^（）()]*(?:淘宝|天猫|京东|拼多多|抖音|小红书|[¥￥]|\d+元)[^（）()]*[）)]\s*$/, '');
+const lead = p.verdict_lead || p.summary || cleanTitle || '';
+let rest = p.verdict_rest || '';
+if (!rest && p.verdict_lead && p.summary && p.summary !== p.verdict_lead) {
+rest = p.summary.startsWith(p.verdict_lead) ? p.summary.slice(p.verdict_lead.length).replace(/^[，；。、\s]+/, '') : p.summary;
+}
+const tabs = [];
+if (pros.length || cons.length || p.caveat) tabs.push(['sides', '优点与不足']);
+if (claims.length) tabs.push(['claims', `宣传核对 ${claims.length}`]);
+if (facts.length || p.version) tabs.push(['facts', '查到的事实']);
+if (citations.length) tabs.push(['sources', `来源 ${citations.length}`]);
+const curTab = tabs.some(([k]) => k === state.studyTab) ? state.studyTab : (tabs[0]?.[0] || 'sides');
+const sayRows = (list, cls) => `<ul class="says ${cls}">${list.map((txt) => {
+const [h, r] = splitSayLine(txt);
+return `<li>${hexMark(cls === 'plus' ? 'yes' : 'no')}${citeHtml(h, citations)}${r ? `<p>${citeHtml(r, citations)}</p>` : ''}</li>`;
+}).join('')}</ul>`;
+let panelHtml = '';
+if (curTab === 'sides') {
+panelHtml = `<div class="sides">
+${pros.length ? `<div><h3>优点</h3>${sayRows(pros, 'plus')}</div>` : ''}
+${(cons.length || p.caveat) ? `<div><h3>购买前留意</h3>${cons.length ? sayRows(cons, 'minus') : ''}${p.caveat ? `<p class="${cons.length ? 'tail' : ''}">${citeHtml(p.caveat, citations)}</p>` : ''}</div>` : ''}
+</div>`;
+} else if (curTab === 'claims') {
+panelHtml = claims.map((c) => {
 const claim = Array.isArray(c) ? c[0] : (c.claim || '');
 const real = Array.isArray(c) ? c[1] : (c.reality || '');
 const stamp = Array.isArray(c) ? '' : (c.stamp || '');
-return `<li><b>${esc(claim)}${stamp ? `<span class="stamp${stamp === '属实' ? ' ok' : ''}">${esc(stamp)}</span>` : ''}</b><span>${citeHtml(real, citations)}</span></li>`;
-}).join('')}</ul>`;
-return `<section class="study" id="sd-study" aria-label="商品分析">
-<header>
-${imgTag(p.image || p.thumbnail, '', p.title)}
-<div>
-<small>${inStock ? '筛电在卖' : '筛电未上架'}</small>
-<h2>${citeHtml(p.verdict_lead || p.summary || p.title || '', citations)}</h2>
-${p.verdict_rest ? `<p style="font-size:14px;color:var(--soft);margin-top:3px">${citeHtml(p.verdict_rest, citations)}</p>` : ''}
-<h3>${esc(p.title || '')}${p.version ? ` · ${esc(p.version)}` : ''}</h3>
-<div class="head-acts">
-${p.price ? `<span class="head-price">${esc(yuanText(p.price))}</span>` : ''}
-${hasDetailIds ? '<button type="button" class="detail-jump" data-analysis-detail="1">看详情</button>' : ''}
-${link ? `<a class="out-link" href="${esc(link)}" ${EXT}>${inStock ? '去商城看' : '打开商品页'} ↗</a>` : ''}
-</div>
-</div>
-</header>
-${figures.length ? `<div><div class="figures">${figures.map(([k, v]) => `<div><b>${esc(v)}</b><span>${esc(k)}</span></div>`).join('')}</div>${p.figures_note ? `<p style="font-size:12px;color:var(--soft);margin-top:5px">${esc(p.figures_note)}</p>` : ''}</div>` : ''}
-${claims.length ? `<div><h4>宣传和实际</h4>${claimsHtml(claims.slice(0, 3))}</div>` : ''}
-${(pros.length || cons.length) ? `<div class="sides">${pros.length ? `<div class="good"><h4>好的地方</h4><ul>${pros.slice(0, 2).map((x) => `<li><span>${citeHtml(x, citations)}</span></li>`).join('')}</ul></div>` : ''}${cons.length ? `<div class="mind"><h4>要留意</h4><ul>${cons.slice(0, 3).map((x) => `<li><span>${citeHtml(x, citations)}</span></li>`).join('')}</ul></div>` : ''}</div>` : ''}
-${p.caveat ? `<p class="before"><b>建议</b><span>${citeHtml(p.caveat, citations)}</span></p>` : ''}
-${(hasWhole || citations.length) ? `<div class="folds">
-${hasWhole ? `<div class="fold-box"><button type="button" class="fold-line" data-study-fold="whole" aria-expanded="${wholeOpen}"><span>完整资料${p.version ? `<small>核对款式：${esc(p.version)}</small>` : ''}</span>${IC.chev}</button>${wholeOpen ? `<div class="whole">${claims.length ? `<div><h4>宣传核对</h4>${claimsHtml(claims)}</div>` : ''}${pros.length ? `<div><h4>优点</h4><ul>${pros.map((x) => `<li>${citeHtml(x, citations)}</li>`).join('')}</ul></div>` : ''}${cons.length ? `<div><h4>留意</h4><ul>${cons.map((x) => `<li>${citeHtml(x, citations)}</li>`).join('')}</ul></div>` : ''}${facts.length ? `<div><h4>查到的事实</h4><ul>${facts.map((x) => `<li>${citeHtml(x, citations)}</li>`).join('')}</ul></div>` : ''}</div>` : ''}</div>` : ''}
-${citations.length ? `<div class="fold-box"><button type="button" class="fold-line" data-study-fold="sources" aria-expanded="${sourcesOpen}"><span>来源 ${citations.length} 条${!inStock ? '<small>含公开渠道资料</small>' : ''}</span>${IC.chev}</button>${sourcesOpen ? `<ol class="sources">${citations.map((c) => {
+const qClaim = /“/.test(claim) ? claim : `“${claim}”`;
+return `<div class="fcard-depuff-item"><h3>${citeHtml(qClaim, citations)}${stamp ? `<span class="stamp${stamp === '属实' ? ' ok' : ''}">${esc(stamp)}</span>` : ''}</h3><p>${citeHtml(real, citations)}</p></div>`;
+}).join('');
+} else if (curTab === 'facts') {
+panelHtml = `<dl class="known">${p.version ? `<div><dt>核对的款式</dt><dd>${esc(p.version)}</dd></div>` : ''}${facts.map((txt) => {
+const m = String(txt || '').match(/^([^：，。；]{2,14}?)(?:（[^）]*）)?：(.+)$/s);
+return m ? `<div><dt>${esc(m[1])}</dt><dd>${citeHtml(m[2], citations)}</dd></div>` : `<div class="plain"><dd>${citeHtml(txt, citations)}</dd></div>`;
+}).join('')}</dl>`;
+} else if (curTab === 'sources') {
+panelHtml = `<ol class="sources">${citations.map((c) => {
 const no = Number(c.index || c.no);
 const u = safeHttps(c.url);
-return `<li data-no="${no}" class="${state.activeCite === no ? 'on' : ''}"><i>${no}</i><div>${u ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(c.title)} ↗</a>` : `<span>${esc(c.title)}</span>`}${c.note || c.kind ? `<small>${esc([c.kind, c.note].filter(Boolean).join(' · '))}</small>` : ''}</div></li>`;
-}).join('')}</ol>` : ''}</div>` : ''}
-</div>` : ''}
+return `<li data-no="${no}" class="${state.activeCite === no ? 'on' : ''}"><i>${no}</i><div>${u ? `<a href="${esc(u)}" ${EXT}>${esc(c.title)} ↗</a>` : `<span>${esc(c.title)}</span>`}${c.note || c.kind ? `<small>${esc([c.kind, c.note].filter(Boolean).join(' · '))}</small>` : ''}</div></li>`;
+}).join('')}</ol>`;
+}
+const photoEl = imgTag(p.image || p.thumbnail, '', cleanTitle);
+const offerHtml = inStock
+? `<div class="offer">${p.price ? `<span class="yen">${esc(yuanText(p.price))}</span>` : ''}<div class="offer-acts">${hasDetailIds ? '<button type="button" class="detail-jump" data-analysis-detail="1">查看商品</button>' : ''}${hasDetailIds ? (cartRow ? `<button type="button" class="out-link" data-chrome="cart">已在购物车 (${cartRow.quantity})</button>` : '<button type="button" class="out-link" data-analysis-add="1">加入购物车</button>') : ''}${link ? `<a class="out-link" href="${esc(link)}" ${EXT}>去商城看 ↗</a>` : ''}</div></div>`
+: ((p.price || link) ? `<div class="offer">${p.price ? `<span class="yen">${esc(yuanText(p.price))}</span>` : ''}<span class="quiet">${esc(p.offer?.shop || platMatch?.[1] || '站外参考价')}</span>${link ? `<div class="offer-acts"><a class="out-link" href="${esc(link)}" ${EXT}>${esc(p.offer?.open || '打开商品页')} ↗</a></div>` : ''}</div>` : '');
+return `<section class="study" id="sd-study" aria-label="选购分析">
+<div class="subject">
+${photoEl ? `<span class="subject-photo">${photoEl}</span>` : '<span></span>'}
+<div>
+<h3 class="name">${esc(cleanTitle)}</h3>
+<h2 class="verdict">${citeHtml(lead, citations)}</h2>
+${rest ? `<p class="rest">${citeHtml(rest, citations)}</p>` : ''}
+${offerHtml}
+</div>
+</div>
+${figures.length ? `<div><div class="figures">${figures.map(([k, v]) => `<div><b>${esc(v)}</b><span>${esc(k)}</span></div>`).join('')}</div>${p.figures_note ? `<p style="font-size:12px;color:var(--soft);margin-top:6px">${esc(p.figures_note)}</p>` : ''}</div>` : ''}
+${tabs.length ? `<div><div class="mc-tabs" role="tablist">${tabs.map(([k, lbl]) => `<button type="button" role="tab" data-study-tab="${k}" aria-selected="${curTab === k}">${esc(lbl)}</button>`).join('')}</div><div class="tab-panel" style="margin-top:10px">${panelHtml}</div></div>` : ''}
 </section>`;
 }
 function renderStandaloneCommerce(p) {
@@ -1204,6 +1243,10 @@ return renderOfflineTradeSnapshot(p);
 }
 function renderStage() {
 if (SH.open) { renderSheet(); return; }
+if (state.inDetail && state.exp.item) {
+stageEl.innerHTML = `<div class="trio expanded" id="sd-trio">${renderExpandedCard(state.exp)}</div>${renderExpandedDeep(state.exp)}`;
+return;
+}
 const snap = activeSnap();
 const view = snap.view;
 const p = snap.payload || {};
@@ -1259,7 +1302,7 @@ const view = snap.view;
 const p = snap.payload || {};
 const list = (view === 'recommendations' || view === 'compare')
 ? (Array.isArray(p.items) ? p.items.slice(0, 3) : [])
-: (view === 'detail' && p ? [p] : []);
+: ((view === 'detail' || (view === 'analysis' && (p.in_stock ?? p.here))) && p ? [p] : []);
 list.forEach((item, idx) => {
 if (!item) return;
 const gId = String(item.goods_id || item.goodsId || '');
@@ -1361,18 +1404,20 @@ else main.push(row);
 maker.sort(([a], [b]) => PARAM_MAKER.indexOf(a) - PARAM_MAKER.indexOf(b));
 return { main, maker: maker.map(([, v]) => v) };
 }
-function openDetail(item, sourceEl) {
-if (!item || state.detail.open) return; // shared deepDetail mutex lock!
+function openDetailPage(item, backLabel) {
+if (!item) return;
+pushCurrentPage();
 const goodsId = String(item.goods_id || item.goodsId || '');
 const skuId = String(item.sku_id || item.skuId || '');
-const srcRect = sourceEl ? sourceEl.getBoundingClientRect() : null;
 const cachedSpu = goodsId ? cacheGet(spuCache, goodsId) : null;
 const cachedSku = skuId ? cacheGet(skuCache, `${skuId}|${goodsId}`) : null;
 const needFetch = Boolean((state.online || state.liveBase) && ((goodsId && !cachedSpu) || (skuId && !cachedSku)));
-state.detail = {
-open: true,
-closing: false,
-sourceEl: sourceEl || null,
+SH.open = false;
+state.inDetail = true;
+state.detailBackLabel = backLabel || '返回';
+state.trioOpen = -1;
+state.exp = {
+idx: -1,
 item: { ...item },
 spu: cachedSpu || item._spu || null,
 sku: cachedSku || item._sku || null,
@@ -1383,94 +1428,23 @@ loading: needFetch,
 error: '',
 serviceFallbackUrl: '',
 };
-renderDetail();
-const box = detailHostEl.querySelector('.sd-detail-shell');
-const scrim = detailHostEl.querySelector('.scrim');
-if (box && !REDUCED() && typeof box.animate === 'function') {
-if (scrim && typeof scrim.animate === 'function') scrim.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 280, easing: 'ease-out' });
-if (srcRect) {
-const end = box.getBoundingClientRect();
-const dx = srcRect.left - end.left;
-const dy = srcRect.top - end.top;
-const sx = Math.max(0.25, srcRect.width / Math.max(1, end.width));
-const sy = Math.max(0.25, srcRect.height / Math.max(1, end.height));
-box.animate(
-[{ transformOrigin: 'top left', transform: `translate(${dx}px,${dy}px) scale(${sx},${sy})`, opacity: 0.72 }, { transformOrigin: 'top left', transform: 'none', opacity: 1 }],
-{ duration: 360, easing: 'cubic-bezier(.3,.9,.25,1)' }
-);
-}
-}
-if (state.detail.spu) {
-const specs = normalizeSpecs(state.detail.spu.skus);
-if (!state.detail.selectedSkuId && specs.length) state.detail.selectedSkuId = specs[0].skuId;
-prefetchSiblings(goodsId, specs, state.detail.selectedSkuId);
+renderChrome();
+renderStage();
+scrollTop();
+if (state.exp.spu) {
+const specs = normalizeSpecs(state.exp.spu.skus);
+if (!state.exp.selectedSkuId && specs.length) state.exp.selectedSkuId = specs[0].skuId;
+prefetchSiblings(goodsId, specs, state.exp.selectedSkuId);
 }
 if (needFetch) {
-if (state.online) loadDetailData(goodsId, skuId);
+if (state.online) loadExpandedData(goodsId, skuId);
 else if (state.liveBase) {
 probeOnline(1200).then((ok) => {
-if (ok && state.detail.open && (!state.detail.spu || !state.detail.sku)) loadDetailData(goodsId, skuId);
-else if (!ok && state.detail.open) { state.detail.loading = false; renderDetail(); }
+if (ok && state.inDetail && (!state.exp.spu || !state.exp.sku)) loadExpandedData(goodsId, skuId);
+else if (!ok && state.inDetail) { state.exp.loading = false; patchExpandedSections(); }
 });
 }
 }
-}
-async function loadDetailData(goodsId, skuId) {
-const mySku = String(skuId || '');
-state.detail.loading = true;
-state.detail.error = '';
-renderDetail();
-try {
-const [spuRes, skuRes] = await Promise.allSettled([
-goodsId ? fetchSpu(goodsId) : Promise.resolve(null),
-skuId ? fetchSku(skuId, goodsId, false) : Promise.resolve(null),
-]);
-if (!state.detail.open || state.detail.selectedSkuId !== mySku) return;
-if (spuRes.status === 'fulfilled' && spuRes.value) {
-state.detail.spu = spuRes.value;
-const specs = normalizeSpecs(spuRes.value.skus);
-if (!state.detail.selectedSkuId && specs.length) state.detail.selectedSkuId = specs[0].skuId;
-prefetchSiblings(goodsId, specs, state.detail.selectedSkuId);
-}
-if (skuRes.status === 'fulfilled' && skuRes.value) state.detail.sku = skuRes.value;
-if (spuRes.status === 'rejected' && skuRes.status === 'rejected') state.detail.error = '详情读取超时，已展示基础信息';
-} finally {
-if (state.detail.open && state.detail.selectedSkuId === mySku) {
-state.detail.loading = false;
-renderDetail();
-}
-}
-}
-function closeDetail() {
-if (!state.detail.open || state.detail.closing) return;
-const box = detailHostEl.querySelector('.sd-detail-shell');
-const scrim = detailHostEl.querySelector('.scrim');
-const finish = () => {
-state.detail.open = false;
-state.detail.closing = false;
-state.detail.sourceEl = null;
-detailHostEl.innerHTML = '';
-};
-if (!box || REDUCED() || typeof box.animate !== 'function') { finish(); return; }
-state.detail.closing = true;
-const srcEl = state.detail.sourceEl;
-const srcRect = srcEl && srcEl.isConnected ? srcEl.getBoundingClientRect() : null;
-const end = box.getBoundingClientRect();
-const anims = [];
-if (scrim && typeof scrim.animate === 'function') anims.push(scrim.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 240, easing: 'ease-in', fill: 'forwards' }).finished);
-if (srcRect && srcRect.width > 10 && srcRect.height > 10) {
-const dx = srcRect.left - end.left;
-const dy = srcRect.top - end.top;
-const sx = Math.max(0.25, srcRect.width / Math.max(1, end.width));
-const sy = Math.max(0.25, srcRect.height / Math.max(1, end.height));
-anims.push(box.animate(
-[{ transformOrigin: 'top left', transform: 'none', opacity: 1 }, { transformOrigin: 'top left', transform: `translate(${dx}px,${dy}px) scale(${sx},${sy})`, opacity: 0.25 }],
-{ duration: 280, easing: 'cubic-bezier(.3,.9,.25,1)', fill: 'forwards' }
-).finished);
-} else {
-anims.push(box.animate([{ transform: 'none', opacity: 1 }, { transform: 'scale(.95)', opacity: 0 }], { duration: 220, easing: 'ease-in', fill: 'forwards' }).finished);
-}
-Promise.allSettled(anims).then(finish);
 }
 function buildDetailParts(ctx) {
 const { item = {}, spu, sku, selectedSkuId, initialSkuId } = ctx;
@@ -1584,50 +1558,6 @@ const mallUrl = safeHttps(sku?.url || item.url);
 const detTitle = spu?.title || item.title || '商品';
 const activeCartRow = (SH.cart || []).find((c) => String(c.skuId) === String(selectedSkuId));
 return { detTitle, currentPrice, currentStock, soldOut, activeSpec, gallery, detailImages, pickerHtml, variantNote, knowHtml, detFactsHtml, cmpRows, paramRows, voicesHtml, tailRows, mallUrl, activeCartRow };
-}
-function renderDetail() {
-if (!state.detail.open) { detailHostEl.innerHTML = ''; return; }
-const { item, loading, error } = state.detail;
-const d = buildDetailParts(state.detail);
-const leftShots = d.gallery.length ? d.gallery.map((u) => imgTag(u, 'det-shot', d.detTitle)).join('') : '<div class="photo-empty" style="min-height:240px">暂无主图</div>';
-const taleTags = d.detailImages.slice(0, 12).map((u) => imgTag(u, 'det-tale', '')).join('');
-detailHostEl.innerHTML = `<div class="sd-overlay" role="dialog" aria-modal="true" aria-label="${esc(d.detTitle)}">
-<div class="scrim" data-det="close"></div>
-<div class="sd-detail-shell full">
-<button type="button" class="grow" data-det="close" aria-label="收起详情" aria-expanded="true">${IC.grow}</button>
-<div class="sd-detail-left">
-${leftShots}
-${taleTags}
-</div>
-<div class="sd-detail-right">
-<div class="sd-detail-scroll">
-<h2>${esc(d.detTitle)}</h2>
-<p class="price">${esc(d.currentPrice)}${Number.isFinite(d.currentStock) && d.currentStock > 0 && d.currentStock <= 10 ? `<small class="gone">仅剩 ${d.currentStock} 件</small>` : ''}</p>
-${d.pickerHtml}
-${d.variantNote ? `<p class="variant-note">${esc(d.variantNote)}</p>` : ''}
-${d.knowHtml}
-${d.detFactsHtml ? `<ul class="facts">${d.detFactsHtml}</ul>` : ''}
-${loading ? `<div class="fetching">${sieveSvg('spin')}<span>正在读取完整规格与评价…</span></div>` : ''}
-${error ? `<p class="variant-note">${esc(error)}</p>` : ''}
-<div class="more">
-${(d.cmpRows.length || d.paramRows) ? `<h4>参数</h4><dl>${d.cmpRows.length ? `<div><dt>比价</dt><dd>${d.cmpRows.join('<br>')}</dd></div>` : ''}${d.paramRows}</dl>` : ''}
-${d.voicesHtml}
-${d.tailRows ? `<dl class="tail">${d.tailRows}</dl>` : ''}
-</div>
-${taleTags ? `<div class="sd-detail-tales-mob">${taleTags}</div>` : ''}
-${state.detail.serviceFallbackUrl ? `<p class="service-fallback" style="margin-top:10px"><a href="${esc(state.detail.serviceFallbackUrl)}" ${EXT}>点此直接打开商家客服</a></p>` : ''}
-</div>
-<div class="sd-detail-foot">
-<div class="sum"><b>${esc(d.currentPrice)}</b><small>${esc(d.activeSpec?.specText || item.spec || '')}</small></div>
-${d.activeCartRow ? `<span class="count"><button type="button" data-det-qty="-1" aria-label="少一件"${SH.busy ? ' disabled' : ''}>${d.activeCartRow.quantity > 1 ? IC.minus : IC.bin}</button><span>${d.activeCartRow.quantity}</span><button type="button" data-det-qty="1" aria-label="多一件"${SH.busy || d.activeCartRow.quantity >= 99 ? ' disabled' : ''}>${IC.plus}</button></span>`
-: `<button type="button" class="det-buy" data-det="add"${d.soldOut ? ' disabled' : ''}>${d.soldOut ? '暂时没货' : '加入购物车'}</button>`}
-<button type="button" class="det-ask" data-det="ask">问问它</button>
-<button type="button" class="det-sub" data-det="ask-seller">问商家</button>
-${d.mallUrl ? `<a class="det-sub" href="${esc(d.mallUrl)}" ${EXT}>去商城看 ↗</a>` : ''}
-</div>
-</div>
-</div>
-</div>`;
 }
 function normalizeCartResponse(data) {
 const rawItems = Array.isArray(data?.items) ? data.items : (Array.isArray(data?.cart?.items) ? data.cart.items : []);
@@ -2145,11 +2075,12 @@ SH.busy = '';
 renderSheet();
 }
 }
-async function loadOrders(group = 'all', page = 1) {
+async function loadOrders(group = 'all', page = 1, displayBucket = group) {
+const firstLoad = !SH.orders;
 SH.busy = 'orders';
-SH.orderBucket = group;
+SH.orderBucket = displayBucket;
 SH.notice = '';
-renderSheet();
+if (firstLoad || page === 1) renderSheet();
 try {
 const [ordRes, saleRes] = await Promise.allSettled([
 api('order_list', { status: group, page }),
@@ -2202,13 +2133,14 @@ renderSheet();
 renderSheet();
 }
 async function loadMine() {
+const firstLoad = !SH.homes;
 SH.busy = 'mine';
 SH.notice = '';
-renderSheet();
+if (firstLoad) renderSheet();
 try {
 const addrRes = await api('address_list', {});
 SH.homes = addrRes?.items || addrRes?.homes || addrRes?.addresses || [];
-renderSheet();
+if (SH.tab === 'address') renderSheet();
 const buckets = ['unpaid', 'paid', 'delivered'];
 const res = await Promise.allSettled([
 ...buckets.map((b) => api('order_list', { status: b, page: 1 })),
@@ -2241,7 +2173,7 @@ if (targetObj) targetObj.serviceFallbackUrl = '';
 const direct = safeHttps(knownUrl);
 if (direct) {
 const w = window.open(direct, '_blank', 'noopener,noreferrer');
-if (!w && targetObj) { targetObj.serviceFallbackUrl = direct; renderSheet(); renderDetail(); patchExpandedSections(); }
+if (!w && targetObj) { targetObj.serviceFallbackUrl = direct; renderSheet(); patchExpandedSections(); }
 return;
 }
 if (!state.liveBase) {
@@ -2282,12 +2214,12 @@ if (win && !win.closed) {
 try { win.location.replace(target); }
 catch {
 if (targetObj) targetObj.serviceFallbackUrl = target;
-renderSheet(); renderDetail(); patchExpandedSections();
+renderSheet(); patchExpandedSections();
 }
 if (isA2aAuth) showToast('在打开的页面里允许一次，再点问商家', { ms: 6000 });
 } else {
 if (targetObj) targetObj.serviceFallbackUrl = target;
-renderSheet(); renderDetail(); patchExpandedSections();
+renderSheet(); patchExpandedSections();
 showToast(isA2aAuth ? '在打开的页面里允许一次，再点问商家' : '浏览器拦截了弹窗，请点击下方链接打开客服', { ms: 6000 });
 }
 }).catch(() => {
@@ -2305,6 +2237,9 @@ activeOrderSn: SH.activeOrderSn,
 returning: SH.returning,
 };
 }
+if (state.inDetail && state.exp.item) {
+return { kind: 'detail', item: state.exp.item, backLabel: state.detailBackLabel };
+}
 return { kind: 'stage', view: state.view, payload: state.payload };
 }
 function pushCurrentPage() {
@@ -2313,6 +2248,7 @@ const top = state.pageStack[state.pageStack.length - 1];
 if (top && JSON.stringify(top) === JSON.stringify(snap)) return;
 state.pageStack.push(snap);
 if (state.pageStack.length > 16) state.pageStack = state.pageStack.slice(-16);
+scrollTop();
 }
 function popPage() {
 if (!state.pageStack.length) {
@@ -2322,17 +2258,30 @@ return;
 stopAuthPoll();
 stopPayPoll();
 const prev = state.pageStack.pop();
+if (prev.kind === 'detail' && prev.item) {
+SH.open = false;
+state.inDetail = true;
+state.detailBackLabel = prev.backLabel || '返回';
+renderChrome();
+renderStage();
+scrollTop();
+return;
+}
 if (prev.kind === 'stage' || prev.kind === 'candidates') {
 SH.open = false;
 SH.notice = '';
+state.inDetail = false;
+state.detailBackLabel = '';
 if (prev.kind === 'candidates') {
 state.view = 'candidates';
 state.payload = prev.payload;
 }
 renderChrome();
 renderStage();
+scrollTop();
 return;
 }
+state.inDetail = false;
 SH.open = true;
 SH.tab = prev.tab || 'cart';
 SH.stage = prev.stage || 'cart';
@@ -2341,6 +2290,7 @@ SH.returning = Boolean(prev.returning);
 SH.notice = '';
 renderChrome();
 renderSheet();
+scrollTop();
 }
 async function enterTradeTarget(tab, stage, orderSn) {
 SH.open = true;
@@ -2473,7 +2423,7 @@ return `<div class="mc-page"><div class="mc-tile">
 <p style="font-size:14px;color:var(--soft);margin-bottom:12px">${esc(p.summary || '本地服务暂未连接，以下为最近一次快照。点击上方「重连」即可实时操作。')}</p>
 ${items.length ? boughtListHtml(items, { check: true }) : ''}
 <div class="mc-foot">
-${isCart ? '<button type="button" class="mc-main" data-chrome="cart">在购物车里管理</button>' : ''}
+${isCart ? '<button type="button" class="mc-main" data-chrome="offline-retry">在购物车里管理</button>' : '<button type="button" class="mc-main" data-chrome="offline-retry">重新连接并查看</button>'}
 ${link ? `<a class="mc-minor" href="${esc(link)}" ${EXT}>在筛电打开 ↗</a>` : ''}
 </div>
 </div></div>`;
@@ -2771,7 +2721,9 @@ ${[['unpaid', '待付款'], ['paid', '待发货'], ['delivered', '在路上'], [
 </div>
 <div class="leave"><span>已登录筛电账号${state.memberTail ? `（尾号 ${esc(state.memberTail)}）` : ''}</span><button type="button" class="${outArmed ? 'armed' : ''}" data-sh="logout">${outArmed ? '再点一次，退出' : '退出登录'}</button></div>`;
 }
+const sy = window.scrollY;
 stageEl.innerHTML = `<div class="mc-page">${sh.notice ? `<p class="mc-notice" role="status">${esc(sh.notice)}</p>` : ''}${bodyHtml}${footHtml}</div>`;
+if (sy > 0 && Math.abs(window.scrollY - sy) > 2) { try { window.scrollTo({ top: sy, behavior: 'instant' }); } catch {} }
 }
 document.addEventListener('click', async (ev) => {
 const t = ev.target;
@@ -2786,12 +2738,23 @@ if (chromeBtn) {
 const act = ga(chromeBtn, 'data-chrome');
 if (act === 'toggle-hist') { state.historyOpen = !state.historyOpen; renderChrome(); return; }
 state.historyOpen = false;
-if (act === 'latest') { state.historyIdx = -1; state.trioOpen = -1; state.exp.idx = -1; renderChrome(); renderStage(); prefetchRecommendations(); return; }
+if (act === 'latest') { state.historyIdx = -1; state.trioOpen = -1; state.inDetail = false; state.exp.idx = -1; renderChrome(); renderStage(); prefetchRecommendations(); return; }
 if (act === 'dismiss-a2a') { state.a2aDismissed = true; renderChrome(); return; }
 if (act === 'reconnect') { connectLive(); return; }
-if (act === 'login') { openSheet('cart', 'auth'); return; }
-if (act === 'cart') { openSheet('cart', 'cart'); return; }
-if (act === 'bought') { openSheet('bought', 'cart'); return; }
+if (act === 'offline-retry') {
+connectLive();
+const ok = await probeOnline(1500);
+if (ok) {
+if (state.rootTradeKind) { state.rootHydrated = true; await hydrateRootTrade(); }
+else await openSheet('cart', 'cart');
+} else {
+offlineFallback(state.rootTradeKind === 'orders' ? '查看我的筛电订单' : '查看我的筛电购物车');
+}
+return;
+}
+if (act === 'login') { if (SH.open && SH.stage === 'auth') return; openSheet('cart', 'auth'); return; }
+if (act === 'cart') { if (SH.open && SH.tab === 'cart' && SH.stage === 'cart') return; openSheet('cart', 'cart'); return; }
+if (act === 'bought') { if (SH.open && ['bought', 'address', 'me'].includes(SH.tab) && !SH.activeOrderSn && SH.stage === 'cart') return; openSheet('bought', 'cart'); return; }
 return;
 }
 const histBtn = t.closest('[data-hist]');
@@ -2799,8 +2762,9 @@ if (histBtn) {
 state.historyIdx = Number(ga(histBtn, 'data-hist'));
 state.historyOpen = false;
 state.trioOpen = -1;
+state.inDetail = false;
 state.exp.idx = -1;
-state.studyFolds = { whole: false, sources: false };
+state.studyTab = 'sides';
 renderChrome();
 renderStage();
 prefetchRecommendations();
@@ -2887,7 +2851,7 @@ return;
 const cmpDet = t.closest('[data-cmp-detail]');
 if (cmpDet) {
 const item = (activeSnap().payload?.items || [])[Number(ga(cmpDet, 'data-cmp-detail'))];
-if (item) openDetail(item, cmpDet);
+if (item) openDetailPage(item, '返回对比');
 return;
 }
 const cmpAdd = t.closest('[data-cmp-add]');
@@ -2901,39 +2865,20 @@ if (studyCand) {
 const idx = Number(ga(studyCand, 'data-study-cand'));
 const item = (activeSnap().payload?.items || [])[idx];
 if (!item) return;
-if (!state.online && !(await probeOnline(1200))) return offlineFallback(`就看第 ${item.no || idx + 1} 个：${item.title}`);
-studyCand.disabled = true;
-studyCand.textContent = '分析中…';
-showToast('正在深度查资料与口碑，约需 1 分钟，完成后自动更新卡片', { ms: 6000 });
-api('study_candidate', { no: item.no || idx + 1, title: item.title, url: item.url || '', shop: item.shop || '', price: item.price || '', code: item.code || '' }, { timeout: 90000 })
-.then((res) => {
-const nextSt = res?.state;
-if (nextSt && typeof nextSt === 'object') {
-state.pageStack.push({ kind: 'candidates', payload: state.payload });
-state.view = String(nextSt.view || 'analysis');
-state.payload = nextSt.payload || nextSt;
-state.studyFolds = { whole: false, sources: false };
-state.activeCite = 0;
-renderChrome();
-renderStage();
-} else {
-studyCand.disabled = false;
-studyCand.textContent = '分析这个';
-if (res?.a2a_auth_url) {
-state.a2aAuthUrl = safeHttps(res.a2a_auth_url);
-state.a2aDismissed = false;
-renderChrome();
-}
-}
-})
-.catch(() => { studyCand.disabled = false; studyCand.textContent = '分析这个'; showToast('分析请求失败，请重试或直接发链接'); });
+const cmd = `就看第 ${item.no || idx + 1} 个：${item.title}`;
+await copyText(cmd);
+showToast(`已复制「${cmd}」，粘贴到左侧对话框发送即可开始深度分析`, { ms: 5000 });
+studyCand.classList.add('copied');
+studyCand.textContent = '已复制，去左侧发送';
+clearTimeout(studyCand._t);
+studyCand._t = setTimeout(() => { studyCand.classList.remove('copied'); studyCand.textContent = '分析这个'; }, 2500);
 return;
 }
-const foldBtn = t.closest('[data-study-fold]');
-if (foldBtn) {
-const name = ga(foldBtn, 'data-study-fold');
-if (name === 'whole' || name === 'sources') {
-state.studyFolds[name] = !state.studyFolds[name];
+const studyTabBtn = t.closest('[data-study-tab]');
+if (studyTabBtn) {
+const next = ga(studyTabBtn, 'data-study-tab');
+if (next && next !== state.studyTab) {
+state.studyTab = next;
 state.activeCite = 0;
 renderStage();
 }
@@ -2942,7 +2887,7 @@ return;
 const citeBtn = t.closest('[data-cite-no]');
 if (citeBtn) {
 const no = Number(ga(citeBtn, 'data-cite-no'));
-state.studyFolds.sources = true; // opens sources WITHOUT closing whole!
+state.studyTab = 'sources';
 state.activeCite = no;
 renderStage();
 const target = stageEl.querySelector(`[data-no="${no}"]`);
@@ -2951,62 +2896,27 @@ return;
 }
 const anaDet = t.closest('[data-analysis-detail]');
 if (anaDet) {
-openDetail(activeSnap().payload, anaDet);
+openDetailPage(activeSnap().payload, '返回分析');
 return;
 }
-const detSku = t.closest('[data-det-sku]');
-if (detSku && !detSku.disabled) {
-const nextSku = ga(detSku, 'data-det-sku');
-if (nextSku && nextSku !== state.detail.selectedSkuId) {
-state.detail.selectedSkuId = nextSku;
-state.detail.galleryIdx = 0;
-const gId = state.detail.item?.goods_id || state.detail.item?.goodsId || '';
-loadDetailData(gId, nextSku);
-}
+const anaAdd = t.closest('[data-analysis-add]');
+if (anaAdd) {
+const p = activeSnap().payload || {};
+addToCart(p.sku_id || p.skuId, p.goods_id || p.goodsId, p.title, p.price);
 return;
-}
-const detImg = t.closest('[data-det-img]');
-if (detImg) { state.detail.galleryIdx = Number(ga(detImg, 'data-det-img')); renderDetail(); return; }
-const detQty = t.closest('[data-det-qty]');
-if (detQty) {
-const skuId = state.detail.selectedSkuId;
-const cur = (SH.cart || []).find((c) => c.skuId === String(skuId));
-if (cur) mutateCart(skuId, { quantity: cur.quantity + Number(ga(detQty, 'data-det-qty')) });
-return;
-}
-const detBtn = t.closest('[data-det]');
-if (detBtn) {
-const act = ga(detBtn, 'data-det');
-if (act === 'close') { closeDetail(); return; }
-if (act === 'add') {
-const { item, spu, sku, selectedSkuId } = state.detail;
-const specs = normalizeSpecs(spu?.skus || []);
-const activeSpec = specs.find((s) => s.skuId === String(selectedSkuId));
-addToCart(selectedSkuId || item.sku_id, item.goods_id || item.goodsId, item.title, activeSpec?.price || sku?.price || item.price);
-return;
-}
-if (act === 'ask') {
-const name = state.detail.spu?.title || state.detail.item?.title || state.detail.item?.name || '这款商品';
-await copyText(name);
-showToast(`已复制「${name}」，可粘贴到左侧对话继续提问`);
-return;
-}
-if (act === 'ask-seller') {
-const { item, sku, selectedSkuId } = state.detail;
-openCustomerService({ scene: 'product', goods_id: String(item.goods_id || item.goodsId || ''), sku_id: String(selectedSkuId || ''), title: item.title || '' }, sku?.customer_service_url || sku?.service_url || item.service_url, state.detail);
-return;
-}
 }
 const tabBtn = t.closest('[data-sh-tab]');
 if (tabBtn) {
 const tab = ga(tabBtn, 'data-sh-tab');
+if (tab === SH.tab && SH.stage === 'cart' && !SH.activeOrderSn) return;
 SH.tab = tab;
 SH.stage = 'cart';
 SH.activeOrderSn = '';
 SH.returning = false;
 SH.notice = '';
+renderSheet();
 if (tab === 'cart') loadCart();
-else if (tab === 'bought') loadOrders(SH.orderBucket || 'all', 1);
+else if (tab === 'bought') loadOrders(SH.orderBucket === 'completed' || SH.orderBucket === 'after_sale' ? 'all' : (SH.orderBucket || 'all'), 1, SH.orderBucket || 'all');
 else if (tab === 'address' || tab === 'me') loadMine();
 return;
 }
@@ -3054,8 +2964,8 @@ return;
 const bucketBtn = t.closest('[data-bucket]');
 if (bucketBtn) {
 const bk = ga(bucketBtn, 'data-bucket');
-if (bk === 'completed' || bk === 'after_sale') { SH.orderBucket = bk; loadOrders('all', 1).then(() => { SH.orderBucket = bk; renderSheet(); }); }
-else loadOrders(bk, 1);
+if (bk === 'completed' || bk === 'after_sale') loadOrders('all', 1, bk);
+else loadOrders(bk, 1, bk);
 return;
 }
 const mineBucket = t.closest('[data-mine-bucket]');
@@ -3063,8 +2973,8 @@ if (mineBucket) {
 const b = ga(mineBucket, 'data-mine-bucket');
 SH.tab = 'bought';
 SH.activeOrderSn = '';
-if (b === 'back') { SH.orderBucket = 'after_sale'; loadOrders('all', 1).then(() => { SH.orderBucket = 'after_sale'; renderSheet(); }); }
-else loadOrders(b, 1);
+if (b === 'back') loadOrders('all', 1, 'after_sale');
+else loadOrders(b, 1, b);
 return;
 }
 const openOrd = t.closest('[data-open-order]');
@@ -3277,8 +3187,7 @@ else if (t.id === 'sd-ret-words') SH.returnState.words = t.value;
 });
 document.addEventListener('keydown', (ev) => {
 if (ev.key === 'Escape') {
-if (state.detail.open) closeDetail();
-else if (state.pageStack.length) popPage();
+if (state.pageStack.length) popPage();
 else if (state.trioOpen >= 0) closeTrioItem();
 else if (state.historyOpen) { state.historyOpen = false; renderChrome(); }
 }

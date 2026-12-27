@@ -204,17 +204,21 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
     def test_pitfall_3_compare_grid_layout_rules(self):
         self.assertIn('.cmp-img', self.css)
         self.assertIn('width:64px;height:64px', self.css)
-        self.assertIn('grid-template-columns:5.4em minmax(0,1fr)', self.css)
-        self.assertIn('white-space:nowrap;overflow:hidden;text-overflow:ellipsis', self.css)
+        self.assertIn('align-items:start', self.css)
+        self.assertIn('grid-template-columns:6.8em minmax(0,1fr)', self.css)
+        self.assertIn('.cmp-meta .save b{margin-right:6px', self.css)
         self.assertIn('text-align:left', self.css)
         self.assertIn('overflow-wrap:anywhere', self.css)
         self.assertRegex(self.css, r'@container\s*\(max-width:520px\)\{[^}]*\.cmp-grid\{grid-template-columns:1fr\}')
 
-    def test_pitfall_4_analysis_independent_folds_and_citation_jump(self):
-        self.assertIn('studyFolds: { whole: false, sources: false }', self.app)
+    def test_pitfall_4_analysis_4tab_prototype_and_citation_jump(self):
+        self.assertIn("studyTab: 'sides'", self.app)
         self.assertNotIn('<details name=', self.app)
-        self.assertIn('state.studyFolds.sources = true', self.app)
+        self.assertIn("state.studyTab = 'sources'", self.app)
         self.assertIn('[data-no="${no}"]', self.app)
+        self.assertIn('class="subject"', self.app)
+        self.assertIn('优点与不足', self.app)
+        self.assertIn('查到的事实', self.app)
 
     def test_pitfall_5_375px_zero_horizontal_scroll_guards(self):
         self.assertIn('overflow-x:clip', self.css)
@@ -275,8 +279,16 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
             "act === 'open-cart'",
         ):
             self.assertIn(token, self.app)
-        # Finding #9: .exp-foot / .sd-detail-foot must flex-wrap on 375px
-        self.assertIn('.exp-foot,.sd-detail-foot{flex:none;display:flex;flex-wrap:wrap', self.css)
+        # Finding #9: .exp-acts must flex-wrap on 375px; zero dead modal overlay
+        self.assertIn('.exp-acts{display:flex;flex-wrap:wrap', self.css)
+        self.assertNotIn('.sd-overlay{', self.css)
+        self.assertNotIn('.sd-detail-shell{', self.css)
+        self.assertNotIn('sd-detail-host', self.app)
+        # Issue #4: .mc-tabs zero vertical scrollbar & .mc-page zero bounce animation
+        self.assertIn('.mc-page{display:grid;gap:14px}', self.css)
+        self.assertIn('overflow-x:auto;overflow-y:hidden;scrollbar-width:none', self.css)
+        self.assertIn('.mc-tabs::-webkit-scrollbar{display:none}', self.css)
+        self.assertIn('.mc-tabs button[aria-selected=true]::after{content:"";position:absolute;left:12px;right:12px;bottom:0;', self.css)
         # Finding #2: brand_id match must not bypass when spuBrandId is present, and approved_brand dict extracts brand_name
         self.assertNotIn('!spuBrandId || !a.brand_id', self.app)
         self.assertIn("typeof rawApproved === 'object' ? (rawApproved.brand_name || rawApproved.name || '')", self.app)
@@ -328,18 +340,19 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
         self.assertTrue(items[3]['sold'])
         self.assertIn('function formatAvailability(', self.app)
 
-        # 4. In-place WAAPI FLIP animations + incremental patch + reverse detail close
+        # 4. In-place WAAPI FLIP animations + incremental patch + unified in-place detail page
         for token in (
             'function animateFlipRect(',
             'function openTrioItem(',
             'function closeTrioItem(',
+            'function openDetailPage(',
             'function patchTrioCardMeta(',
             'function patchExpandedSections(',
-            'state.detail.closing = true',
+            'function renderExpandedDeep(',
         ):
             self.assertIn(token, self.app)
 
-        # 5. Expanded detail richness + fold-text + standalone cart CTA + crisp QR + tri-state other_spec
+        # 5. Expanded detail richness + fold-text + standalone cart CTA + crisp QR + tri-state other_spec + Branch B 6-item polish
         for token in (
             'function normalizeDetailParams(',
             '去药监局核对',
@@ -349,8 +362,7 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
             '<dl class="tail">',
             'det-shot',
             'det-tale',
-            'sd-detail-tales-mob',
-            'data-det="ask"',
+            '展开商品详情图',
             'data-exp="ask"',
             '在购物车里管理',
             "dimNames.length > 1 ? `<em>",
@@ -359,18 +371,24 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
             "typeof v.other_spec === 'boolean' ? v.other_spec : Boolean(spec && curSpecStr && !/^默认(?:规格)?$/.test(curSpecStr)",
             'shape-rendering="crispEdges" stroke="none" stroke-width="0"',
             "const detTitle = spu?.title || item.title || '商品';",
-            # Branch B multi-card invariants: cardMode, pageStack, standalone trade boot, SSE isolation, local study_candidate state
+            # Branch B multi-card + real-WorkBuddy polish invariants
             "cardMode: String(boot.cardMode || boot.card_mode || 'multi')",
             'pageStack: []',
             'function hydrateRootTrade(',
             'function bootRootTradeView(',
             'if (isMulti()) return;',
-            'const nextSt = res?.state;',
             "document.addEventListener('visibilitychange'",
+            '展开全部参数对比',
+            '返回对比',
+            '返回分析',
+            '已复制，去左侧发送',
+            'aria-current="page"',
         ):
             self.assertIn(token, self.app)
         self.assertNotIn('class="sd-basket"', self.app)
         self.assertNotIn('class="sd-veil"', self.app)
+        self.assertNotIn('class="sd-overlay"', self.app)
+        self.assertNotIn("api('study_candidate'", self.app)
         # Branch B card_kit.py multi-card contract
         st_multi = card_kit.build_single_card_state('recommendations', {'items': []})
         self.assertEqual(st_multi['cardMode'], 'multi')
@@ -379,9 +397,8 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
         sc = card_kit.standalone_commerce_state('logistics', title='物流', raw_data={'order_sn': 'O123'})
         self.assertEqual(sc['raw_data']['order_sn'], 'O123')
         for css_tok in (
-            'grid-template-columns:minmax(0,50%) minmax(0,50%)',
+            '.exp-deep{margin-top:14px',
             '.fold-text .cut',
-            '.grow[aria-expanded=true] path{transform:rotate(180deg)}',
             '.sd-conn-pill',
             '.qr-box .qr-svg,.qr-box .qr-svg *{stroke:none;stroke-width:0}',
         ):
