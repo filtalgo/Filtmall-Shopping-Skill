@@ -35,13 +35,13 @@ to{opacity:1;transform:none}}
 .sd-shell{width:min(100%,1080px);margin:0 auto;padding:10px 12px 28px}
 .sd-face{position:relative;padding:0 20px 20px;border-radius:24px;background:var(--card);container-type:inline-size}
 .sd-top{display:flex;align-items:center;gap:8px 10px;min-height:58px;padding:10px 0 8px}
-.sd-brand{display:flex;align-items:center;gap:8px;flex:1 1 0;min-width:0;overflow:hidden}
+.sd-brand{display:flex;align-items:center;gap:8px;flex:1 1 0;min-width:0}
 .sd-brand h1{flex:none;font-size:18.5px;font-weight:600;line-height:26px;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
 .sd-about{display:flex;align-items:center;overflow:hidden;font-size:13.5px;color:var(--soft);flex:1 1 0;min-width:0}
 .sd-about span{white-space:nowrap}
 .sd-about span+span{margin-left:9px;padding-left:9px;box-shadow:inset 1px 0 var(--edge)}
-.sd-back-btn{display:inline-grid;place-items:center;flex:none;width:36px;height:36px;margin:0 -4px 0 -8px;border-radius:50%;transition:background-color .16s}
-.sd-back-btn.labeled{display:inline-flex;align-items:center;gap:4px;width:auto;padding:0 11px 0 7px;margin:0 2px 0 -6px;border-radius:999px;font-size:13.5px;font-weight:500;color:var(--soft)}
+.sd-back-btn{display:inline-grid;place-items:center;flex:none;width:36px;height:36px;margin:0 -2px 0 0;border-radius:50%;transition:background-color .16s}
+.sd-back-btn.labeled{display:inline-flex;align-items:center;gap:4px;width:auto;padding:0 11px 0 7px;margin:0 2px 0 0;border-radius:999px;font-size:13.5px;font-weight:500;color:var(--soft)}
 .sd-back-btn.labeled:hover{color:var(--ink)}
 .sd-back-btn:hover{background:color-mix(in srgb,var(--ink) 7%,transparent)}
 .sd-back-btn svg{width:20px;height:20px;transition:transform .2s}
