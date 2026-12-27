@@ -1912,7 +1912,7 @@ let bought = Array.isArray(voices.bought) ? voices.bought : [];
 let triedRaw = Array.isArray(voices.tried) ? voices.tried : [];
 if (!bought.length && !triedRaw.length && Array.isArray(voices.rows) && voices.rows.length) {
 bought = voices.rows.filter((r) => r && /已购|买家/.test(String(r.kind || ''))).map((r) => ({ words: r.text || r.words || '', spec: r.spec || '', day: r.date || r.day || '' }));
-triedRaw = voices.rows.filter((r) => r && !/已购|买家/.test(String(r.kind || ''))).map((r) => ({ words: r.text || r.words || '', spec: r.spec || '', day: r.date || r.day || '', uneasy: r.uneasy, other_spec: Boolean(r.other_spec ?? r.other) }));
+triedRaw = voices.rows.filter((r) => r && !/已购|买家/.test(String(r.kind || ''))).map((r) => ({ words: r.text || r.words || '', spec: r.spec || '', day: r.date || r.day || '', uneasy: r.uneasy, other_spec: typeof r.other_spec === 'boolean' ? r.other_spec : (typeof r.other === 'boolean' ? r.other : null) }));
 }
 const boughtTotal = Number(voices.bought_total ?? voices.boughtTotal ?? bought.length);
 const liked = Number(voices.liked ?? NaN);
@@ -1932,7 +1932,7 @@ voicesHtml += `<section class="voices"><h4>试用反馈<small>筛电邀请试用
 const text = v.words || v.content || '';
 const spec = v.spec || v.sku_spec || '';
 const uneasy = isVoiceUneasy(v);
-const cross = Boolean(v.other_spec || (spec && curSpecStr && !curSpecStr.includes(spec) && !spec.includes(curSpecStr)));
+const cross = typeof v.other_spec === 'boolean' ? v.other_spec : Boolean(spec && curSpecStr && !/^默认(?:规格)?$/.test(curSpecStr) && !curSpecStr.includes(spec) && !spec.includes(curSpecStr));
 const meta = [spec, v.day || v.published_at, v.benefit_disclosure].filter(Boolean).join(' · ');
 return `<blockquote>${uneasy ? '<span class="uneasy-tag">需留意体验</span>' : ''}${cross ? '<span class="cross-tag">其他规格反馈</span>' : ''}${foldText(text)}${meta ? `<small>${esc(meta)}</small>` : ''}</blockquote>`;
 }).join('')}</section>`;

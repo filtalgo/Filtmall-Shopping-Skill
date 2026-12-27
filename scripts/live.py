@@ -531,6 +531,27 @@ def _origin_allowed(origin: str | None) -> bool:
     return bool(_LOOPBACK_ORIGIN_RE.fullmatch(origin))
 
 
+def _effective_cors_origin(origin: str | None, referer: str | None) -> str:
+    """Return safe Access-Control-Allow-Origin for an already-authorized request (never '*').
+
+    WorkBuddy Electron onBeforeSendHeaders strips `Origin` on `http://127.0.0.1*`, leaving
+    `origin is None` even though its `about:srcdoc` iframe enforces CORS. Fall back to a
+    validated loopback `Referer` origin, or `'null'` (opaque srcdoc / file:// origin).
+    """
+    if origin is not None:
+        return origin
+    if referer:
+        try:
+            rp = urlsplit(referer.strip())
+            if rp.scheme == 'http' and rp.netloc and not rp.username and not rp.password:
+                candidate = 'http://%s' % rp.netloc
+                if _LOOPBACK_ORIGIN_RE.fullmatch(candidate):
+                    return candidate
+        except ValueError:
+            pass
+    return 'null'
+
+
 def _create_handler(desk: Desk, conf: dict[str, Any], actual_port: int, stop_event: threading.Event):
     expected_host = '127.0.0.1:%d' % actual_port
     secret_key = str(conf['key'])
@@ -541,9 +562,9 @@ def _create_handler(desk: Desk, conf: dict[str, Any], actual_port: int, stop_eve
         def log_message(self, *args: Any) -> None:
             pass
 
-        def _write_cors(self, origin: str | None) -> None:
-            if origin is not None:
-                self.send_header('Access-Control-Allow-Origin', origin)
+        def _write_cors(self, cors_origin: str | None) -> None:
+            if cors_origin:
+                self.send_header('Access-Control-Allow-Origin', cors_origin)
                 self.send_header('Vary', 'Origin')
 
         def _send_json(self, status: int, value: dict[str, Any], origin: str | None) -> None:
@@ -552,6 +573,8 @@ def _create_handler(desk: Desk, conf: dict[str, Any], actual_port: int, stop_eve
             self._write_cors(origin)
             self.send_header('Content-Type', 'application/json; charset=utf-8')
             self.send_header('Cache-Control', 'no-store')
+            if self.close_connection:
+                self.send_header('Connection', 'close')
             self.send_header('Content-Length', str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -563,12 +586,14 @@ def _create_handler(desk: Desk, conf: dict[str, Any], actual_port: int, stop_eve
                 self._write_cors(origin)
             self.send_header('Content-Type', 'application/json; charset=utf-8')
             self.send_header('Cache-Control', 'no-store')
+            if self.close_connection:
+                self.send_header('Connection', 'close')
             self.send_header('Content-Length', str(len(body)))
             self.end_headers()
             if self.command != 'HEAD':
                 self.wfile.write(body)
 
-        def _authorize(self) -> tuple[list[str], dict[str, list[str]], str | None] | None:
+        def _authorize(self) -> tuple[list[str], dict[str, list[str]], str] | None:
             parsed = urlsplit(self.path)
             parts = [p for p in parsed.path.split('/') if p]
             host_hdr = self.headers.get('Host')
@@ -582,7 +607,8 @@ def _create_handler(desk: Desk, conf: dict[str, Any], actual_port: int, stop_eve
                 # Reject strictly BEFORE writing any CORS header.
                 self._send_status(403, 'Forbidden', include_cors=False)
                 return None
-            return parts, parse_qs(parsed.query), origin
+            cors_origin = _effective_cors_origin(origin, self.headers.get('Referer'))
+            return parts, parse_qs(parsed.query), cors_origin
 
         def do_OPTIONS(self) -> None:
             auth = self._authorize()
@@ -672,6 +698,16 @@ def _create_handler(desk: Desk, conf: dict[str, Any], actual_port: int, stop_eve
             if size < 0:
                 return self._send_status(400, 'Invalid Content-Length', origin, include_cors=True)
             if size > MAX_BODY:
+                # Bounded drain so Windows closesocket() delivers 413 cleanly without TCP RST.
+                remaining = min(size, MAX_BODY * 2)
+                while remaining > 0:
+                    try:
+                        chunk = self.rfile.read(min(remaining, 8192))
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
                 self.close_connection = True
                 return self._send_status(413, 'Payload Too Large', origin, include_cors=True)
             raw = self.rfile.read(size) if size > 0 else b'{}'

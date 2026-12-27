@@ -290,10 +290,12 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
         ):
             self.assertIn(token, self.app)
 
-        # 2. Card 1 active Deck image non-collapse CSS
-        self.assertIn('grid-template:100%/100%', self.css)
-        self.assertIn('.deckwrap:not(.full) .pane.on .hero{object-fit:contain;width:100%;height:100%;border-radius:16px}', self.css)
-        self.assertIn('.deck.open .hero{object-fit:contain;width:100%;height:100%;border-radius:14px}', self.css)
+        # 2. Card 1 / active Deck image non-collapse CSS (Electron 37 / Chromium 138 bulletproof plain block)
+        self.assertIn('.film{display:block;width:100%;height:100%;overflow:hidden;background:var(--bubble)}', self.css)
+        self.assertNotIn('display:grid;grid-template:100%/100%', self.css)
+        self.assertNotIn('calc(100% - (100% - var(--half))', self.css)
+        self.assertIn('.pane.on .photo{width:var(--half);padding:14px 0 14px 14px;background:var(--card)}', self.css)
+        self.assertIn('.hero{display:block;width:100%;height:100%;object-fit:cover;border-radius:0;', self.css)
 
         # 3. Availability normalization: NEVER leak raw English in_stock
         rec = card_views.recommendations_state([
@@ -340,7 +342,8 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
             '在购物车里管理',
             "dimNames.length > 1 ? `<em>",
             'const rec = sku?.record || sku?.regulatory_evidence || item.certificate || null;',
-            'Boolean(r.other_spec ?? r.other)',
+            "typeof r.other_spec === 'boolean' ? r.other_spec : (typeof r.other === 'boolean' ? r.other : null)",
+            "typeof v.other_spec === 'boolean' ? v.other_spec : Boolean(spec && curSpecStr && !/^默认(?:规格)?$/.test(curSpecStr)",
             'shape-rendering="crispEdges" stroke="none" stroke-width="0"',
             "const existing = sheetHostEl.querySelector('.sd-basket');",
             "const detTitle = spu?.title || item.title || '商品';",

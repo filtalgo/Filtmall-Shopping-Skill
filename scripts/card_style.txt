@@ -85,12 +85,11 @@ to{opacity:1;transform:none}}
 .pane + .pane{margin-left:calc(var(--lap) * -1)}
 .pane.on{--k:1}
 .roll{position:absolute;inset:0;overflow:hidden;border-radius:inherit}
-.photo{position:absolute;cursor:zoom-in;inset:0 auto auto 0;width:calc(100% - (100% - var(--half)) * var(--k));height:100%;overflow:hidden;background:var(--bubble);transition:width .48s var(--ease),height .48s var(--ease)}
-.film{width:100%;height:100%;overflow:hidden;display:grid;grid-template:100%/100%;place-items:center;min-height:0;background:var(--bubble)}
-.deckwrap:not(.full) .pane.on .film{padding:14px 0 14px 14px;background:var(--card)}
-.hero{display:block;width:100%;height:100%;object-fit:cover;border-radius:16px;transition:transform .4s var(--ease)}
-.deckwrap:not(.full) .pane.on .hero{object-fit:contain;width:100%;height:100%;border-radius:16px}
-.pane:not(.on) .hero{border-radius:0;object-fit:cover;width:100%;height:100%}
+.photo{position:absolute;cursor:zoom-in;inset:0 auto auto 0;width:100%;height:100%;overflow:hidden;background:var(--bubble);transition:width .48s var(--ease),height .48s var(--ease)}
+.pane.on .photo{width:var(--half);padding:14px 0 14px 14px;background:var(--card)}
+.film{display:block;width:100%;height:100%;overflow:hidden;background:var(--bubble)}
+.pane.on .film{border-radius:16px}
+.hero{display:block;width:100%;height:100%;object-fit:cover;border-radius:0;transition:transform .4s var(--ease)}
 .pane:not(.on):hover .hero{transform:scale(1.04)}
 .photo-empty{display:grid;place-items:center;width:100%;height:100%;color:var(--soft);font-size:13px}
 .glance{position:absolute;inset:auto 0 0;padding:52px 8px 14px calc(var(--lap) + 4px);text-align:center;color:#fff;background:linear-gradient(transparent,rgba(8,10,14,.78));opacity:calc(1 - var(--k) * 2.4);transition:opacity .25s;pointer-events:none}
@@ -155,9 +154,8 @@ to{opacity:1;transform:none}}
 .deck.open{height:536px}
 .deck.open .pane{width:calc((100cqw - (var(--n) - 1) * 12px) / var(--n));--k:1}
 .deck.open .pane + .pane{margin-left:12px}
-.deck.open .photo{width:100%;height:188px}
-.deck.open .film{padding:10px 10px 0;background:var(--card)}
-.deck.open .hero{object-fit:contain;width:100%;height:100%;border-radius:14px}
+.deck.open .photo{width:100%;height:188px;padding:10px 10px 0;background:var(--card)}
+.deck.open .film{border-radius:14px}
 .deck.open .body{left:0;top:188px;width:100%;height:calc(100% - 188px);padding:12px 15px 14px;opacity:1}
 .deck.open .glance{opacity:0}
 .deck.open .body h3{padding-right:0;font-size:15px;-webkit-line-clamp:2}
@@ -459,8 +457,8 @@ to{opacity:1;transform:none}}
 .pane + .pane,.deck.open .pane + .pane{margin-left:0;margin-top:10px}
 .pane:not(.on) .roll{pointer-events:none}
 .pane.on .roll,.deck.open .pane .roll{position:relative}
-.pane.on .photo,.deck.open .photo{position:relative;width:100%;height:210px}
-.deckwrap:not(.full) .pane.on .film{padding:12px 12px 0}
+.pane.on .photo,.deck.open .photo{position:relative;width:100%;height:210px;padding:12px 12px 0;background:var(--card)}
+.pane.on .film,.deck.open .film{border-radius:14px}
 .pane.on .body,.deck.open .body{position:relative;left:0;top:0;width:100%;height:auto;padding:14px 16px 16px;opacity:1}
 .pane.on .price,.deck.open .price{font-size:27px}
 .glance,.pane.left .glance{inset:0;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 16px;background:linear-gradient(90deg,rgba(12,14,18,.66),rgba(12,14,18,.48))}

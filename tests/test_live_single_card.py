@@ -239,7 +239,7 @@ class SingleCardIntegrationTests(unittest.TestCase):
         _srv, active_conf = self._start_daemon(desk, conf, conversation='conv-sec')
         port, key = active_conf['port'], active_conf['key']
 
-        # Allowed Origins: None, 'null', 'file://', 'http://127.0.0.1:<port>'
+        # Allowed Origins: None (WorkBuddy stripped -> 'null'), 'null', 'file://', 'http://127.0.0.1:<port>'
         for origin in (None, 'null', 'file://', 'http://127.0.0.1:%d' % port):
             headers = {'Origin': origin} if origin is not None else {}
             req = urllib.request.Request('http://127.0.0.1:%d/%s/ping' % (port, key), headers=headers)
@@ -247,11 +247,8 @@ class SingleCardIntegrationTests(unittest.TestCase):
                 self.assertEqual(resp.status, 200)
                 acao = resp.headers.get('Access-Control-Allow-Origin')
                 self.assertNotEqual(acao, '*')
-                if origin is None:
-                    self.assertIsNone(acao)
-                else:
-                    self.assertEqual(acao, origin)
-                    self.assertEqual(resp.headers.get('Vary'), 'Origin')
+                self.assertEqual(acao, 'null' if origin is None else origin)
+                self.assertEqual(resp.headers.get('Vary'), 'Origin')
 
         # OPTIONS preflight allowed vs disallowed
         conn = http.client.HTTPConnection('127.0.0.1', port, timeout=2)

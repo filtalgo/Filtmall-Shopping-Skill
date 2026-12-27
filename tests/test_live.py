@@ -97,7 +97,12 @@ class LiveTests(unittest.TestCase):
         )
         t.start()
         self.assertTrue(ready.wait(5), 'live daemon failed to bind')
-        self.addCleanup(lambda: holder.get('server') and holder['server'].shutdown())
+        def _stop():
+            desk.close_all_sse()
+            if holder.get('server'):
+                holder['server'].shutdown()
+            t.join(timeout=3)
+        self.addCleanup(_stop)
         return holder['server'], holder['conf']
 
     def test_only_this_page_gets_in_and_no_wildcard_cors(self):
@@ -133,6 +138,71 @@ class LiveTests(unittest.TestCase):
                 ask(path, **head)
             self.assertEqual(caught.exception.code, 403)
             self.assertIsNone(caught.exception.headers.get('Access-Control-Allow-Origin'))
+
+    def test_stripped_origin_cors_fallback_for_workbuddy(self):
+        import http.client
+        conf, _ = live.reserve(Path(self.folder), 'c-wb-cors')
+        desk = live.Desk(Fake(self.folder), 'c-wb-cors', self.folder)
+        _srv, active_conf = self._start_server(desk, conf)
+        port, key = active_conf['port'], active_conf['key']
+
+        conn = http.client.HTTPConnection('127.0.0.1', port, timeout=3)
+        try:
+            # (a) Stripped Origin + no Referer -> Access-Control-Allow-Origin: null on GET/POST/OPTIONS/SSE
+            for method, path, body in (
+                ('GET', '/%s/ping' % key, None),
+                ('POST', '/%s/api/auth_status' % key, b'{}'),
+                ('OPTIONS', '/%s/api/auth_status' % key, None),
+            ):
+                headers = {'Content-Type': 'application/json'} if body is not None else {}
+                conn.request(method, path, body=body, headers=headers)
+                resp = conn.getresponse()
+                resp.read()
+                self.assertIn(resp.status, (200, 204))
+                self.assertEqual(resp.getheader('Access-Control-Allow-Origin'), 'null')
+                self.assertEqual(resp.getheader('Vary'), 'Origin')
+                self.assertNotEqual(resp.getheader('Access-Control-Allow-Origin'), '*')
+
+            # SSE /events with stripped Origin + no Referer -> Access-Control-Allow-Origin: null
+            sse_conn = http.client.HTTPConnection('127.0.0.1', port, timeout=3)
+            try:
+                sse_conn.request('GET', '/%s/events?since=0' % key)
+                sse_resp = sse_conn.getresponse()
+                self.assertEqual(sse_resp.status, 200)
+                self.assertEqual(sse_resp.getheader('Access-Control-Allow-Origin'), 'null')
+                self.assertEqual(sse_resp.getheader('Vary'), 'Origin')
+                first = sse_resp.fp.readline().decode('utf-8')
+                self.assertEqual(first.strip(), 'event: ready')
+            finally:
+                sse_conn.close()
+
+            # (b) Stripped Origin + loopback Referer -> echoes loopback origin
+            for method, path, body in (
+                ('GET', '/%s/ping' % key, None),
+                ('OPTIONS', '/%s/api/auth_status' % key, None),
+            ):
+                conn.request(method, path, body=body, headers={'Referer': 'http://127.0.0.1:51280/static-html/x.html'})
+                resp = conn.getresponse()
+                resp.read()
+                self.assertIn(resp.status, (200, 204))
+                self.assertEqual(resp.getheader('Access-Control-Allow-Origin'), 'http://127.0.0.1:51280')
+                self.assertEqual(resp.getheader('Vary'), 'Origin')
+
+            # External Referer with stripped Origin NEVER echoed -> falls back to 'null'
+            conn.request('GET', '/%s/ping' % key, headers={'Referer': 'https://evil.example/page'})
+            resp_ext_ref = conn.getresponse()
+            resp_ext_ref.read()
+            self.assertEqual(resp_ext_ref.status, 200)
+            self.assertEqual(resp_ext_ref.getheader('Access-Control-Allow-Origin'), 'null')
+
+            # (c) Explicit external Origin -> 403 with ZERO Access-Control-Allow-Origin
+            conn.request('GET', '/%s/ping' % key, headers={'Origin': 'https://evil.example'})
+            resp_evil = conn.getresponse()
+            resp_evil.read()
+            self.assertEqual(resp_evil.status, 403)
+            self.assertIsNone(resp_evil.getheader('Access-Control-Allow-Origin'))
+        finally:
+            conn.close()
 
     def test_buttons_and_script_only_where_they_work(self):
         card = [{'title': '通勤包', 'price': '228', 'rank': 1, 'url': URL, 'reason': '能放电脑'}]
