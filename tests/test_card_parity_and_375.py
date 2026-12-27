@@ -234,11 +234,16 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
     def test_pitfall_8_local_svg_qr_and_dsh_parity_features(self):
         self.assertIn("qrcode(0, 'M')", self.app)
         self.assertIn('renderQrSvg', self.app)
-        # DSH Deck + Side-by-side + downgraded 问问它 + CartSheet + SSE/Poll + wantAdd guard
+        # Phase 1 六期原型 3-col .trio + in-place expand + silent prefetch + CartSheet + SSE/Poll + wantAdd guard
         for token in (
-            'deckSpread',
-            '并排看',
-            '叠起来',
+            'trioOpen',
+            'renderTrioCard',
+            'renderTrioStrip',
+            'renderExpandedCard',
+            'patchExpandedSections',
+            'prefetchRecommendations',
+            'spuPending',
+            'skuPending',
             '选规格',
             '问问它',
             '可粘贴到左侧对话继续提问',
@@ -266,8 +271,8 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
             "act === 'open-cart'",
         ):
             self.assertIn(token, self.app)
-        # Finding #9: .sd-detail-foot must flex-wrap on 375px
-        self.assertIn('.sd-detail-foot{flex:none;display:flex;flex-wrap:wrap', self.css)
+        # Finding #9: .exp-foot / .sd-detail-foot must flex-wrap on 375px
+        self.assertIn('.exp-foot,.sd-detail-foot{flex:none;display:flex;flex-wrap:wrap', self.css)
         # Finding #2: brand_id match must not bypass when spuBrandId is present, and approved_brand dict extracts brand_name
         self.assertNotIn('!spuBrandId || !a.brand_id', self.app)
         self.assertIn("typeof rawApproved === 'object' ? (rawApproved.brand_name || rawApproved.name || '')", self.app)
@@ -290,12 +295,15 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
         ):
             self.assertIn(token, self.app)
 
-        # 2. Card 1 / active Deck image non-collapse CSS (Electron 37 / Chromium 138 bulletproof plain block)
-        self.assertIn('.film{display:block;width:100%;height:100%;overflow:hidden;background:var(--bubble)}', self.css)
+        # 2. 六期原型 3-col .trio + .sd-face + Electron 37 / Chromium 138 bulletproof plain-block image CSS (zero honeycomb, zero CSS Grid on images)
+        self.assertNotIn('data:image/svg+xml', self.css)
+        self.assertIn('.sd-face{position:relative;padding:0 20px 20px;border-radius:24px;background:var(--card)', self.css)
+        self.assertIn('.trio{display:grid;grid-template-columns:repeat(var(--n,3),minmax(0,1fr));gap:16px;align-items:stretch}', self.css)
+        self.assertIn('.trio-photo{position:relative;display:block;width:100%;height:208px;border-radius:16px;overflow:hidden;background:var(--photo)', self.css)
+        self.assertIn('.trio-photo img{display:block;width:100%;height:100%;object-fit:cover;border-radius:0;', self.css)
+        self.assertIn('.trio-strip{position:relative;flex:none;width:58px;height:320px;border-radius:18px;overflow:hidden', self.css)
         self.assertNotIn('display:grid;grid-template:100%/100%', self.css)
         self.assertNotIn('calc(100% - (100% - var(--half))', self.css)
-        self.assertIn('.pane.on .photo{width:var(--half);padding:14px 0 14px 14px;background:var(--card)}', self.css)
-        self.assertIn('.hero{display:block;width:100%;height:100%;object-fit:cover;border-radius:0;', self.css)
 
         # 3. Availability normalization: NEVER leak raw English in_stock
         rec = card_views.recommendations_state([
@@ -316,18 +324,18 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
         self.assertTrue(items[3]['sold'])
         self.assertIn('function formatAvailability(', self.app)
 
-        # 4. In-place WAAPI FLIP animations + ArrowLeft/ArrowRight + reverse detail close
+        # 4. In-place WAAPI FLIP animations + incremental patch + reverse detail close
         for token in (
-            'function morphDeck(',
-            'function syncDeckDom(',
-            "wrap.classList.add('moving')",
-            "ev.key === 'ArrowLeft'",
+            'function animateFlipRect(',
+            'function openTrioItem(',
+            'function closeTrioItem(',
+            'function patchTrioCardMeta(',
+            'function patchExpandedSections(',
             'state.detail.closing = true',
         ):
             self.assertIn(token, self.app)
-        self.assertIn('.moving,.moving :is(.deck,.pane,.photo,.body){transition:none!important}', self.css)
 
-        # 5. DSH Screenshot 3 expanded detail parity + fold-text + standalone cart CTA
+        # 5. Expanded detail richness + fold-text + standalone cart CTA + crisp QR + tri-state other_spec
         for token in (
             'function normalizeDetailParams(',
             '去药监局核对',
@@ -339,6 +347,7 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
             'det-tale',
             'sd-detail-tales-mob',
             'data-det="ask"',
+            'data-exp="ask"',
             '在购物车里管理',
             "dimNames.length > 1 ? `<em>",
             'const rec = sku?.record || sku?.regulatory_evidence || item.certificate || null;',

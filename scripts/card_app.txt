@@ -2,259 +2,259 @@
 (() => {
 'use strict';
 var qrcode = function() {
-var qrcode = function(typeNumber,errorCorrectionLevel) {
-var PAD0 = 0xEC;
-var PAD1 = 0x11;
-var _typeNumber = typeNumber;
-var _errorCorrectionLevel = QRErrorCorrectionLevel[errorCorrectionLevel];
-var _modules = null;
-var _moduleCount = 0;
-var _dataCache = null;
-var _dataList = [];
-var _this = {};
-var makeImpl = function(test,maskPattern) {
-_moduleCount = _typeNumber * 4 + 17;
-_modules = function(moduleCount) {
-var modules = new Array(moduleCount);
-for (var row = 0; row < moduleCount; row += 1) {
-modules[row] = new Array(moduleCount);
-for (var col = 0; col < moduleCount; col += 1) {
-modules[row][col] = null;
+var qrcode=function(typeNumber,errorCorrectionLevel){
+var PAD0=0xEC;
+var PAD1=0x11;
+var _typeNumber=typeNumber;
+var _errorCorrectionLevel=QRErrorCorrectionLevel[errorCorrectionLevel];
+var _modules=null;
+var _moduleCount=0;
+var _dataCache=null;
+var _dataList=[];
+var _this={};
+var makeImpl=function(test,maskPattern){
+_moduleCount=_typeNumber*4+17;
+_modules=function(moduleCount){
+var modules=new Array(moduleCount);
+for(var row=0;row<moduleCount;row+=1){
+modules[row]=new Array(moduleCount);
+for(var col=0;col<moduleCount;col+=1){
+modules[row][col]=null;
 }
 }
 return modules;
 }(_moduleCount);
 setupPositionProbePattern(0,0);
-setupPositionProbePattern(_moduleCount - 7,0);
-setupPositionProbePattern(0,_moduleCount - 7);
+setupPositionProbePattern(_moduleCount-7,0);
+setupPositionProbePattern(0,_moduleCount-7);
 setupPositionAdjustPattern();
 setupTimingPattern();
 setupTypeInfo(test,maskPattern);
-if (_typeNumber >= 7) {
+if(_typeNumber>=7){
 setupTypeNumber(test);
 }
-if (_dataCache == null) {
-_dataCache = createData(_typeNumber,_errorCorrectionLevel,_dataList);
+if(_dataCache==null){
+_dataCache=createData(_typeNumber,_errorCorrectionLevel,_dataList);
 }
 mapData(_dataCache,maskPattern);
 };
-var setupPositionProbePattern = function(row,col) {
-for (var r = -1; r <= 7; r += 1) {
-if (row + r <= -1 || _moduleCount <= row + r) continue;
-for (var c = -1; c <= 7; c += 1) {
-if (col + c <= -1 || _moduleCount <= col + c) continue;
-if ( (0 <= r && r <= 6 && (c == 0 || c == 6) )
-|| (0 <= c && c <= 6 && (r == 0 || r == 6) )
-|| (2 <= r && r <= 4 && 2 <= c && c <= 4) ) {
-_modules[row + r][col + c] = true;
-} else {
-_modules[row + r][col + c] = false;
+var setupPositionProbePattern=function(row,col){
+for(var r=-1;r<=7;r+=1){
+if(row+r<=-1||_moduleCount<=row+r)continue;
+for(var c=-1;c<=7;c+=1){
+if(col+c<=-1||_moduleCount<=col+c)continue;
+if((0<=r&&r<=6&&(c==0||c==6))
+||(0<=c&&c<=6&&(r==0||r==6))
+||(2<=r&&r<=4&&2<=c&&c<=4)){
+_modules[row+r][col+c]=true;
+}else{
+_modules[row+r][col+c]=false;
 }
 }
 }
 };
-var getBestMaskPattern = function() {
-var minLostPoint = 0;
-var pattern = 0;
-for (var i = 0; i < 8; i += 1) {
+var getBestMaskPattern=function(){
+var minLostPoint=0;
+var pattern=0;
+for(var i=0;i<8;i+=1){
 makeImpl(true,i);
-var lostPoint = QRUtil.getLostPoint(_this);
-if (i == 0 || minLostPoint > lostPoint) {
-minLostPoint = lostPoint;
-pattern = i;
+var lostPoint=QRUtil.getLostPoint(_this);
+if(i==0||minLostPoint>lostPoint){
+minLostPoint=lostPoint;
+pattern=i;
 }
 }
 return pattern;
 };
-var setupTimingPattern = function() {
-for (var r = 8; r < _moduleCount - 8; r += 1) {
-if (_modules[r][6] != null) {
+var setupTimingPattern=function(){
+for(var r=8;r<_moduleCount-8;r+=1){
+if(_modules[r][6]!=null){
 continue;
 }
-_modules[r][6] = (r % 2 == 0);
+_modules[r][6]=(r % 2==0);
 }
-for (var c = 8; c < _moduleCount - 8; c += 1) {
-if (_modules[6][c] != null) {
+for(var c=8;c<_moduleCount-8;c+=1){
+if(_modules[6][c]!=null){
 continue;
 }
-_modules[6][c] = (c % 2 == 0);
+_modules[6][c]=(c % 2==0);
 }
 };
-var setupPositionAdjustPattern = function() {
-var pos = QRUtil.getPatternPosition(_typeNumber);
-for (var i = 0; i < pos.length; i += 1) {
-for (var j = 0; j < pos.length; j += 1) {
-var row = pos[i];
-var col = pos[j];
-if (_modules[row][col] != null) {
+var setupPositionAdjustPattern=function(){
+var pos=QRUtil.getPatternPosition(_typeNumber);
+for(var i=0;i<pos.length;i+=1){
+for(var j=0;j<pos.length;j+=1){
+var row=pos[i];
+var col=pos[j];
+if(_modules[row][col]!=null){
 continue;
 }
-for (var r = -2; r <= 2; r += 1) {
-for (var c = -2; c <= 2; c += 1) {
-if (r == -2 || r == 2 || c == -2 || c == 2
-|| (r == 0 && c == 0) ) {
-_modules[row + r][col + c] = true;
-} else {
-_modules[row + r][col + c] = false;
+for(var r=-2;r<=2;r+=1){
+for(var c=-2;c<=2;c+=1){
+if(r==-2||r==2||c==-2||c==2
+||(r==0&&c==0)){
+_modules[row+r][col+c]=true;
+}else{
+_modules[row+r][col+c]=false;
 }
 }
 }
 }
 }
 };
-var setupTypeNumber = function(test) {
-var bits = QRUtil.getBCHTypeNumber(_typeNumber);
-for (var i = 0; i < 18; i += 1) {
-var mod = (!test && ( (bits >> i) & 1) == 1);
-_modules[Math.floor(i / 3)][i % 3 + _moduleCount - 8 - 3] = mod;
+var setupTypeNumber=function(test){
+var bits=QRUtil.getBCHTypeNumber(_typeNumber);
+for(var i=0;i<18;i+=1){
+var mod=(!test&&((bits>>i)&1)==1);
+_modules[Math.floor(i/3)][i % 3+_moduleCount-8-3]=mod;
 }
-for (var i = 0; i < 18; i += 1) {
-var mod = (!test && ( (bits >> i) & 1) == 1);
-_modules[i % 3 + _moduleCount - 8 - 3][Math.floor(i / 3)] = mod;
+for(var i=0;i<18;i+=1){
+var mod=(!test&&((bits>>i)&1)==1);
+_modules[i % 3+_moduleCount-8-3][Math.floor(i/3)]=mod;
 }
 };
-var setupTypeInfo = function(test,maskPattern) {
-var data = (_errorCorrectionLevel << 3) | maskPattern;
-var bits = QRUtil.getBCHTypeInfo(data);
-for (var i = 0; i < 15; i += 1) {
-var mod = (!test && ( (bits >> i) & 1) == 1);
-if (i < 6) {
-_modules[i][8] = mod;
-} else if (i < 8) {
-_modules[i + 1][8] = mod;
-} else {
-_modules[_moduleCount - 15 + i][8] = mod;
+var setupTypeInfo=function(test,maskPattern){
+var data=(_errorCorrectionLevel<<3)|maskPattern;
+var bits=QRUtil.getBCHTypeInfo(data);
+for(var i=0;i<15;i+=1){
+var mod=(!test&&((bits>>i)&1)==1);
+if(i<6){
+_modules[i][8]=mod;
+}else if(i<8){
+_modules[i+1][8]=mod;
+}else{
+_modules[_moduleCount-15+i][8]=mod;
 }
 }
-for (var i = 0; i < 15; i += 1) {
-var mod = (!test && ( (bits >> i) & 1) == 1);
-if (i < 8) {
-_modules[8][_moduleCount - i - 1] = mod;
-} else if (i < 9) {
-_modules[8][15 - i - 1 + 1] = mod;
-} else {
-_modules[8][15 - i - 1] = mod;
+for(var i=0;i<15;i+=1){
+var mod=(!test&&((bits>>i)&1)==1);
+if(i<8){
+_modules[8][_moduleCount-i-1]=mod;
+}else if(i<9){
+_modules[8][15-i-1+1]=mod;
+}else{
+_modules[8][15-i-1]=mod;
 }
 }
-_modules[_moduleCount - 8][8] = (!test);
+_modules[_moduleCount-8][8]=(!test);
 };
-var mapData = function(data,maskPattern) {
-var inc = -1;
-var row = _moduleCount - 1;
-var bitIndex = 7;
-var byteIndex = 0;
-var maskFunc = QRUtil.getMaskFunction(maskPattern);
-for (var col = _moduleCount - 1; col > 0; col -= 2) {
-if (col == 6) col -= 1;
-while (true) {
-for (var c = 0; c < 2; c += 1) {
-if (_modules[row][col - c] == null) {
-var dark = false;
-if (byteIndex < data.length) {
-dark = ( ( (data[byteIndex] >>> bitIndex) & 1) == 1);
+var mapData=function(data,maskPattern){
+var inc=-1;
+var row=_moduleCount-1;
+var bitIndex=7;
+var byteIndex=0;
+var maskFunc=QRUtil.getMaskFunction(maskPattern);
+for(var col=_moduleCount-1;col>0;col-=2){
+if(col==6)col-=1;
+while(true){
+for(var c=0;c<2;c+=1){
+if(_modules[row][col-c]==null){
+var dark=false;
+if(byteIndex<data.length){
+dark=(((data[byteIndex]>>>bitIndex)&1)==1);
 }
-var mask = maskFunc(row,col - c);
-if (mask) {
-dark = !dark;
+var mask=maskFunc(row,col-c);
+if(mask){
+dark=!dark;
 }
-_modules[row][col - c] = dark;
-bitIndex -= 1;
-if (bitIndex == -1) {
-byteIndex += 1;
-bitIndex = 7;
+_modules[row][col-c]=dark;
+bitIndex-=1;
+if(bitIndex==-1){
+byteIndex+=1;
+bitIndex=7;
 }
 }
 }
-row += inc;
-if (row < 0 || _moduleCount <= row) {
-row -= inc;
-inc = -inc;
+row+=inc;
+if(row<0||_moduleCount<=row){
+row-=inc;
+inc=-inc;
 break;
 }
 }
 }
 };
-var createBytes = function(buffer,rsBlocks) {
-var offset = 0;
-var maxDcCount = 0;
-var maxEcCount = 0;
-var dcdata = new Array(rsBlocks.length);
-var ecdata = new Array(rsBlocks.length);
-for (var r = 0; r < rsBlocks.length; r += 1) {
-var dcCount = rsBlocks[r].dataCount;
-var ecCount = rsBlocks[r].totalCount - dcCount;
-maxDcCount = Math.max(maxDcCount,dcCount);
-maxEcCount = Math.max(maxEcCount,ecCount);
-dcdata[r] = new Array(dcCount);
-for (var i = 0; i < dcdata[r].length; i += 1) {
-dcdata[r][i] = 0xff & buffer.getBuffer()[i + offset];
+var createBytes=function(buffer,rsBlocks){
+var offset=0;
+var maxDcCount=0;
+var maxEcCount=0;
+var dcdata=new Array(rsBlocks.length);
+var ecdata=new Array(rsBlocks.length);
+for(var r=0;r<rsBlocks.length;r+=1){
+var dcCount=rsBlocks[r].dataCount;
+var ecCount=rsBlocks[r].totalCount-dcCount;
+maxDcCount=Math.max(maxDcCount,dcCount);
+maxEcCount=Math.max(maxEcCount,ecCount);
+dcdata[r]=new Array(dcCount);
+for(var i=0;i<dcdata[r].length;i+=1){
+dcdata[r][i]=0xff&buffer.getBuffer()[i+offset];
 }
-offset += dcCount;
-var rsPoly = QRUtil.getErrorCorrectPolynomial(ecCount);
-var rawPoly = qrPolynomial(dcdata[r],rsPoly.getLength() - 1);
-var modPoly = rawPoly.mod(rsPoly);
-ecdata[r] = new Array(rsPoly.getLength() - 1);
-for (var i = 0; i < ecdata[r].length; i += 1) {
-var modIndex = i + modPoly.getLength() - ecdata[r].length;
-ecdata[r][i] = (modIndex >= 0)? modPoly.getAt(modIndex) : 0;
-}
-}
-var totalCodeCount = 0;
-for (var i = 0; i < rsBlocks.length; i += 1) {
-totalCodeCount += rsBlocks[i].totalCount;
-}
-var data = new Array(totalCodeCount);
-var index = 0;
-for (var i = 0; i < maxDcCount; i += 1) {
-for (var r = 0; r < rsBlocks.length; r += 1) {
-if (i < dcdata[r].length) {
-data[index] = dcdata[r][i];
-index += 1;
+offset+=dcCount;
+var rsPoly=QRUtil.getErrorCorrectPolynomial(ecCount);
+var rawPoly=qrPolynomial(dcdata[r],rsPoly.getLength()-1);
+var modPoly=rawPoly.mod(rsPoly);
+ecdata[r]=new Array(rsPoly.getLength()-1);
+for(var i=0;i<ecdata[r].length;i+=1){
+var modIndex=i+modPoly.getLength()-ecdata[r].length;
+ecdata[r][i]=(modIndex>=0)?modPoly.getAt(modIndex):0;
 }
 }
+var totalCodeCount=0;
+for(var i=0;i<rsBlocks.length;i+=1){
+totalCodeCount+=rsBlocks[i].totalCount;
 }
-for (var i = 0; i < maxEcCount; i += 1) {
-for (var r = 0; r < rsBlocks.length; r += 1) {
-if (i < ecdata[r].length) {
-data[index] = ecdata[r][i];
-index += 1;
+var data=new Array(totalCodeCount);
+var index=0;
+for(var i=0;i<maxDcCount;i+=1){
+for(var r=0;r<rsBlocks.length;r+=1){
+if(i<dcdata[r].length){
+data[index]=dcdata[r][i];
+index+=1;
+}
+}
+}
+for(var i=0;i<maxEcCount;i+=1){
+for(var r=0;r<rsBlocks.length;r+=1){
+if(i<ecdata[r].length){
+data[index]=ecdata[r][i];
+index+=1;
 }
 }
 }
 return data;
 };
-var createData = function(typeNumber,errorCorrectionLevel,dataList) {
-var rsBlocks = QRRSBlock.getRSBlocks(typeNumber,errorCorrectionLevel);
-var buffer = qrBitBuffer();
-for (var i = 0; i < dataList.length; i += 1) {
-var data = dataList[i];
+var createData=function(typeNumber,errorCorrectionLevel,dataList){
+var rsBlocks=QRRSBlock.getRSBlocks(typeNumber,errorCorrectionLevel);
+var buffer=qrBitBuffer();
+for(var i=0;i<dataList.length;i+=1){
+var data=dataList[i];
 buffer.put(data.getMode(),4);
-buffer.put(data.getLength(),QRUtil.getLengthInBits(data.getMode(),typeNumber) );
+buffer.put(data.getLength(),QRUtil.getLengthInBits(data.getMode(),typeNumber));
 data.write(buffer);
 }
-var totalDataCount = 0;
-for (var i = 0; i < rsBlocks.length; i += 1) {
-totalDataCount += rsBlocks[i].dataCount;
+var totalDataCount=0;
+for(var i=0;i<rsBlocks.length;i+=1){
+totalDataCount+=rsBlocks[i].dataCount;
 }
-if (buffer.getLengthInBits() > totalDataCount * 8) {
+if(buffer.getLengthInBits()>totalDataCount*8){
 throw 'code length overflow. ('
-+ buffer.getLengthInBits()
++buffer.getLengthInBits()
 + '>'
-+ totalDataCount * 8
++totalDataCount*8
 + ')';
 }
-if (buffer.getLengthInBits() + 4 <= totalDataCount * 8) {
+if(buffer.getLengthInBits()+4<=totalDataCount*8){
 buffer.put(0,4);
 }
-while (buffer.getLengthInBits() % 8 != 0) {
+while(buffer.getLengthInBits()% 8!=0){
 buffer.putBit(false);
 }
-while (true) {
-if (buffer.getLengthInBits() >= totalDataCount * 8) {
+while(true){
+if(buffer.getLengthInBits()>=totalDataCount*8){
 break;
 }
 buffer.put(PAD0,8);
-if (buffer.getLengthInBits() >= totalDataCount * 8) {
+if(buffer.getLengthInBits()>=totalDataCount*8){
 break;
 }
 buffer.put(PAD1,8);
@@ -262,389 +262,389 @@ buffer.put(PAD1,8);
 return createBytes(buffer,rsBlocks);
 };
 _this.addData=function(d){_dataList.push(qr8BitByte(String(d)));_dataCache=null;};
-_this.isDark = function(row,col) {
-if (row < 0 || _moduleCount <= row || col < 0 || _moduleCount <= col) {
+_this.isDark=function(row,col){
+if(row<0||_moduleCount<=row||col<0||_moduleCount<=col){
 throw row + ',' + col;
 }
 return _modules[row][col];
 };
-_this.getModuleCount = function() {
+_this.getModuleCount=function(){
 return _moduleCount;
 };
-_this.make = function() {
-if (_typeNumber < 1) {
-var typeNumber = 1;
-for (; typeNumber < 40; typeNumber++) {
-var rsBlocks = QRRSBlock.getRSBlocks(typeNumber,_errorCorrectionLevel);
-var buffer = qrBitBuffer();
-for (var i = 0; i < _dataList.length; i++) {
-var data = _dataList[i];
+_this.make=function(){
+if(_typeNumber<1){
+var typeNumber=1;
+for(;typeNumber<40;typeNumber++){
+var rsBlocks=QRRSBlock.getRSBlocks(typeNumber,_errorCorrectionLevel);
+var buffer=qrBitBuffer();
+for(var i=0;i<_dataList.length;i++){
+var data=_dataList[i];
 buffer.put(data.getMode(),4);
-buffer.put(data.getLength(),QRUtil.getLengthInBits(data.getMode(),typeNumber) );
+buffer.put(data.getLength(),QRUtil.getLengthInBits(data.getMode(),typeNumber));
 data.write(buffer);
 }
-var totalDataCount = 0;
-for (var i = 0; i < rsBlocks.length; i++) {
-totalDataCount += rsBlocks[i].dataCount;
+var totalDataCount=0;
+for(var i=0;i<rsBlocks.length;i++){
+totalDataCount+=rsBlocks[i].dataCount;
 }
-if (buffer.getLengthInBits() <= totalDataCount * 8) {
+if(buffer.getLengthInBits()<=totalDataCount*8){
 break;
 }
 }
-_typeNumber = typeNumber;
+_typeNumber=typeNumber;
 }
-makeImpl(false,getBestMaskPattern() );
+makeImpl(false,getBestMaskPattern());
 };
-return _this; };
-qrcode.stringToBytes = function(s){var u=[],i=0,c;for(;i<s.length;i++){c=s.charCodeAt(i);if(c<128)u.push(c);else if(c<2048)u.push(192|(c>>6),128|(c&63));else if(c<55296||c>=57344)u.push(224|(c>>12),128|((c>>6)&63),128|(c&63));else{i++;c=65536+(((c&1023)<<10)|(s.charCodeAt(i)&1023));u.push(240|(c>>18),128|((c>>12)&63),128|((c>>6)&63),128|(c&63));}}return u;};
-var QRMode = {
-MODE_NUMBER : 1 << 0,MODE_ALPHA_NUM : 1 << 1,MODE_8BIT_BYTE : 1 << 2,MODE_KANJI : 1 << 3
+return _this;};
+qrcode.stringToBytes=function(s){var u=[],i=0,c;for(;i<s.length;i++){c=s.charCodeAt(i);if(c<128)u.push(c);else if(c<2048)u.push(192|(c>>6),128|(c&63));else if(c<55296||c>=57344)u.push(224|(c>>12),128|((c>>6)&63),128|(c&63));else{i++;c=65536+(((c&1023)<<10)|(s.charCodeAt(i)&1023));u.push(240|(c>>18),128|((c>>12)&63),128|((c>>6)&63),128|(c&63));}}return u;};
+var QRMode={
+MODE_NUMBER:1<<0,MODE_ALPHA_NUM:1<<1,MODE_8BIT_BYTE:1<<2,MODE_KANJI:1<<3
 };
-var QRErrorCorrectionLevel = {
-L : 1,M : 0,Q : 3,H : 2
+var QRErrorCorrectionLevel={
+L:1,M:0,Q:3,H:2
 };
-var QRMaskPattern = {
-PATTERN000 : 0,PATTERN001 : 1,PATTERN010 : 2,PATTERN011 : 3,PATTERN100 : 4,PATTERN101 : 5,PATTERN110 : 6,PATTERN111 : 7
+var QRMaskPattern={
+PATTERN000:0,PATTERN001:1,PATTERN010:2,PATTERN011:3,PATTERN100:4,PATTERN101:5,PATTERN110:6,PATTERN111:7
 };
-var QRUtil = function() {
-var PATTERN_POSITION_TABLE = [[],[6,18],[6,22],[6,26],[6,30],[6,34],[6,22,38],[6,24,42],[6,26,46],[6,28,50],[6,30,54],[6,32,58],[6,34,62],[6,26,46,66],[6,26,48,70],[6,26,50,74],[6,30,54,78],[6,30,56,82],[6,30,58,86],[6,34,62,90],[6,28,50,72,94],[6,26,50,74,98],[6,30,54,78,102],[6,28,54,80,106],[6,32,58,84,110],[6,30,58,86,114],[6,34,62,90,118],[6,26,50,74,98,122],[6,30,54,78,102,126],[6,26,52,78,104,130],[6,30,56,82,108,134],[6,34,60,86,112,138],[6,30,58,86,114,142],[6,34,62,90,118,146],[6,30,54,78,102,126,150],[6,24,50,76,102,128,154],[6,28,54,80,106,132,158],[6,32,58,84,110,136,162],[6,26,54,82,110,138,166],[6,30,58,86,114,142,170]];
-var G15 = (1 << 10) | (1 << 8) | (1 << 5) | (1 << 4) | (1 << 2) | (1 << 1) | (1 << 0);
-var G18 = (1 << 12) | (1 << 11) | (1 << 10) | (1 << 9) | (1 << 8) | (1 << 5) | (1 << 2) | (1 << 0);
-var G15_MASK = (1 << 14) | (1 << 12) | (1 << 10) | (1 << 4) | (1 << 1);
-var _this = {};
-var getBCHDigit = function(data) {
-var digit = 0;
-while (data != 0) {
-digit += 1;
-data >>>= 1;
+var QRUtil=function(){
+var PATTERN_POSITION_TABLE=[[],[6,18],[6,22],[6,26],[6,30],[6,34],[6,22,38],[6,24,42],[6,26,46],[6,28,50],[6,30,54],[6,32,58],[6,34,62],[6,26,46,66],[6,26,48,70],[6,26,50,74],[6,30,54,78],[6,30,56,82],[6,30,58,86],[6,34,62,90],[6,28,50,72,94],[6,26,50,74,98],[6,30,54,78,102],[6,28,54,80,106],[6,32,58,84,110],[6,30,58,86,114],[6,34,62,90,118],[6,26,50,74,98,122],[6,30,54,78,102,126],[6,26,52,78,104,130],[6,30,56,82,108,134],[6,34,60,86,112,138],[6,30,58,86,114,142],[6,34,62,90,118,146],[6,30,54,78,102,126,150],[6,24,50,76,102,128,154],[6,28,54,80,106,132,158],[6,32,58,84,110,136,162],[6,26,54,82,110,138,166],[6,30,58,86,114,142,170]];
+var G15=(1<<10)|(1<<8)|(1<<5)|(1<<4)|(1<<2)|(1<<1)|(1<<0);
+var G18=(1<<12)|(1<<11)|(1<<10)|(1<<9)|(1<<8)|(1<<5)|(1<<2)|(1<<0);
+var G15_MASK=(1<<14)|(1<<12)|(1<<10)|(1<<4)|(1<<1);
+var _this={};
+var getBCHDigit=function(data){
+var digit=0;
+while(data!=0){
+digit+=1;
+data>>>=1;
 }
 return digit;
 };
-_this.getBCHTypeInfo = function(data) {
-var d = data << 10;
-while (getBCHDigit(d) - getBCHDigit(G15) >= 0) {
-d ^= (G15 << (getBCHDigit(d) - getBCHDigit(G15) ) );
+_this.getBCHTypeInfo=function(data){
+var d=data<<10;
+while(getBCHDigit(d)-getBCHDigit(G15)>=0){
+d ^=(G15<<(getBCHDigit(d)-getBCHDigit(G15)));
 }
-return ( (data << 10) | d) ^ G15_MASK;
+return ((data<<10)|d)^ G15_MASK;
 };
-_this.getBCHTypeNumber = function(data) {
-var d = data << 12;
-while (getBCHDigit(d) - getBCHDigit(G18) >= 0) {
-d ^= (G18 << (getBCHDigit(d) - getBCHDigit(G18) ) );
+_this.getBCHTypeNumber=function(data){
+var d=data<<12;
+while(getBCHDigit(d)-getBCHDigit(G18)>=0){
+d ^=(G18<<(getBCHDigit(d)-getBCHDigit(G18)));
 }
-return (data << 12) | d;
+return (data<<12)|d;
 };
-_this.getPatternPosition = function(typeNumber) {
-return PATTERN_POSITION_TABLE[typeNumber - 1];
+_this.getPatternPosition=function(typeNumber){
+return PATTERN_POSITION_TABLE[typeNumber-1];
 };
-_this.getMaskFunction = function(maskPattern) {
-switch (maskPattern) {
-case QRMaskPattern.PATTERN000 :
-return function(i,j) { return (i + j) % 2 == 0; };
-case QRMaskPattern.PATTERN001 :
-return function(i,j) { return i % 2 == 0; };
-case QRMaskPattern.PATTERN010 :
-return function(i,j) { return j % 3 == 0; };
-case QRMaskPattern.PATTERN011 :
-return function(i,j) { return (i + j) % 3 == 0; };
-case QRMaskPattern.PATTERN100 :
-return function(i,j) { return (Math.floor(i / 2) + Math.floor(j / 3) ) % 2 == 0; };
-case QRMaskPattern.PATTERN101 :
-return function(i,j) { return (i * j) % 2 + (i * j) % 3 == 0; };
-case QRMaskPattern.PATTERN110 :
-return function(i,j) { return ( (i * j) % 2 + (i * j) % 3) % 2 == 0; };
-case QRMaskPattern.PATTERN111 :
-return function(i,j) { return ( (i * j) % 3 + (i + j) % 2) % 2 == 0; };
-default :
+_this.getMaskFunction=function(maskPattern){
+switch(maskPattern){
+case QRMaskPattern.PATTERN000:
+return function(i,j){return (i+j)% 2==0;};
+case QRMaskPattern.PATTERN001:
+return function(i,j){return i % 2==0;};
+case QRMaskPattern.PATTERN010:
+return function(i,j){return j % 3==0;};
+case QRMaskPattern.PATTERN011:
+return function(i,j){return (i+j)% 3==0;};
+case QRMaskPattern.PATTERN100:
+return function(i,j){return (Math.floor(i/2)+Math.floor(j/3))% 2==0;};
+case QRMaskPattern.PATTERN101:
+return function(i,j){return (i*j)% 2+(i*j)% 3==0;};
+case QRMaskPattern.PATTERN110:
+return function(i,j){return ((i*j)% 2+(i*j)% 3)% 2==0;};
+case QRMaskPattern.PATTERN111:
+return function(i,j){return ((i*j)% 3+(i+j)% 2)% 2==0;};
+default:
 throw 'bad maskPattern:' + maskPattern;
 }
 };
-_this.getErrorCorrectPolynomial = function(errorCorrectLength) {
-var a = qrPolynomial([1],0);
-for (var i = 0; i < errorCorrectLength; i += 1) {
-a = a.multiply(qrPolynomial([1,QRMath.gexp(i)],0) );
+_this.getErrorCorrectPolynomial=function(errorCorrectLength){
+var a=qrPolynomial([1],0);
+for(var i=0;i<errorCorrectLength;i+=1){
+a=a.multiply(qrPolynomial([1,QRMath.gexp(i)],0));
 }
 return a;
 };
-_this.getLengthInBits = function(mode,type) {
-if (1 <= type && type < 10) {
-switch(mode) {
-case QRMode.MODE_NUMBER : return 10;
-case QRMode.MODE_ALPHA_NUM : return 9;
-case QRMode.MODE_8BIT_BYTE : return 8;
-case QRMode.MODE_KANJI : return 8;
-default :
+_this.getLengthInBits=function(mode,type){
+if(1<=type&&type<10){
+switch(mode){
+case QRMode.MODE_NUMBER:return 10;
+case QRMode.MODE_ALPHA_NUM:return 9;
+case QRMode.MODE_8BIT_BYTE:return 8;
+case QRMode.MODE_KANJI:return 8;
+default:
 throw 'mode:' + mode;
 }
-} else if (type < 27) {
-switch(mode) {
-case QRMode.MODE_NUMBER : return 12;
-case QRMode.MODE_ALPHA_NUM : return 11;
-case QRMode.MODE_8BIT_BYTE : return 16;
-case QRMode.MODE_KANJI : return 10;
-default :
+}else if(type<27){
+switch(mode){
+case QRMode.MODE_NUMBER:return 12;
+case QRMode.MODE_ALPHA_NUM:return 11;
+case QRMode.MODE_8BIT_BYTE:return 16;
+case QRMode.MODE_KANJI:return 10;
+default:
 throw 'mode:' + mode;
 }
-} else if (type < 41) {
-switch(mode) {
-case QRMode.MODE_NUMBER : return 14;
-case QRMode.MODE_ALPHA_NUM : return 13;
-case QRMode.MODE_8BIT_BYTE : return 16;
-case QRMode.MODE_KANJI : return 12;
-default :
+}else if(type<41){
+switch(mode){
+case QRMode.MODE_NUMBER:return 14;
+case QRMode.MODE_ALPHA_NUM:return 13;
+case QRMode.MODE_8BIT_BYTE:return 16;
+case QRMode.MODE_KANJI:return 12;
+default:
 throw 'mode:' + mode;
 }
-} else {
+}else{
 throw 'type:' + type;
 }
 };
-_this.getLostPoint = function(qrcode) {
-var moduleCount = qrcode.getModuleCount();
-var lostPoint = 0;
-for (var row = 0; row < moduleCount; row += 1) {
-for (var col = 0; col < moduleCount; col += 1) {
-var sameCount = 0;
-var dark = qrcode.isDark(row,col);
-for (var r = -1; r <= 1; r += 1) {
-if (row + r < 0 || moduleCount <= row + r) {
+_this.getLostPoint=function(qrcode){
+var moduleCount=qrcode.getModuleCount();
+var lostPoint=0;
+for(var row=0;row<moduleCount;row+=1){
+for(var col=0;col<moduleCount;col+=1){
+var sameCount=0;
+var dark=qrcode.isDark(row,col);
+for(var r=-1;r<=1;r+=1){
+if(row+r<0||moduleCount<=row+r){
 continue;
 }
-for (var c = -1; c <= 1; c += 1) {
-if (col + c < 0 || moduleCount <= col + c) {
+for(var c=-1;c<=1;c+=1){
+if(col+c<0||moduleCount<=col+c){
 continue;
 }
-if (r == 0 && c == 0) {
+if(r==0&&c==0){
 continue;
 }
-if (dark == qrcode.isDark(row + r,col + c) ) {
-sameCount += 1;
+if(dark==qrcode.isDark(row+r,col+c)){
+sameCount+=1;
 }
 }
 }
-if (sameCount > 5) {
-lostPoint += (3 + sameCount - 5);
+if(sameCount>5){
+lostPoint+=(3+sameCount-5);
 }
 }
 };
-for (var row = 0; row < moduleCount - 1; row += 1) {
-for (var col = 0; col < moduleCount - 1; col += 1) {
-var count = 0;
-if (qrcode.isDark(row,col) ) count += 1;
-if (qrcode.isDark(row + 1,col) ) count += 1;
-if (qrcode.isDark(row,col + 1) ) count += 1;
-if (qrcode.isDark(row + 1,col + 1) ) count += 1;
-if (count == 0 || count == 4) {
-lostPoint += 3;
+for(var row=0;row<moduleCount-1;row+=1){
+for(var col=0;col<moduleCount-1;col+=1){
+var count=0;
+if(qrcode.isDark(row,col))count+=1;
+if(qrcode.isDark(row+1,col))count+=1;
+if(qrcode.isDark(row,col+1))count+=1;
+if(qrcode.isDark(row+1,col+1))count+=1;
+if(count==0||count==4){
+lostPoint+=3;
 }
 }
 }
-for (var row = 0; row < moduleCount; row += 1) {
-for (var col = 0; col < moduleCount - 6; col += 1) {
-if (qrcode.isDark(row,col)
-&& !qrcode.isDark(row,col + 1)
-&& qrcode.isDark(row,col + 2)
-&& qrcode.isDark(row,col + 3)
-&& qrcode.isDark(row,col + 4)
-&& !qrcode.isDark(row,col + 5)
-&& qrcode.isDark(row,col + 6) ) {
-lostPoint += 40;
+for(var row=0;row<moduleCount;row+=1){
+for(var col=0;col<moduleCount-6;col+=1){
+if(qrcode.isDark(row,col)
+&&!qrcode.isDark(row,col+1)
+&&qrcode.isDark(row,col+2)
+&&qrcode.isDark(row,col+3)
+&&qrcode.isDark(row,col+4)
+&&!qrcode.isDark(row,col+5)
+&&qrcode.isDark(row,col+6)){
+lostPoint+=40;
 }
 }
 }
-for (var col = 0; col < moduleCount; col += 1) {
-for (var row = 0; row < moduleCount - 6; row += 1) {
-if (qrcode.isDark(row,col)
-&& !qrcode.isDark(row + 1,col)
-&& qrcode.isDark(row + 2,col)
-&& qrcode.isDark(row + 3,col)
-&& qrcode.isDark(row + 4,col)
-&& !qrcode.isDark(row + 5,col)
-&& qrcode.isDark(row + 6,col) ) {
-lostPoint += 40;
+for(var col=0;col<moduleCount;col+=1){
+for(var row=0;row<moduleCount-6;row+=1){
+if(qrcode.isDark(row,col)
+&&!qrcode.isDark(row+1,col)
+&&qrcode.isDark(row+2,col)
+&&qrcode.isDark(row+3,col)
+&&qrcode.isDark(row+4,col)
+&&!qrcode.isDark(row+5,col)
+&&qrcode.isDark(row+6,col)){
+lostPoint+=40;
 }
 }
 }
-var darkCount = 0;
-for (var col = 0; col < moduleCount; col += 1) {
-for (var row = 0; row < moduleCount; row += 1) {
-if (qrcode.isDark(row,col) ) {
-darkCount += 1;
+var darkCount=0;
+for(var col=0;col<moduleCount;col+=1){
+for(var row=0;row<moduleCount;row+=1){
+if(qrcode.isDark(row,col)){
+darkCount+=1;
 }
 }
 }
-var ratio = Math.abs(100 * darkCount / moduleCount / moduleCount - 50) / 5;
-lostPoint += ratio * 10;
+var ratio=Math.abs(100*darkCount/moduleCount/moduleCount-50)/5;
+lostPoint+=ratio*10;
 return lostPoint;
 };
 return _this;
 }();
-var QRMath = function() {
-var EXP_TABLE = new Array(256);
-var LOG_TABLE = new Array(256);
-for (var i = 0; i < 8; i += 1) {
-EXP_TABLE[i] = 1 << i;
+var QRMath=function(){
+var EXP_TABLE=new Array(256);
+var LOG_TABLE=new Array(256);
+for(var i=0;i<8;i+=1){
+EXP_TABLE[i]=1<<i;
 }
-for (var i = 8; i < 256; i += 1) {
-EXP_TABLE[i] = EXP_TABLE[i - 4]
-^ EXP_TABLE[i - 5]
-^ EXP_TABLE[i - 6]
-^ EXP_TABLE[i - 8];
+for(var i=8;i<256;i+=1){
+EXP_TABLE[i]=EXP_TABLE[i-4]
+^ EXP_TABLE[i-5]
+^ EXP_TABLE[i-6]
+^ EXP_TABLE[i-8];
 }
-for (var i = 0; i < 255; i += 1) {
-LOG_TABLE[EXP_TABLE[i]] = i;
+for(var i=0;i<255;i+=1){
+LOG_TABLE[EXP_TABLE[i]]=i;
 }
-var _this = {};
-_this.glog = function(n) {
-if (n < 1) {
+var _this={};
+_this.glog=function(n){
+if(n<1){
 throw 'glog(' + n + ')';
 }
 return LOG_TABLE[n];
 };
-_this.gexp = function(n) {
-while (n < 0) {
-n += 255;
+_this.gexp=function(n){
+while(n<0){
+n+=255;
 }
-while (n >= 256) {
-n -= 255;
+while(n>=256){
+n-=255;
 }
 return EXP_TABLE[n];
 };
 return _this;
 }();
-function qrPolynomial(num,shift) {
+function qrPolynomial(num,shift){
 if (typeof num.length == 'undefined') {
 throw num.length + '/' + shift;
 }
-var _num = function() {
-var offset = 0;
-while (offset < num.length && num[offset] == 0) {
-offset += 1;
+var _num=function(){
+var offset=0;
+while(offset<num.length&&num[offset]==0){
+offset+=1;
 }
-var _num = new Array(num.length - offset + shift);
-for (var i = 0; i < num.length - offset; i += 1) {
-_num[i] = num[i + offset];
+var _num=new Array(num.length-offset+shift);
+for(var i=0;i<num.length-offset;i+=1){
+_num[i]=num[i+offset];
 }
 return _num;
 }();
-var _this = {};
-_this.getAt = function(index) {
+var _this={};
+_this.getAt=function(index){
 return _num[index];
 };
-_this.getLength = function() {
+_this.getLength=function(){
 return _num.length;
 };
-_this.multiply = function(e) {
-var num = new Array(_this.getLength() + e.getLength() - 1);
-for (var i = 0; i < _this.getLength(); i += 1) {
-for (var j = 0; j < e.getLength(); j += 1) {
-num[i + j] ^= QRMath.gexp(QRMath.glog(_this.getAt(i) ) + QRMath.glog(e.getAt(j) ) );
+_this.multiply=function(e){
+var num=new Array(_this.getLength()+e.getLength()-1);
+for(var i=0;i<_this.getLength();i+=1){
+for(var j=0;j<e.getLength();j+=1){
+num[i+j] ^=QRMath.gexp(QRMath.glog(_this.getAt(i))+QRMath.glog(e.getAt(j)));
 }
 }
 return qrPolynomial(num,0);
 };
-_this.mod = function(e) {
-if (_this.getLength() - e.getLength() < 0) {
+_this.mod=function(e){
+if(_this.getLength()-e.getLength()<0){
 return _this;
 }
-var ratio = QRMath.glog(_this.getAt(0) ) - QRMath.glog(e.getAt(0) );
-var num = new Array(_this.getLength() );
-for (var i = 0; i < _this.getLength(); i += 1) {
-num[i] = _this.getAt(i);
+var ratio=QRMath.glog(_this.getAt(0))-QRMath.glog(e.getAt(0));
+var num=new Array(_this.getLength());
+for(var i=0;i<_this.getLength();i+=1){
+num[i]=_this.getAt(i);
 }
-for (var i = 0; i < e.getLength(); i += 1) {
-num[i] ^= QRMath.gexp(QRMath.glog(e.getAt(i) ) + ratio);
+for(var i=0;i<e.getLength();i+=1){
+num[i] ^=QRMath.gexp(QRMath.glog(e.getAt(i))+ratio);
 }
 return qrPolynomial(num,0).mod(e);
 };
 return _this;
 };
-var QRRSBlock = function() {
-var RS_BLOCK_TABLE = [[1,26,19],[1,26,16],[1,26,13],[1,26,9],[1,44,34],[1,44,28],[1,44,22],[1,44,16],[1,70,55],[1,70,44],[2,35,17],[2,35,13],[1,100,80],[2,50,32],[2,50,24],[4,25,9],[1,134,108],[2,67,43],[2,33,15,2,34,16],[2,33,11,2,34,12],[2,86,68],[4,43,27],[4,43,19],[4,43,15],[2,98,78],[4,49,31],[2,32,14,4,33,15],[4,39,13,1,40,14],[2,121,97],[2,60,38,2,61,39],[4,40,18,2,41,19],[4,40,14,2,41,15],[2,146,116],[3,58,36,2,59,37],[4,36,16,4,37,17],[4,36,12,4,37,13],[2,86,68,2,87,69],[4,69,43,1,70,44],[6,43,19,2,44,20],[6,43,15,2,44,16],[4,101,81],[1,80,50,4,81,51],[4,50,22,4,51,23],[3,36,12,8,37,13],[2,116,92,2,117,93],[6,58,36,2,59,37],[4,46,20,6,47,21],[7,42,14,4,43,15],[4,133,107],[8,59,37,1,60,38],[8,44,20,4,45,21],[12,33,11,4,34,12],[3,145,115,1,146,116],[4,64,40,5,65,41],[11,36,16,5,37,17],[11,36,12,5,37,13],[5,109,87,1,110,88],[5,65,41,5,66,42],[5,54,24,7,55,25],[11,36,12,7,37,13],[5,122,98,1,123,99],[7,73,45,3,74,46],[15,43,19,2,44,20],[3,45,15,13,46,16],[1,135,107,5,136,108],[10,74,46,1,75,47],[1,50,22,15,51,23],[2,42,14,17,43,15],[5,150,120,1,151,121],[9,69,43,4,70,44],[17,50,22,1,51,23],[2,42,14,19,43,15],[3,141,113,4,142,114],[3,70,44,11,71,45],[17,47,21,4,48,22],[9,39,13,16,40,14],[3,135,107,5,136,108],[3,67,41,13,68,42],[15,54,24,5,55,25],[15,43,15,10,44,16],[4,144,116,4,145,117],[17,68,42],[17,50,22,6,51,23],[19,46,16,6,47,17],[2,139,111,7,140,112],[17,74,46],[7,54,24,16,55,25],[34,37,13],[4,151,121,5,152,122],[4,75,47,14,76,48],[11,54,24,14,55,25],[16,45,15,14,46,16],[6,147,117,4,148,118],[6,73,45,14,74,46],[11,54,24,16,55,25],[30,46,16,2,47,17],[8,132,106,4,133,107],[8,75,47,13,76,48],[7,54,24,22,55,25],[22,45,15,13,46,16],[10,142,114,2,143,115],[19,74,46,4,75,47],[28,50,22,6,51,23],[33,46,16,4,47,17],[8,152,122,4,153,123],[22,73,45,3,74,46],[8,53,23,26,54,24],[12,45,15,28,46,16],[3,147,117,10,148,118],[3,73,45,23,74,46],[4,54,24,31,55,25],[11,45,15,31,46,16],[7,146,116,7,147,117],[21,73,45,7,74,46],[1,53,23,37,54,24],[19,45,15,26,46,16],[5,145,115,10,146,116],[19,75,47,10,76,48],[15,54,24,25,55,25],[23,45,15,25,46,16],[13,145,115,3,146,116],[2,74,46,29,75,47],[42,54,24,1,55,25],[23,45,15,28,46,16],[17,145,115],[10,74,46,23,75,47],[10,54,24,35,55,25],[19,45,15,35,46,16],[17,145,115,1,146,116],[14,74,46,21,75,47],[29,54,24,19,55,25],[11,45,15,46,46,16],[13,145,115,6,146,116],[14,74,46,23,75,47],[44,54,24,7,55,25],[59,46,16,1,47,17],[12,151,121,7,152,122],[12,75,47,26,76,48],[39,54,24,14,55,25],[22,45,15,41,46,16],[6,151,121,14,152,122],[6,75,47,34,76,48],[46,54,24,10,55,25],[2,45,15,64,46,16],[17,152,122,4,153,123],[29,74,46,14,75,47],[49,54,24,10,55,25],[24,45,15,46,46,16],[4,152,122,18,153,123],[13,74,46,32,75,47],[48,54,24,14,55,25],[42,45,15,32,46,16],[20,147,117,4,148,118],[40,75,47,7,76,48],[43,54,24,22,55,25],[10,45,15,67,46,16],[19,148,118,6,149,119],[18,75,47,31,76,48],[34,54,24,34,55,25],[20,45,15,61,46,16]];
-var qrRSBlock = function(totalCount,dataCount) {
-var _this = {};
-_this.totalCount = totalCount;
-_this.dataCount = dataCount;
+var QRRSBlock=function(){
+var RS_BLOCK_TABLE=[[1,26,19],[1,26,16],[1,26,13],[1,26,9],[1,44,34],[1,44,28],[1,44,22],[1,44,16],[1,70,55],[1,70,44],[2,35,17],[2,35,13],[1,100,80],[2,50,32],[2,50,24],[4,25,9],[1,134,108],[2,67,43],[2,33,15,2,34,16],[2,33,11,2,34,12],[2,86,68],[4,43,27],[4,43,19],[4,43,15],[2,98,78],[4,49,31],[2,32,14,4,33,15],[4,39,13,1,40,14],[2,121,97],[2,60,38,2,61,39],[4,40,18,2,41,19],[4,40,14,2,41,15],[2,146,116],[3,58,36,2,59,37],[4,36,16,4,37,17],[4,36,12,4,37,13],[2,86,68,2,87,69],[4,69,43,1,70,44],[6,43,19,2,44,20],[6,43,15,2,44,16],[4,101,81],[1,80,50,4,81,51],[4,50,22,4,51,23],[3,36,12,8,37,13],[2,116,92,2,117,93],[6,58,36,2,59,37],[4,46,20,6,47,21],[7,42,14,4,43,15],[4,133,107],[8,59,37,1,60,38],[8,44,20,4,45,21],[12,33,11,4,34,12],[3,145,115,1,146,116],[4,64,40,5,65,41],[11,36,16,5,37,17],[11,36,12,5,37,13],[5,109,87,1,110,88],[5,65,41,5,66,42],[5,54,24,7,55,25],[11,36,12,7,37,13],[5,122,98,1,123,99],[7,73,45,3,74,46],[15,43,19,2,44,20],[3,45,15,13,46,16],[1,135,107,5,136,108],[10,74,46,1,75,47],[1,50,22,15,51,23],[2,42,14,17,43,15],[5,150,120,1,151,121],[9,69,43,4,70,44],[17,50,22,1,51,23],[2,42,14,19,43,15],[3,141,113,4,142,114],[3,70,44,11,71,45],[17,47,21,4,48,22],[9,39,13,16,40,14],[3,135,107,5,136,108],[3,67,41,13,68,42],[15,54,24,5,55,25],[15,43,15,10,44,16],[4,144,116,4,145,117],[17,68,42],[17,50,22,6,51,23],[19,46,16,6,47,17],[2,139,111,7,140,112],[17,74,46],[7,54,24,16,55,25],[34,37,13],[4,151,121,5,152,122],[4,75,47,14,76,48],[11,54,24,14,55,25],[16,45,15,14,46,16],[6,147,117,4,148,118],[6,73,45,14,74,46],[11,54,24,16,55,25],[30,46,16,2,47,17],[8,132,106,4,133,107],[8,75,47,13,76,48],[7,54,24,22,55,25],[22,45,15,13,46,16],[10,142,114,2,143,115],[19,74,46,4,75,47],[28,50,22,6,51,23],[33,46,16,4,47,17],[8,152,122,4,153,123],[22,73,45,3,74,46],[8,53,23,26,54,24],[12,45,15,28,46,16],[3,147,117,10,148,118],[3,73,45,23,74,46],[4,54,24,31,55,25],[11,45,15,31,46,16],[7,146,116,7,147,117],[21,73,45,7,74,46],[1,53,23,37,54,24],[19,45,15,26,46,16],[5,145,115,10,146,116],[19,75,47,10,76,48],[15,54,24,25,55,25],[23,45,15,25,46,16],[13,145,115,3,146,116],[2,74,46,29,75,47],[42,54,24,1,55,25],[23,45,15,28,46,16],[17,145,115],[10,74,46,23,75,47],[10,54,24,35,55,25],[19,45,15,35,46,16],[17,145,115,1,146,116],[14,74,46,21,75,47],[29,54,24,19,55,25],[11,45,15,46,46,16],[13,145,115,6,146,116],[14,74,46,23,75,47],[44,54,24,7,55,25],[59,46,16,1,47,17],[12,151,121,7,152,122],[12,75,47,26,76,48],[39,54,24,14,55,25],[22,45,15,41,46,16],[6,151,121,14,152,122],[6,75,47,34,76,48],[46,54,24,10,55,25],[2,45,15,64,46,16],[17,152,122,4,153,123],[29,74,46,14,75,47],[49,54,24,10,55,25],[24,45,15,46,46,16],[4,152,122,18,153,123],[13,74,46,32,75,47],[48,54,24,14,55,25],[42,45,15,32,46,16],[20,147,117,4,148,118],[40,75,47,7,76,48],[43,54,24,22,55,25],[10,45,15,67,46,16],[19,148,118,6,149,119],[18,75,47,31,76,48],[34,54,24,34,55,25],[20,45,15,61,46,16]];
+var qrRSBlock=function(totalCount,dataCount){
+var _this={};
+_this.totalCount=totalCount;
+_this.dataCount=dataCount;
 return _this;
 };
-var _this = {};
-var getRsBlockTable = function(typeNumber,errorCorrectionLevel) {
-switch(errorCorrectionLevel) {
-case QRErrorCorrectionLevel.L :
-return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 0];
-case QRErrorCorrectionLevel.M :
-return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 1];
-case QRErrorCorrectionLevel.Q :
-return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 2];
-case QRErrorCorrectionLevel.H :
-return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 3];
-default :
+var _this={};
+var getRsBlockTable=function(typeNumber,errorCorrectionLevel){
+switch(errorCorrectionLevel){
+case QRErrorCorrectionLevel.L:
+return RS_BLOCK_TABLE[(typeNumber-1)*4+0];
+case QRErrorCorrectionLevel.M:
+return RS_BLOCK_TABLE[(typeNumber-1)*4+1];
+case QRErrorCorrectionLevel.Q:
+return RS_BLOCK_TABLE[(typeNumber-1)*4+2];
+case QRErrorCorrectionLevel.H:
+return RS_BLOCK_TABLE[(typeNumber-1)*4+3];
+default:
 return undefined;
 }
 };
-_this.getRSBlocks = function(typeNumber,errorCorrectionLevel) {
-var rsBlock = getRsBlockTable(typeNumber,errorCorrectionLevel);
+_this.getRSBlocks=function(typeNumber,errorCorrectionLevel){
+var rsBlock=getRsBlockTable(typeNumber,errorCorrectionLevel);
 if (typeof rsBlock == 'undefined') {
 throw 'bad rs block @ typeNumber:' + typeNumber +
 '/errorCorrectionLevel:' + errorCorrectionLevel;
 }
-var length = rsBlock.length / 3;
-var list = [];
-for (var i = 0; i < length; i += 1) {
-var count = rsBlock[i * 3 + 0];
-var totalCount = rsBlock[i * 3 + 1];
-var dataCount = rsBlock[i * 3 + 2];
-for (var j = 0; j < count; j += 1) {
-list.push(qrRSBlock(totalCount,dataCount) );
+var length=rsBlock.length/3;
+var list=[];
+for(var i=0;i<length;i+=1){
+var count=rsBlock[i*3+0];
+var totalCount=rsBlock[i*3+1];
+var dataCount=rsBlock[i*3+2];
+for(var j=0;j<count;j+=1){
+list.push(qrRSBlock(totalCount,dataCount));
 }
 }
 return list;
 };
 return _this;
 }();
-var qrBitBuffer = function() {
-var _buffer = [];
-var _length = 0;
-var _this = {};
-_this.getBuffer = function() {
+var qrBitBuffer=function(){
+var _buffer=[];
+var _length=0;
+var _this={};
+_this.getBuffer=function(){
 return _buffer;
 };
-_this.getAt = function(index) {
-var bufIndex = Math.floor(index / 8);
-return ( (_buffer[bufIndex] >>> (7 - index % 8) ) & 1) == 1;
+_this.getAt=function(index){
+var bufIndex=Math.floor(index/8);
+return ((_buffer[bufIndex]>>>(7-index % 8))&1)==1;
 };
-_this.put = function(num,length) {
-for (var i = 0; i < length; i += 1) {
-_this.putBit( ( (num >>> (length - i - 1) ) & 1) == 1);
+_this.put=function(num,length){
+for(var i=0;i<length;i+=1){
+_this.putBit(((num>>>(length-i-1))&1)==1);
 }
 };
-_this.getLengthInBits = function() {
+_this.getLengthInBits=function(){
 return _length;
 };
-_this.putBit = function(bit) {
-var bufIndex = Math.floor(_length / 8);
-if (_buffer.length <= bufIndex) {
+_this.putBit=function(bit){
+var bufIndex=Math.floor(_length/8);
+if(_buffer.length<=bufIndex){
 _buffer.push(0);
 }
-if (bit) {
-_buffer[bufIndex] |= (0x80 >>> (_length % 8) );
+if(bit){
+_buffer[bufIndex]|=(0x80>>>(_length % 8));
 }
-_length += 1;
+_length+=1;
 };
 return _this;
 };
-var qr8BitByte = function(data) {
-var _mode = QRMode.MODE_8BIT_BYTE;
-var _data = data;
-var _bytes = qrcode.stringToBytes(data);
-var _this = {};
-_this.getMode = function() {
+var qr8BitByte=function(data){
+var _mode=QRMode.MODE_8BIT_BYTE;
+var _data=data;
+var _bytes=qrcode.stringToBytes(data);
+var _this={};
+_this.getMode=function(){
 return _mode;
 };
-_this.getLength = function(buffer) {
+_this.getLength=function(buffer){
 return _bytes.length;
 };
-_this.write = function(buffer) {
-for (var i = 0; i < _bytes.length; i += 1) {
+_this.write=function(buffer){
+for(var i=0;i<_bytes.length;i+=1){
 buffer.put(_bytes[i],8);
 }
 };
@@ -739,8 +739,6 @@ minus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 12h10"/></svg>',
 plus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 12h10M12 7v10"/></svg>',
 bin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8h12M10 8V6h4v2M8 8l.8 11h6.4L16 8"/></svg>',
 chev: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
-deck: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="11" height="14" rx="2.5"/><path d="M17.5 6.5v11M20.5 8v8"/></svg>',
-grid: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="5" height="14" rx="1.6"/><rect x="9.5" y="5" width="5" height="14" rx="1.6"/><rect x="16" y="5" width="5" height="14" rx="1.6"/></svg>',
 };
 function renderQrSvg(value, label) {
 const url = safeHttps(value);
@@ -897,10 +895,21 @@ connecting: Boolean(boot.liveBase || boot.live_base),
 history: [],
 historyIdx: -1,
 historyOpen: false,
-deckActive: 0,
-deckSpread: false,
+trioOpen: -1,
 studyFolds: { whole: false, sources: false },
 activeCite: 0,
+exp: {
+idx: -1,
+item: null,
+spu: null,
+sku: null,
+selectedSkuId: '',
+initialSkuId: '',
+galleryIdx: 0,
+loading: false,
+error: '',
+serviceFallbackUrl: '',
+},
 detail: {
 open: false,
 closing: false,
@@ -979,6 +988,8 @@ pushHistory(state.rev, state.view, state.payload, boot.historyTitle || boot.hist
 const CACHE_TTL = 10 * 60 * 1000;
 const spuCache = new Map();
 const skuCache = new Map();
+const spuPending = new Map();
+const skuPending = new Map();
 const inFlight = new Set();
 const twiceMap = new Map();
 let toastTimer = null;
@@ -1115,6 +1126,13 @@ if (tail) state.memberTail = String(tail);
 renderChrome();
 if (!wasOnline) {
 if (state.mcpSigned) refreshCartQuiet();
+prefetchRecommendations();
+if (state.trioOpen >= 0 && (!state.exp.spu || !state.exp.sku)) {
+const it = state.exp.item || {};
+const gId = String(it.goods_id || it.goodsId || '');
+const sId = String(state.exp.selectedSkuId || it.sku_id || it.skuId || '');
+if (gId || sId) loadExpandedData(gId, sId);
+}
 if (state.detail.open && !state.detail.spu && !state.detail.sku) {
 const it = state.detail.item || {};
 const gId = String(it.goods_id || it.goodsId || '');
@@ -1186,12 +1204,14 @@ state.view = String(data.view || state.view);
 state.payload = data.payload || {};
 state.chatSummary = String(data.chat_summary ?? data.chatSummary ?? '');
 state.historyIdx = -1;
-state.deckActive = 0;
+state.trioOpen = -1;
+state.exp.idx = -1;
 state.studyFolds = { whole: false, sources: false };
 state.activeCite = 0;
 pushHistory(state.rev, state.view, state.payload, data.history_title ?? data.historyTitle);
 renderChrome();
 renderStage();
+if (state.online) prefetchRecommendations();
 if (state.sheet.open) {
 showToast('新结果已更新', {
 label: '查看',
@@ -1294,7 +1314,7 @@ d.className = 'sd sd-single-card';
 document.body.appendChild(d);
 return d;
 })();
-rootEl.innerHTML = '<div class="sd-shell"><header class="sd-chrome" id="sd-chrome"></header><div id="sd-a2a"></div><main class="sd-stage-wrap" id="sd-stage"></main></div><div id="sd-detail-host"></div><div id="sd-sheet-host"></div>';
+rootEl.innerHTML = '<div class="sd-shell"><section class="sd-face"><header class="sd-top" id="sd-chrome"></header><div id="sd-a2a"></div><main class="sd-stage-wrap" id="sd-stage"></main></section></div><div id="sd-detail-host"></div><div id="sd-sheet-host"></div>';
 const chromeEl = document.getElementById('sd-chrome');
 const a2aEl = document.getElementById('sd-a2a');
 const stageEl = document.getElementById('sd-stage');
@@ -1315,6 +1335,11 @@ function renderChrome() {
 const snap = activeSnap();
 const count = cartTotalCount();
 const viewingOld = state.historyIdx >= 0 && state.historyIdx < state.history.length - 1;
+const expandedRec = snap.view === 'recommendations' && state.trioOpen >= 0;
+const shared = snap.view === 'recommendations' && !expandedRec && Array.isArray(snap.payload?.shared) ? snap.payload.shared : [];
+const recCount = snap.view === 'recommendations' && Array.isArray(snap.payload?.items) ? snap.payload.items.length : 0;
+const aboutTerms = shared.length ? [`${recCount} 款均符合`, ...shared] : [];
+const heading = snap.view === 'recommendations' ? (snap.payload?.title || '推荐') : snap.title;
 const histItems = state.history.slice().reverse().map((h, revIdx) => {
 const idx = state.history.length - 1 - revIdx;
 const on = (state.historyIdx < 0 && idx === state.history.length - 1) || state.historyIdx === idx;
@@ -1322,8 +1347,9 @@ return `<button type="button" class="sd-hist-item${on ? ' on' : ''}" data-hist="
 }).join('');
 chromeEl.innerHTML = `
 <div class="sd-brand">
-${viewingOld ? `<button type="button" class="sd-back-btn" data-chrome="latest" aria-label="回到最新">${IC.back}</button>` : sieveSvg('static')}
-<h1>${esc(snap.title)}</h1>
+${expandedRec ? `<button type="button" class="sd-back-btn" data-trio="close" aria-label="返回全部推荐">${IC.back}</button>` : (viewingOld ? `<button type="button" class="sd-back-btn" data-chrome="latest" aria-label="回到最新">${IC.back}</button>` : '')}
+<h1>${esc(heading)}</h1>
+${aboutTerms.length ? `<p class="sd-about">${aboutTerms.map((s) => `<span>${esc(s)}</span>`).join('')}</p>` : ''}
 ${state.online ? '' : (state.connecting ? '<span class="sd-conn-pill" role="status">连接中…</span>' : '<button type="button" class="sd-offline-pill" data-chrome="reconnect" role="status">本地服务已断开 · 重连</button>')}
 </div>
 <div class="sd-chrome-right">
@@ -1359,149 +1385,300 @@ if (lo === 'out_of_stock' || lo === 'sold_out' || lo === 'unavailable') return '
 if (lo === 'off_shelf') return '已下架';
 return s;
 }
-function shortPeekingTag(item) {
-const goods = Array.isArray(item.good) ? item.good : (Array.isArray(item.hit_tags) ? item.hit_tags : []);
-for (const cand of [item.tag, item.who, ...goods]) {
-const t = String(cand || '').trim();
-if (t && t.length <= 8) return t;
-}
-for (const cand of [...goods, item.who]) {
-const raw = String(cand || '').trim();
-if (!raw) continue;
-const segs = raw.split(/[、，,；;·\s]+/).map((s) => s.trim()).filter(Boolean);
-const short = segs.find((s) => s.length > 1 && s.length <= 8);
-if (short) return short;
-return raw.slice(0, 6);
-}
-return '';
-}
 const FOLD_LONG = 96;
 const foldText = (text) => {
 const s = String(text || '').trim();
 return s.length > FOLD_LONG ? `<details class="fold-text"><summary><span class="cut">${esc(s)}</span><u>展开</u></summary></details>` : esc(s);
 };
-let deckAnims = [];
-const FLIP_PROPS = ['left', 'top', 'width', 'height', 'marginLeft', 'marginTop', 'opacity'];
-function syncDeckDom(wrap, deck, panes) {
-deck.classList.toggle('open', state.deckSpread);
-panes.forEach((pane, idx) => {
-const active = idx === state.deckActive;
-const left = idx < state.deckActive;
-const k = (state.deckSpread || active) ? 1 : 0;
-pane.classList.toggle('on', active);
-pane.classList.toggle('left', left);
-pane.style.setProperty('--k', String(k));
-pane.style.zIndex = String(10 - Math.abs(idx - state.deckActive));
-const pick = pane.querySelector('.pick');
-const grow = pane.querySelector('.grow');
-if (pick) pick.hidden = active || state.deckSpread;
-if (grow) grow.hidden = !active && !state.deckSpread;
-});
-const spreadBtn = wrap.querySelector('[data-deck="toggle-spread"]');
-if (spreadBtn) {
-spreadBtn.setAttribute('aria-pressed', String(state.deckSpread));
-spreadBtn.innerHTML = `${state.deckSpread ? IC.deck : IC.grid}<span>${state.deckSpread ? '叠起来' : '并排看'}</span>`;
-}
-}
-function morphDeck(change) {
-const wrap = document.getElementById('sd-deckwrap');
-const deck = wrap && wrap.querySelector('.deck');
-if (!wrap || !deck) { change(); renderStage(); return; }
-const panes = [...deck.querySelectorAll('.pane')];
-const nodes = [deck, ...panes, ...panes.flatMap((p) => [p.querySelector('.photo'), p.querySelector('.body')].filter(Boolean))];
-const look = (el) => { const c = getComputedStyle(el); const o = {}; FLIP_PROPS.forEach((k) => { o[k] = c[k]; }); return o; };
-const before = nodes.map(look);
-deckAnims.forEach((a) => { try { a.cancel(); } catch {} });
-deckAnims = [];
-wrap.classList.add('moving');
-change();
-syncDeckDom(wrap, deck, panes);
-const after = nodes.map(look);
-if (REDUCED()) { wrap.classList.remove('moving'); return; }
-deckAnims = nodes.map((node, i) => {
-if (typeof node.animate !== 'function') return { finished: Promise.resolve() };
-const from = {};
-const to = {};
-let any = false;
-FLIP_PROPS.forEach((k) => {
-if (before[i][k] === after[i][k] || before[i][k] === 'auto' || after[i][k] === 'auto') return;
-from[k] = before[i][k];
-to[k] = after[i][k];
-any = true;
-});
-if (!any) return { finished: Promise.resolve() };
-return node.animate([from, to], { duration: 360, easing: 'cubic-bezier(.3,.9,.25,1)' });
-});
-const mine = deckAnims;
-Promise.allSettled(mine.map((a) => a.finished)).then(() => {
-if (mine === deckAnims) wrap.classList.remove('moving');
-});
-}
-function renderDeckPane(item, idx, total) {
-const active = idx === state.deckActive;
-const left = idx < state.deckActive;
-const k = (state.deckSpread || active) ? 1 : 0;
-const price = yuanText(item.price) || '待核价';
-const save = bestLiveSaving(item.samples || item.price_samples, item.price);
-const knows = knowListOf(item, null, null);
-const badKnows = knows.filter((x) => x.brief);
+function trioBuyInfo(item) {
 const kindsCount = Number(item.kinds || item.sku_count || (item.specs && item.specs.length) || 1);
-const specLine = kindsCount > 1 ? [item.spec && item.spec !== '默认' ? item.spec : '', `共 ${kindsCount} 种规格`].filter(Boolean).join(' · ') : (item.spec && item.spec !== '默认' ? item.spec : '');
-const factsHtml = [
-...(item.good || item.hit_tags || []).slice(0, 3).map((t) => `<li class="yes">${hexMark('yes')}<span>${esc(t)}</span></li>`),
-...(item.off || []).slice(0, 2).map((t) => `<li class="ask">${hexMark('ask')}<span>${esc(t)}</span></li>`),
-...(item.but || (item.caveat ? [item.caveat] : [])).slice(0, 1).map((t) => `<li class="no">${hexMark('no')}<span>留意：${esc(t)}</span></li>`),
-].join('');
 const hasSku = Boolean(item.sku_id || item.skuId);
 const cartRow = (state.sheet.cart || []).find((c) => String(c.skuId) === String(item.sku_id || item.skuId));
-const buyLabel = item.sold ? '暂时没货' : (cartRow ? `已在购物车 (${cartRow.quantity})` : (kindsCount > 1 || !hasSku ? '选规格' : '加入购物车'));
-const buyAction = item.sold ? '' : (cartRow ? 'open-cart' : (kindsCount > 1 || !hasSku ? 'expand' : 'quick-add'));
-const photoHtml = imgTag(item.image || item.thumbnail, 'hero', item.title) || '<div class="photo-empty">暂无图片</div>';
-const tagShort = shortPeekingTag(item);
+const label = item.sold ? '暂时没货' : (cartRow ? `已在购物车 (${cartRow.quantity})` : (kindsCount > 1 || !hasSku ? '选规格' : '加入购物车'));
+const action = item.sold ? '' : (cartRow ? 'open-cart' : (kindsCount > 1 || !hasSku ? 'open' : 'quick-add'));
+return { label, action, cartRow, kindsCount };
+}
+function trioMustHtml(item) {
+const knows = knowListOf(item, item._spu || null, item._sku || null);
+const bads = knows.filter((x) => x.brief);
+return bads.map((x) => esc(x.brief)).join('<br>');
+}
+function patchTrioCardMeta(idx) {
+const snap = activeSnap();
+const item = (snap.payload?.items || [])[idx];
+if (!item) return;
+const cardEl = stageEl.querySelector(`[data-trio-card="${idx}"]`);
+if (!cardEl) return;
+const mustEl = cardEl.querySelector('.trio-must');
+if (mustEl) mustEl.innerHTML = trioMustHtml(item);
+const saveEl = cardEl.querySelector('.trio-save');
+if (saveEl) {
+const save = bestLiveSaving(item.samples || item.price_samples, item.price);
+saveEl.innerHTML = save ? `<b>省 ${esc(save.diff)}</b>${esc(save.platform)}同款 ${esc(save.compText)}` : '';
+}
+const buyBtn = cardEl.querySelector('.trio-acts .buy');
+if (buyBtn) {
+const info = trioBuyInfo(item);
+buyBtn.className = `buy${item.sold ? ' sold' : ''}${info.cartRow ? ' has' : ''}`;
+buyBtn.setAttribute('data-trio', info.action);
+buyBtn.disabled = Boolean(item.sold);
+buyBtn.textContent = info.label;
+}
+}
+function syncVisibleCartButtons() {
+const snap = activeSnap();
+if (snap.view === 'recommendations') {
+const items = Array.isArray(snap.payload?.items) ? snap.payload.items : [];
+items.forEach((_, idx) => patchTrioCardMeta(idx));
+if (state.trioOpen >= 0) patchExpandedSections();
+}
+if (state.detail.open) renderDetail();
+}
+function renderTrioCard(item, idx) {
+const price = yuanText(item.price) || '待核价';
+const save = bestLiveSaving(item.samples || item.price_samples, item.price);
+const mustHtml = trioMustHtml(item);
 const availText = formatAvailability(item.availability);
-return `<article class="pane${active ? ' on' : ''}${left ? ' left' : ''}" style="--i:${idx};--k:${k};z-index:${10 - Math.abs(idx - state.deckActive)}" data-pane-idx="${idx}">
-<div class="roll">
-<div class="photo" data-deck="expand" data-idx="${idx}"><div class="film">${photoHtml}</div></div>
-<div class="body">
-<div class="words">
-<h3 data-deck="expand" data-idx="${idx}">${esc(item.title || item.name || '商品')}</h3>
-<p class="price">${esc(price)}${item.unit_price ? `<small>${esc(item.unit_price)}</small>` : ''}${item.origin_price ? `<small><s>${esc(yuanText(item.origin_price))}</s></small>` : ''}${availText ? `<small class="gone">${esc(availText)}</small>` : ''}</p>
-<p class="save">${save ? `<b>预计可省 ${esc(save.diff)}</b>${esc(save.platform)}同款 ${esc(save.compText)}` : ''}</p>
-<p class="kinds">${esc(specLine)}</p>
-<div class="know">${badKnows.map((x) => `<p class="${x.bad ? 'bad' : ''}">${esc(x.brief)}</p>`).join('')}</div>
-<ul class="facts">${factsHtml}</ul>
+const info = trioBuyInfo(item);
+const photoHtml = imgTag(item.image || item.thumbnail, '', item.title) || '<div class="photo-empty">暂无图片</div>';
+const hits = (item.good || item.hit_tags || []).slice(0, 3);
+const offs = (item.off || []).slice(0, Math.max(0, 3 - hits.length));
+const butLine = (item.but && item.but[0]) || (item.caveat ? String(item.caveat).split(/[；;。\n]/)[0] : '');
+const factsHtml = [
+...hits.map((t) => `<li class="yes">${hexMark('yes')}<span>${esc(t)}</span></li>`),
+...offs.map((t) => `<li class="ask">${hexMark('ask')}<span>${esc(t)}</span></li>`),
+...(butLine ? [`<li class="no">${hexMark('no')}<span><b>留意</b>${esc(butLine)}</span></li>`] : []),
+].join('');
+return `<article class="trio-card" data-trio-card="${idx}" data-trio="open" data-idx="${idx}">
+<div class="trio-photo">${photoHtml}<span class="trio-no">${idx + 1}</span></div>
+<div class="trio-body">
+<h3 class="trio-title">${esc(item.short_name || item.title || '商品')}</h3>
+${item.sub ? `<p class="trio-sub">${esc(item.sub)}</p>` : ''}
+<p class="trio-cash"><span class="yen">${esc(price)}</span>${item.unit_price ? `<small>${esc(item.unit_price)}</small>` : ''}${item.origin_price ? `<small><s>${esc(yuanText(item.origin_price))}</s></small>` : ''}${availText ? `<small class="gone">${esc(availText)}</small>` : ''}</p>
+<p class="trio-save">${save ? `<b>省 ${esc(save.diff)}</b>${esc(save.platform)}同款 ${esc(save.compText)}` : ''}</p>
+<p class="trio-must">${mustHtml}</p>
+${factsHtml ? `<ul class="facts">${factsHtml}</ul>` : ''}
+<div class="trio-acts">
+<button type="button" class="buy${item.sold ? ' sold' : ''}${info.cartRow ? ' has' : ''}" data-trio="${info.action}" data-idx="${idx}"${item.sold ? ' disabled' : ''}>${esc(info.label)}</button>
+<button type="button" class="ask" data-trio="ask" data-idx="${idx}">问问它</button>
 </div>
-<div class="acts">
-<button type="button" class="buy${item.sold ? ' sold' : ''}${cartRow ? ' has' : ''}" data-deck="${buyAction}" data-idx="${idx}"${item.sold ? ' disabled' : ''}>${esc(buyLabel)}</button>
-<button type="button" class="ask" data-deck="ask" data-idx="${idx}">问问它</button>
 </div>
-</div>
-</div>
-<div class="glance"><span>${esc(item.short_name || item.title || '')}</span>${tagShort ? `<i>${esc(tagShort)}</i>` : ''}<b>${esc(price)}</b></div>
-<button type="button" class="pick" data-deck="pick" data-idx="${idx}" aria-label="看第 ${idx + 1} 款 ${esc(item.title || '')}"${(active || state.deckSpread) ? ' hidden' : ''}></button>
-<button type="button" class="grow" data-deck="expand" data-idx="${idx}" aria-label="展开${esc(item.title || '')}详情" aria-expanded="false"${(!active && !state.deckSpread) ? ' hidden' : ''}>${IC.grow}</button>
 </article>`;
+}
+function renderTrioStrip(item, idx) {
+const price = yuanText(item.price) || '';
+const photoHtml = imgTag(item.image || item.thumbnail, '', item.title) || '<div class="photo-empty">暂无</div>';
+return `<button type="button" class="trio-strip" data-trio="open" data-idx="${idx}" aria-label="查看第 ${idx + 1} 款 ${esc(item.title || '')}">${photoHtml}<span class="trio-no">${idx + 1}</span><b>${esc(price)}</b></button>`;
+}
+function expSlotMap(ctx) {
+const d = buildDetailParts(ctx);
+const mainSrc = d.gallery[Math.min(ctx.galleryIdx || 0, Math.max(0, d.gallery.length - 1))] || '';
+return {
+titleText: d.detTitle,
+vnoteText: d.variantNote,
+media: `<div class="exp-main-photo">${mainSrc ? imgTag(mainSrc, 'det-shot', d.detTitle) : '<div class="photo-empty" style="min-height:220px">暂无主图</div>'}</div>${d.gallery.length > 1 ? `<div class="exp-thumbs">${d.gallery.map((g, i) => `<button type="button" class="${i === (ctx.galleryIdx || 0) ? 'on' : ''}" data-exp-img="${i}" aria-label="看第 ${i + 1} 张图">${imgTag(g, 'det-shot', '')}</button>`).join('')}</div>` : ''}`,
+price: `${esc(d.currentPrice)}${Number.isFinite(d.currentStock) && d.currentStock > 0 && d.currentStock <= 10 ? `<small class="gone">仅剩 ${d.currentStock} 件</small>` : ''}`,
+picker: d.pickerHtml.replace(/data-det-sku=/g, 'data-exp-sku='),
+know: d.knowHtml,
+facts: d.detFactsHtml ? `<ul class="facts">${d.detFactsHtml}</ul>` : '',
+loading: `${ctx.loading ? `<div class="fetching">${sieveSvg('spin')}<span>正在读取完整规格与评价…</span></div>` : ''}${ctx.error ? `<p class="variant-note">${esc(ctx.error)}</p>` : ''}`,
+more: `${(d.cmpRows.length || d.paramRows) ? `<h4>参数</h4><dl>${d.cmpRows.length ? `<div><dt>比价</dt><dd>${d.cmpRows.join('<br>')}</dd></div>` : ''}${d.paramRows}</dl>` : ''}${d.voicesHtml}${d.tailRows ? `<dl class="tail">${d.tailRows}</dl>` : ''}`,
+tales: d.detailImages.length ? `<h4>商品详情图</h4><div class="exp-tales">${d.detailImages.slice(0, 12).map((u) => imgTag(u, 'det-tale', '')).join('')}</div>` : '',
+csfb: ctx.serviceFallbackUrl ? `<p class="service-fallback" style="margin-top:10px"><a href="${esc(ctx.serviceFallbackUrl)}" target="_blank" rel="noopener noreferrer">点此直接打开商家客服</a></p>` : '',
+foot: `<div class="sum"><b>${esc(d.currentPrice)}</b><small>${esc(d.activeSpec?.specText || ctx.item?.spec || '')}</small></div>${d.activeCartRow ? `<span class="count"><button type="button" data-exp-qty="-1" aria-label="少一件"${state.sheet.busy ? ' disabled' : ''}>${d.activeCartRow.quantity > 1 ? IC.minus : IC.bin}</button><span>${d.activeCartRow.quantity}</span><button type="button" data-exp-qty="1" aria-label="多一件"${state.sheet.busy || d.activeCartRow.quantity >= 99 ? ' disabled' : ''}>${IC.plus}</button></span>` : `<button type="button" class="det-buy" data-exp="add"${d.soldOut ? ' disabled' : ''}>${d.soldOut ? '暂时没货' : '加入购物车'}</button>`}<button type="button" class="det-ask" data-exp="ask">问问它</button><button type="button" class="det-sub" data-exp="ask-seller">问商家</button>${d.mallUrl ? `<a class="det-sub" href="${esc(d.mallUrl)}" target="_blank" rel="noopener noreferrer">去商城看 ↗</a>` : ''}`,
+};
+}
+function renderExpandedCard(ctx) {
+const s = expSlotMap(ctx);
+ctx._slots = { ...s };
+return `<article class="trio-open" id="sd-trio-open" data-exp-idx="${ctx.idx}">
+<div class="exp-top">
+<div class="exp-media" data-exp-slot="media">${s.media}</div>
+<div class="exp-info">
+<h2 data-exp-slot="title">${esc(s.titleText)}</h2>
+<p class="price" data-exp-slot="price">${s.price}</p>
+<div data-exp-slot="picker">${s.picker}</div>
+<p class="variant-note" data-exp-slot="vnote">${esc(s.vnoteText)}</p>
+<div data-exp-slot="know">${s.know}</div>
+<div data-exp-slot="facts">${s.facts}</div>
+<div data-exp-slot="loading">${s.loading}</div>
+</div>
+</div>
+<div class="exp-deep">
+<div class="more" data-exp-slot="more">${s.more}</div>
+<div class="more" data-exp-slot="tales">${s.tales}</div>
+<div data-exp-slot="csfb">${s.csfb}</div>
+</div>
+<div class="exp-foot" data-exp-slot="foot">${s.foot}</div>
+</article>`;
+}
+function patchExpandedSections() {
+const host = document.getElementById('sd-trio-open');
+if (!host || state.trioOpen < 0 || !state.exp.item) return;
+const s = expSlotMap(state.exp);
+const prev = state.exp._slots || (state.exp._slots = {});
+const titleEl = host.querySelector('[data-exp-slot="title"]');
+if (titleEl && titleEl.textContent !== s.titleText) titleEl.textContent = s.titleText;
+const vEl = host.querySelector('[data-exp-slot="vnote"]');
+if (vEl && vEl.textContent !== s.vnoteText) vEl.textContent = s.vnoteText;
+for (const name of ['media', 'price', 'picker', 'know', 'facts', 'loading', 'more', 'tales', 'csfb', 'foot']) {
+const el = host.querySelector(`[data-exp-slot="${name}"]`);
+const html = s[name];
+if (!el || prev[name] === html) continue;
+const opened = new Set([...el.querySelectorAll('details[open] .cut')].map((n) => n.textContent));
+prev[name] = html;
+el.innerHTML = html;
+if (opened.size) {
+el.querySelectorAll('details.fold-text').forEach((det) => {
+const cut = det.querySelector('.cut');
+if (cut && opened.has(cut.textContent)) det.open = true;
+});
+}
+}
+}
+function animateFlipRect(el, srcRect) {
+if (!el || !srcRect || REDUCED() || typeof el.animate !== 'function') return;
+const end = el.getBoundingClientRect();
+if (end.width < 10 || end.height < 10) return;
+const dx = srcRect.left - end.left;
+const dy = srcRect.top - end.top;
+const sx = Math.max(0.25, srcRect.width / end.width);
+const sy = Math.max(0.25, srcRect.height / end.height);
+el.animate(
+[{ transformOrigin: 'top left', transform: `translate(${dx}px,${dy}px) scale(${sx},${sy})`, opacity: 0.78 }, { transformOrigin: 'top left', transform: 'none', opacity: 1 }],
+{ duration: 320, easing: 'cubic-bezier(.3,.9,.25,1)' }
+);
+}
+function openTrioItem(idx, sourceEl) {
+const snap = activeSnap();
+const items = Array.isArray(snap.payload?.items) ? snap.payload.items : [];
+const item = items[idx];
+if (!item) return;
+const srcRect = sourceEl ? sourceEl.getBoundingClientRect() : null;
+const goodsId = String(item.goods_id || item.goodsId || '');
+const skuId = String(item.sku_id || item.skuId || '');
+const cachedSpu = goodsId ? cacheGet(spuCache, goodsId) : null;
+const cachedSku = skuId ? cacheGet(skuCache, `${skuId}|${goodsId}`) : null;
+const needFetch = Boolean((state.online || state.liveBase) && ((goodsId && !cachedSpu) || (skuId && !cachedSku)));
+state.trioOpen = idx;
+state.exp = {
+idx,
+item,
+spu: cachedSpu || item._spu || null,
+sku: cachedSku || item._sku || null,
+selectedSkuId: skuId,
+initialSkuId: skuId,
+galleryIdx: 0,
+loading: needFetch,
+error: '',
+serviceFallbackUrl: '',
+};
+renderChrome();
+renderStage();
+animateFlipRect(document.getElementById('sd-trio-open'), srcRect);
+if (state.exp.spu) {
+const specs = normalizeSpecs(state.exp.spu.skus);
+if (!state.exp.selectedSkuId && specs.length) state.exp.selectedSkuId = specs[0].skuId;
+prefetchSiblings(goodsId, specs, state.exp.selectedSkuId);
+}
+if (needFetch) {
+if (state.online) loadExpandedData(goodsId, skuId);
+else if (state.liveBase) {
+probeOnline(1200).then((ok) => {
+if (ok && state.trioOpen === idx) loadExpandedData(goodsId, skuId);
+else if (!ok && state.trioOpen === idx) { state.exp.loading = false; patchExpandedSections(); }
+});
+}
+}
+}
+async function loadExpandedData(goodsId, skuId) {
+const myIdx = state.trioOpen;
+const mySku = String(skuId || '');
+const cachedSpu = goodsId ? cacheGet(spuCache, goodsId) : null;
+const cachedSku = skuId ? cacheGet(skuCache, `${skuId}|${goodsId}`) : null;
+if (cachedSpu && state.exp.spu !== cachedSpu) {
+state.exp.spu = cachedSpu;
+const specs = normalizeSpecs(cachedSpu.skus);
+if (!state.exp.selectedSkuId && specs.length) state.exp.selectedSkuId = specs[0].skuId;
+prefetchSiblings(goodsId, specs, state.exp.selectedSkuId);
+}
+if (cachedSku && state.exp.sku !== cachedSku) state.exp.sku = cachedSku;
+if ((!goodsId || cachedSpu) && (!skuId || cachedSku)) {
+state.exp.loading = false;
+state.exp.error = '';
+patchExpandedSections();
+return;
+}
+state.exp.loading = true;
+state.exp.error = '';
+patchExpandedSections();
+const spuP = (goodsId && !cachedSpu) ? fetchSpu(goodsId).then((spu) => {
+if (!spu || state.trioOpen !== myIdx) return spu;
+state.exp.spu = spu;
+const specs = normalizeSpecs(spu.skus);
+if (!state.exp.selectedSkuId && specs.length) state.exp.selectedSkuId = specs[0].skuId;
+prefetchSiblings(goodsId, specs, state.exp.selectedSkuId);
+patchExpandedSections();
+return spu;
+}) : Promise.resolve(cachedSpu);
+const skuP = (skuId && !cachedSku) ? fetchSku(skuId, goodsId, false).then((sku) => {
+if (!sku || state.trioOpen !== myIdx || state.exp.selectedSkuId !== mySku) return sku;
+state.exp.sku = sku;
+patchExpandedSections();
+return sku;
+}) : Promise.resolve(cachedSku);
+const [spuRes, skuRes] = await Promise.allSettled([spuP, skuP]);
+if (state.trioOpen === myIdx && state.exp.selectedSkuId === mySku) {
+if (spuRes.status === 'rejected' && skuRes.status === 'rejected') state.exp.error = '详情读取超时，已展示基础信息';
+state.exp.loading = false;
+patchExpandedSections();
+}
+}
+function closeTrioItem() {
+if (state.trioOpen < 0) return;
+const prevIdx = state.trioOpen;
+const openEl = document.getElementById('sd-trio-open');
+const srcRect = openEl ? openEl.getBoundingClientRect() : null;
+state.trioOpen = -1;
+state.exp.idx = -1;
+renderChrome();
+renderStage();
+animateFlipRect(stageEl.querySelector(`[data-trio-card="${prevIdx}"]`), srcRect);
 }
 function renderRecommendations(p) {
 const items = Array.isArray(p.items) ? p.items : [];
 if (!items.length) return '<section class="sd-welcome"><p class="hint">暂无推荐商品</p></section>';
 const main = items.slice(0, 3);
 const extra = items.slice(3);
-if (state.deckActive >= main.length) state.deckActive = 0;
-const shared = Array.isArray(p.shared) ? p.shared : [];
-const noteBar = (shared.length || p.summary)
-? `<div class="sd-stage-note">${p.summary ? `<span>${esc(p.summary)}</span>` : ''}${shared.map((s) => `<span class="tag-chip">${esc(s)}</span>`).join('')}</div>`
-: '';
-const extraHtml = extra.length ? `<details class="extra-fold"><summary>再看 ${extra.length} 款</summary><div class="extra-grid">${extra.map((it, j) => {
-const realIdx = j + 3;
-return `<article class="extra-card">${imgTag(it.image || it.thumbnail, '', it.title)}<h4>${esc(it.title)}</h4><div class="extra-price">${esc(yuanText(it.price) || '待核价')}</div><div class="extra-acts"><button type="button" class="sd-pill-btn hot" data-deck="expand" data-idx="${realIdx}">选规格</button><button type="button" class="sd-pill-btn" data-deck="ask" data-idx="${realIdx}">问问它</button></div></article>`;
-}).join('')}</div></details>` : '';
-return `${noteBar}<div class="deckwrap" id="sd-deckwrap">
-<div class="deck${state.deckSpread ? ' open' : ''}${main.length === 1 ? ' single' : ''}" style="--n:${main.length}">
-${main.map((it, i) => renderDeckPane(it, i, main.length)).join('')}
-</div>
-${main.length > 1 ? `<div class="deck-bar"><button type="button" class="spread" data-deck="toggle-spread" aria-pressed="${state.deckSpread}">${state.deckSpread ? IC.deck : IC.grid}<span>${state.deckSpread ? '叠起来' : '并排看'}</span></button></div>` : ''}
-</div>${extraHtml}`;
+if (state.trioOpen >= items.length) state.trioOpen = -1;
+if (items.length === 1 && state.trioOpen < 0) {
+const item = items[0];
+const gId = String(item.goods_id || item.goodsId || '');
+const sId = String(item.sku_id || item.skuId || '');
+state.exp = {
+idx: 0,
+item,
+spu: (gId ? cacheGet(spuCache, gId) : null) || item._spu || null,
+sku: (sId ? cacheGet(skuCache, `${sId}|${gId}`) : null) || item._sku || null,
+selectedSkuId: sId,
+initialSkuId: sId,
+galleryIdx: 0,
+loading: false,
+error: '',
+serviceFallbackUrl: '',
+};
+return `<div class="trio expanded" id="sd-trio">${renderExpandedCard(state.exp)}</div>`;
+}
+if (state.trioOpen >= 0) {
+const openIdx = state.trioOpen;
+const mainExpanded = openIdx < main.length;
+const cells = mainExpanded
+? main.map((it, i) => (i === openIdx ? renderExpandedCard(state.exp) : renderTrioStrip(it, i))).join('')
+: renderExpandedCard(state.exp);
+return `<div class="trio expanded" id="sd-trio">${cells}</div>`;
+}
+const extraHtml = extra.length ? `<details class="extra-fold"><summary>再看 ${extra.length} 款</summary><div class="trio" style="--n:${Math.min(3, extra.length)}">${extra.map((it, j) => renderTrioCard(it, j + 3)).join('')}</div></details>` : '';
+return `<div class="trio" id="sd-trio" style="--n:${main.length}">${main.map((it, i) => renderTrioCard(it, i)).join('')}</div>${extraHtml}`;
 }
 function renderCompare(p) {
 const items = Array.isArray(p.items) ? p.items : [];
@@ -1645,19 +1822,27 @@ const key = String(goodsId || '');
 if (!key) return null;
 const cached = cacheGet(spuCache, key);
 if (cached) return cached;
-const data = await api('spu_detail', { goods_id: key });
+if (spuPending.has(key)) return spuPending.get(key);
+const p = api('spu_detail', { goods_id: key }).then((data) => {
 if (data) cacheSet(spuCache, key, data);
 return data;
+}).finally(() => spuPending.delete(key));
+spuPending.set(key, p);
+return p;
 }
 async function fetchSku(skuId, goodsId, bypassCache = false, skipEnrich = false) {
 const key = `${skuId || ''}|${goodsId || ''}`;
 if (!bypassCache) {
 const cached = cacheGet(skuCache, key);
 if (cached) return cached;
+if (!skipEnrich && skuPending.has(key)) return skuPending.get(key);
 }
-const data = await api('sku_detail', { sku_id: String(skuId || ''), goods_id: String(goodsId || ''), bypass_cache: Boolean(bypassCache), ...(skipEnrich ? { skip_enrich: true } : {}) });
+const p = api('sku_detail', { sku_id: String(skuId || ''), goods_id: String(goodsId || ''), bypass_cache: Boolean(bypassCache), ...(skipEnrich ? { skip_enrich: true } : {}) }).then((data) => {
 if (data && !skipEnrich) cacheSet(skuCache, key, data);
 return data;
+}).finally(() => { if (!bypassCache && !skipEnrich) skuPending.delete(key); });
+if (!bypassCache && !skipEnrich) skuPending.set(key, p);
+return p;
 }
 function prefetchSiblings(goodsId, specs, activeSkuId) {
 const others = (specs || []).filter((s) => s.skuId !== String(activeSkuId)).slice(0, 6);
@@ -1665,6 +1850,53 @@ others.forEach((s) => {
 const key = `${s.skuId}|${goodsId || ''}`;
 if (!cacheGet(skuCache, key)) {
 fetchSku(s.skuId, goodsId, false).catch(() => {});
+}
+});
+}
+function prefetchRecommendations() {
+if (!state.online) return;
+const snap = activeSnap();
+const view = snap.view;
+const p = snap.payload || {};
+const list = (view === 'recommendations' || view === 'compare')
+? (Array.isArray(p.items) ? p.items.slice(0, 3) : [])
+: (view === 'detail' && p ? [p] : []);
+list.forEach((item, idx) => {
+if (!item) return;
+const gId = String(item.goods_id || item.goodsId || '');
+const sId = String(item.sku_id || item.skuId || '');
+if (gId) {
+fetchSpu(gId).then((spu) => {
+if (!spu) return;
+item._spu = spu;
+const specs = normalizeSpecs(spu.skus);
+if (specs.length) item.kinds = specs.length;
+if (spu.shipping_scope) item.shipping_scope = spu.shipping_scope;
+if (view === 'recommendations') {
+patchTrioCardMeta(idx);
+if ((state.trioOpen === idx || (list.length === 1 && idx === 0)) && state.exp.item === item) {
+state.exp.spu = spu;
+if (!state.exp.selectedSkuId && specs.length) state.exp.selectedSkuId = specs[0].skuId;
+patchExpandedSections();
+}
+}
+if (specs.length > 1) prefetchSiblings(gId, specs, sId || specs[0].skuId);
+}).catch(() => {});
+}
+if (sId) {
+fetchSku(sId, gId, false).then((sku) => {
+if (!sku) return;
+item._sku = sku;
+if (sku?.trust?.return_status) item.return_status = sku.trust.return_status;
+if (Array.isArray(sku.comparisons) && sku.comparisons.length) item.samples = sku.comparisons;
+if (view === 'recommendations') {
+patchTrioCardMeta(idx);
+if ((state.trioOpen === idx || (list.length === 1 && idx === 0)) && state.exp.item === item && state.exp.selectedSkuId === sId) {
+state.exp.sku = sku;
+patchExpandedSections();
+}
+}
+}).catch(() => {});
 }
 });
 }
@@ -1735,17 +1967,20 @@ if (!item || state.detail.open) return; // shared deepDetail mutex lock!
 const goodsId = String(item.goods_id || item.goodsId || '');
 const skuId = String(item.sku_id || item.skuId || '');
 const srcRect = sourceEl ? sourceEl.getBoundingClientRect() : null;
+const cachedSpu = goodsId ? cacheGet(spuCache, goodsId) : null;
+const cachedSku = skuId ? cacheGet(skuCache, `${skuId}|${goodsId}`) : null;
+const needFetch = Boolean((state.online || state.liveBase) && ((goodsId && !cachedSpu) || (skuId && !cachedSku)));
 state.detail = {
 open: true,
 closing: false,
 sourceEl: sourceEl || null,
 item: { ...item },
-spu: null,
-sku: null,
+spu: cachedSpu || item._spu || null,
+sku: cachedSku || item._sku || null,
 selectedSkuId: skuId,
 initialSkuId: skuId,
 galleryIdx: 0,
-loading: Boolean((state.online || state.liveBase) && (goodsId || skuId)),
+loading: needFetch,
 error: '',
 serviceFallbackUrl: '',
 };
@@ -1766,11 +2001,16 @@ box.animate(
 );
 }
 }
-if (goodsId || skuId) {
+if (state.detail.spu) {
+const specs = normalizeSpecs(state.detail.spu.skus);
+if (!state.detail.selectedSkuId && specs.length) state.detail.selectedSkuId = specs[0].skuId;
+prefetchSiblings(goodsId, specs, state.detail.selectedSkuId);
+}
+if (needFetch) {
 if (state.online) loadDetailData(goodsId, skuId);
 else if (state.liveBase) {
 probeOnline(1200).then((ok) => {
-if (ok && state.detail.open && !state.detail.spu && !state.detail.sku) loadDetailData(goodsId, skuId);
+if (ok && state.detail.open && (!state.detail.spu || !state.detail.sku)) loadDetailData(goodsId, skuId);
 else if (!ok && state.detail.open) { state.detail.loading = false; renderDetail(); }
 });
 }
@@ -1833,20 +2073,19 @@ anims.push(box.animate([{ transform: 'none', opacity: 1 }, { transform: 'scale(.
 }
 Promise.allSettled(anims).then(finish);
 }
-function renderDetail() {
-if (!state.detail.open) { detailHostEl.innerHTML = ''; return; }
-const { item, spu, sku, selectedSkuId, initialSkuId, loading, error } = state.detail;
+function buildDetailParts(ctx) {
+const { item = {}, spu, sku, selectedSkuId, initialSkuId } = ctx;
 const specs = normalizeSpecs(spu?.skus || item.specs || []);
 const activeSpec = specs.find((s) => s.skuId === String(selectedSkuId)) || specs[0] || null;
 const currentPrice = activeSpec?.price || yuanText(sku?.price ?? item.price) || '待核价';
 const currentStock = activeSpec?.stock ?? sku?.stock ?? sku?.quantity ?? null;
 const soldOut = currentStock === 0 || Boolean(item.sold && currentStock == null);
-const gallery = [
+const liveGallery = [
 ...(activeSpec?.image ? [activeSpec.image] : []),
 ...(Array.isArray(spu?.gallery_images) ? spu.gallery_images : []),
 ...(Array.isArray(sku?.gallery_images) ? sku.gallery_images : []),
-...(item.image || item.thumbnail ? [item.image || item.thumbnail] : []),
 ].map(photoOf).filter((u, i, arr) => u && arr.indexOf(u) === i);
+const gallery = liveGallery.length ? liveGallery : [item.image || item.thumbnail].map(photoOf).filter(Boolean);
 const detailImages = (Array.isArray(spu?.detail_images) ? spu.detail_images : (Array.isArray(sku?.detail_images) ? sku.detail_images : [])).map(photoOf).filter((u, i, arr) => u && arr.indexOf(u) === i && !gallery.includes(u));
 let pickerHtml = '';
 if (specs.length > 1 && activeSpec && activeSpec.values.length) {
@@ -1945,9 +2184,15 @@ makerVals.length ? `<div><dt>生产</dt><dd>${esc(makerVals.join(' · '))}</dd><
 const mallUrl = safeHttps(sku?.url || item.url);
 const detTitle = spu?.title || item.title || '商品';
 const activeCartRow = (state.sheet.cart || []).find((c) => String(c.skuId) === String(selectedSkuId));
-const leftShots = gallery.length ? gallery.map((u) => imgTag(u, 'det-shot', detTitle)).join('') : '<div class="photo-empty" style="min-height:240px">暂无主图</div>';
-const taleTags = detailImages.slice(0, 12).map((u) => imgTag(u, 'det-tale', '')).join('');
-detailHostEl.innerHTML = `<div class="sd-overlay" role="dialog" aria-modal="true" aria-label="${esc(detTitle)}">
+return { detTitle, currentPrice, currentStock, soldOut, activeSpec, gallery, detailImages, pickerHtml, variantNote, knowHtml, detFactsHtml, cmpRows, paramRows, voicesHtml, tailRows, mallUrl, activeCartRow };
+}
+function renderDetail() {
+if (!state.detail.open) { detailHostEl.innerHTML = ''; return; }
+const { item, loading, error } = state.detail;
+const d = buildDetailParts(state.detail);
+const leftShots = d.gallery.length ? d.gallery.map((u) => imgTag(u, 'det-shot', d.detTitle)).join('') : '<div class="photo-empty" style="min-height:240px">暂无主图</div>';
+const taleTags = d.detailImages.slice(0, 12).map((u) => imgTag(u, 'det-tale', '')).join('');
+detailHostEl.innerHTML = `<div class="sd-overlay" role="dialog" aria-modal="true" aria-label="${esc(d.detTitle)}">
 <div class="scrim" data-det="close"></div>
 <div class="sd-detail-shell full">
 <button type="button" class="grow" data-det="close" aria-label="收起详情" aria-expanded="true">${IC.grow}</button>
@@ -1957,29 +2202,29 @@ ${taleTags}
 </div>
 <div class="sd-detail-right">
 <div class="sd-detail-scroll">
-<h2>${esc(detTitle)}</h2>
-<p class="price">${esc(currentPrice)}${Number.isFinite(currentStock) && currentStock > 0 && currentStock <= 10 ? `<small class="gone">仅剩 ${currentStock} 件</small>` : ''}</p>
-${pickerHtml}
-${variantNote ? `<p class="variant-note">${esc(variantNote)}</p>` : ''}
-${knowHtml}
-${detFactsHtml ? `<ul class="facts">${detFactsHtml}</ul>` : ''}
+<h2>${esc(d.detTitle)}</h2>
+<p class="price">${esc(d.currentPrice)}${Number.isFinite(d.currentStock) && d.currentStock > 0 && d.currentStock <= 10 ? `<small class="gone">仅剩 ${d.currentStock} 件</small>` : ''}</p>
+${d.pickerHtml}
+${d.variantNote ? `<p class="variant-note">${esc(d.variantNote)}</p>` : ''}
+${d.knowHtml}
+${d.detFactsHtml ? `<ul class="facts">${d.detFactsHtml}</ul>` : ''}
 ${loading ? `<div class="fetching">${sieveSvg('spin')}<span>正在读取完整规格与评价…</span></div>` : ''}
 ${error ? `<p class="variant-note">${esc(error)}</p>` : ''}
 <div class="more">
-${(cmpRows.length || paramRows) ? `<h4>参数</h4><dl>${cmpRows.length ? `<div><dt>比价</dt><dd>${cmpRows.join('<br>')}</dd></div>` : ''}${paramRows}</dl>` : ''}
-${voicesHtml}
-${tailRows ? `<dl class="tail">${tailRows}</dl>` : ''}
+${(d.cmpRows.length || d.paramRows) ? `<h4>参数</h4><dl>${d.cmpRows.length ? `<div><dt>比价</dt><dd>${d.cmpRows.join('<br>')}</dd></div>` : ''}${d.paramRows}</dl>` : ''}
+${d.voicesHtml}
+${d.tailRows ? `<dl class="tail">${d.tailRows}</dl>` : ''}
 </div>
 ${taleTags ? `<div class="sd-detail-tales-mob">${taleTags}</div>` : ''}
 ${state.detail.serviceFallbackUrl ? `<p class="service-fallback" style="margin-top:10px"><a href="${esc(state.detail.serviceFallbackUrl)}" target="_blank" rel="noopener noreferrer">点此直接打开商家客服</a></p>` : ''}
 </div>
 <div class="sd-detail-foot">
-<div class="sum"><b>${esc(currentPrice)}</b><small>${esc(activeSpec?.specText || item.spec || '')}</small></div>
-${activeCartRow ? `<span class="count"><button type="button" data-det-qty="-1" aria-label="少一件"${state.sheet.busy ? ' disabled' : ''}>${activeCartRow.quantity > 1 ? IC.minus : IC.bin}</button><span>${activeCartRow.quantity}</span><button type="button" data-det-qty="1" aria-label="多一件"${state.sheet.busy || activeCartRow.quantity >= 99 ? ' disabled' : ''}>${IC.plus}</button></span>`
-: `<button type="button" class="det-buy" data-det="add"${soldOut ? ' disabled' : ''}>${soldOut ? '暂时没货' : '加入购物车'}</button>`}
+<div class="sum"><b>${esc(d.currentPrice)}</b><small>${esc(d.activeSpec?.specText || item.spec || '')}</small></div>
+${d.activeCartRow ? `<span class="count"><button type="button" data-det-qty="-1" aria-label="少一件"${state.sheet.busy ? ' disabled' : ''}>${d.activeCartRow.quantity > 1 ? IC.minus : IC.bin}</button><span>${d.activeCartRow.quantity}</span><button type="button" data-det-qty="1" aria-label="多一件"${state.sheet.busy || d.activeCartRow.quantity >= 99 ? ' disabled' : ''}>${IC.plus}</button></span>`
+: `<button type="button" class="det-buy" data-det="add"${d.soldOut ? ' disabled' : ''}>${d.soldOut ? '暂时没货' : '加入购物车'}</button>`}
 <button type="button" class="det-ask" data-det="ask">问问它</button>
 <button type="button" class="det-sub" data-det="ask-seller">问商家</button>
-${mallUrl ? `<a class="det-sub" href="${esc(mallUrl)}" target="_blank" rel="noopener noreferrer">去商城看 ↗</a>` : ''}
+${d.mallUrl ? `<a class="det-sub" href="${esc(d.mallUrl)}" target="_blank" rel="noopener noreferrer">去商城看 ↗</a>` : ''}
 </div>
 </div>
 </div>
@@ -2017,6 +2262,7 @@ try {
 const data = await api('cart_get', {});
 normalizeCartResponse(data);
 renderChrome();
+syncVisibleCartButtons();
 if (state.sheet.open && state.sheet.tab === 'cart' && state.sheet.stage === 'cart') renderSheet();
 } catch {}
 }
@@ -2033,6 +2279,7 @@ state.sheet.cartError = e.message || '没读到购物车';
 } finally {
 state.sheet.busy = '';
 renderChrome();
+syncVisibleCartButtons();
 renderSheet();
 }
 }
@@ -2053,7 +2300,7 @@ const data = await api('cart_add', { sku_id: String(skuId), goods_id: String(goo
 if (data && (data.items || data.cart)) normalizeCartResponse(data);
 else await refreshCartQuiet();
 renderChrome();
-if (state.detail.open) renderDetail();
+syncVisibleCartButtons();
 if (state.sheet.open) renderSheet();
 showToast('已加入购物车', { label: '去看看', onAction: () => openSheet('cart', 'cart') });
 } catch (e) {
@@ -2084,7 +2331,7 @@ state.sheet.busy = `row:${skuId}`;
 state.sheet.notice = '';
 renderChrome();
 renderSheet();
-if (state.detail.open) renderDetail();
+syncVisibleCartButtons();
 try {
 const action = (patch.remove || (patch.quantity != null && patch.quantity <= 0)) ? 'cart_remove' : 'cart_update';
 const body = action === 'cart_remove'
@@ -2102,7 +2349,7 @@ refreshCartQuiet();
 state.sheet.busy = '';
 renderChrome();
 renderSheet();
-if (state.detail.open) renderDetail();
+syncVisibleCartButtons();
 }
 }
 function stopAuthPoll() { clearInterval(authPollTimer); authPollTimer = null; }
@@ -2586,7 +2833,7 @@ if (targetObj) targetObj.serviceFallbackUrl = '';
 const direct = safeHttps(knownUrl);
 if (direct) {
 const w = window.open(direct, '_blank', 'noopener,noreferrer');
-if (!w && targetObj) { targetObj.serviceFallbackUrl = direct; renderSheet(); renderDetail(); }
+if (!w && targetObj) { targetObj.serviceFallbackUrl = direct; renderSheet(); renderDetail(); patchExpandedSections(); }
 return;
 }
 if (!state.liveBase) {
@@ -2627,12 +2874,12 @@ if (win && !win.closed) {
 try { win.location.replace(target); }
 catch {
 if (targetObj) targetObj.serviceFallbackUrl = target;
-renderSheet(); renderDetail();
+renderSheet(); renderDetail(); patchExpandedSections();
 }
 if (isA2aAuth) showToast('在打开的页面里允许一次，再点问商家', { ms: 6000 });
 } else {
 if (targetObj) targetObj.serviceFallbackUrl = target;
-renderSheet(); renderDetail();
+renderSheet(); renderDetail(); patchExpandedSections();
 showToast(isA2aAuth ? '在打开的页面里允许一次，再点问商家' : '浏览器拦截了弹窗，请点击下方链接打开客服', { ms: 6000 });
 }
 }).catch(() => {
@@ -2933,7 +3180,7 @@ if (chromeBtn) {
 const act = chromeBtn.getAttribute('data-chrome');
 if (act === 'toggle-hist') { state.historyOpen = !state.historyOpen; renderChrome(); return; }
 state.historyOpen = false;
-if (act === 'latest') { state.historyIdx = -1; renderChrome(); renderStage(); return; }
+if (act === 'latest') { state.historyIdx = -1; state.trioOpen = -1; state.exp.idx = -1; renderChrome(); renderStage(); prefetchRecommendations(); return; }
 if (act === 'dismiss-a2a') { state.a2aDismissed = true; renderChrome(); return; }
 if (act === 'reconnect') { connectLive(); return; }
 if (act === 'login') { openSheet('cart', 'auth'); return; }
@@ -2945,10 +3192,12 @@ const histBtn = t.closest('[data-hist]');
 if (histBtn) {
 state.historyIdx = Number(histBtn.getAttribute('data-hist'));
 state.historyOpen = false;
-state.deckActive = 0;
+state.trioOpen = -1;
+state.exp.idx = -1;
 state.studyFolds = { whole: false, sources: false };
 renderChrome();
 renderStage();
+prefetchRecommendations();
 return;
 }
 const promptBtn = t.closest('[data-copy-prompt]');
@@ -2965,28 +3214,65 @@ await copyText(text);
 showToast('已复制到剪贴板');
 return;
 }
-const deckBtn = t.closest('[data-deck]');
-if (deckBtn) {
-const act = deckBtn.getAttribute('data-deck');
-const snap = activeSnap();
-const items = Array.isArray(snap.payload?.items) ? snap.payload.items : [];
-if (act === 'toggle-spread') {
-morphDeck(() => { state.deckSpread = !state.deckSpread; });
+const expSku = t.closest('[data-exp-sku]');
+if (expSku && !expSku.disabled) {
+const nextSku = expSku.getAttribute('data-exp-sku');
+if (nextSku && nextSku !== state.exp.selectedSkuId) {
+state.exp.selectedSkuId = nextSku;
+state.exp.galleryIdx = 0;
+const gId = state.exp.item?.goods_id || state.exp.item?.goodsId || '';
+loadExpandedData(gId, nextSku);
+}
 return;
 }
-const idx = Number(deckBtn.getAttribute('data-idx'));
+const expImg = t.closest('[data-exp-img]');
+if (expImg) { state.exp.galleryIdx = Number(expImg.getAttribute('data-exp-img')); patchExpandedSections(); return; }
+const expQty = t.closest('[data-exp-qty]');
+if (expQty) {
+const skuId = state.exp.selectedSkuId;
+const cur = (state.sheet.cart || []).find((c) => c.skuId === String(skuId));
+if (cur) mutateCart(skuId, { quantity: cur.quantity + Number(expQty.getAttribute('data-exp-qty')) });
+return;
+}
+const expBtn = t.closest('[data-exp]');
+if (expBtn) {
+const act = expBtn.getAttribute('data-exp');
+if (act === 'add') {
+const { item, spu, sku, selectedSkuId } = state.exp;
+const specs = normalizeSpecs(spu?.skus || []);
+const activeSpec = specs.find((s) => s.skuId === String(selectedSkuId));
+addToCart(selectedSkuId || item?.sku_id, item?.goods_id || item?.goodsId, spu?.title || item?.title, activeSpec?.price || sku?.price || item?.price);
+return;
+}
+if (act === 'ask') {
+const name = state.exp.spu?.title || state.exp.item?.title || state.exp.item?.name || '这款商品';
+await copyText(name);
+showToast(`已复制「${name}」，可粘贴到左侧对话继续提问`);
+return;
+}
+if (act === 'ask-seller') {
+const { item, spu, sku, selectedSkuId } = state.exp;
+openCustomerService({ scene: 'product', goods_id: String(item?.goods_id || item?.goodsId || ''), sku_id: String(selectedSkuId || ''), title: spu?.title || item?.title || '' }, sku?.customer_service_url || sku?.service_url || item?.service_url, state.exp);
+patchExpandedSections();
+return;
+}
+}
+const trioBtn = t.closest('[data-trio]');
+if (trioBtn) {
+const act = trioBtn.getAttribute('data-trio');
+if (act === 'close') { closeTrioItem(); return; }
+if (act === 'open-cart') { openSheet('cart', 'cart'); return; }
+const snap = activeSnap();
+const items = Array.isArray(snap.payload?.items) ? snap.payload.items : [];
+const idx = Number(trioBtn.getAttribute('data-idx'));
 const item = items[idx];
 if (!item) return;
-if (act === 'pick') {
-morphDeck(() => { state.deckActive = idx; });
-} else if (act === 'expand') {
-openDetail(item, deckBtn.closest('.pane') || deckBtn);
-} else if (act === 'open-cart') {
-openSheet('cart', 'cart');
+if (act === 'open') {
+openTrioItem(idx, trioBtn.closest('.trio-card,.trio-strip') || trioBtn);
 } else if (act === 'quick-add') {
 addToCart(item.sku_id || item.skuId, item.goods_id || item.goodsId, item.title, item.price);
 } else if (act === 'ask') {
-const name = item.title || item.name || '这款商品';
+const name = item._spu?.title || item.title || item.name || '这款商品';
 await copyText(name);
 showToast(`已复制「${name}」，可粘贴到左侧对话继续提问`);
 }
@@ -3375,15 +3661,8 @@ document.addEventListener('keydown', (ev) => {
 if (ev.key === 'Escape') {
 if (state.sheet.open) closeSheet();
 else if (state.detail.open) closeDetail();
+else if (state.trioOpen >= 0) closeTrioItem();
 else if (state.historyOpen) { state.historyOpen = false; renderChrome(); }
-} else if ((ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') && !state.detail.open && !state.sheet.open && !state.deckSpread && activeSnap().view === 'recommendations') {
-const tag = document.activeElement?.tagName;
-if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-const count = Math.min(3, (activeSnap().payload?.items || []).length);
-if (count > 1) {
-const next = ev.key === 'ArrowRight' ? (state.deckActive + 1) % count : (state.deckActive - 1 + count) % count;
-morphDeck(() => { state.deckActive = next; });
-}
 }
 });
 renderChrome();

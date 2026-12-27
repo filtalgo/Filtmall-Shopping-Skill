@@ -322,6 +322,12 @@ def recommendations_state(cards_list, summary='', shared=(), asked='', images=Tr
         caveat = card_alerts.left(card.get('caveat'), no_return)
         warning = kit.short(caveat)
         good = (yes + parts.few(card_asks.rest(tags, yes + off), card.get('title') or '', warning))[:max(len(yes), 3 - len(off))]
+        full_name = str(card.get('title') or '')
+        if card.get('spec') and card['spec'] != '默认' and card['spec'] not in full_name:
+            full_name += ' ' + str(card['spec'])
+        say = headline(full_name, card.get('reason') or card.get('analysis') or card.get('overview'), tags)
+        if say != full_name and not card_asks.honest([say], sheet):
+            say = headline(full_name, '', tags)
         raw_img = card.get('thumbnail') if images else ''
         avail_text, is_sold = _availability_label(card)
         items.append({
@@ -330,6 +336,7 @@ def recommendations_state(cards_list, summary='', shared=(), asked='', images=Tr
             'sku_id': sku_id,
             'title': str(card.get('title') or ''),
             'short_name': brief,
+            'sub': str(say) if say and say != full_name and say != str(card.get('title') or '') else '',
             'spec': str(card.get('spec') or ''),
             'price': str(card.get('price') or ''),
             'unit_price': str(card.get('unit_price') or ''),
