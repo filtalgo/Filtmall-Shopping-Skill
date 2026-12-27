@@ -549,8 +549,43 @@ class SingleCardIntegrationTests(unittest.TestCase):
         self.assertEqual(state2['view'], 'standalone_commerce')
         self.assertEqual(state2['payload']['kind'], 'auth')
         self.assertEqual(state2['a2aAuthUrl'], auth_url)
+        self.assertEqual(state2['payload']['url'], auth_url)
+        self.assertEqual(state2['payload']['raw_data']['a2a_auth_url'], auth_url)
         # Turn 1 card remains untouched
         self.assertIn('保留的商品卡', card1.read_text('utf-8'))
+
+        # Verify A2A authorization_required still emits dedicated 登录筛电 card with a2a_auth_url even when MCP is already signed in!
+        auth_store = member_auth.MemberAuth(
+            state_dir=self.state_dir,
+            auth_origin='https://service.filtalgo.com',
+            gateway_origin='https://filtalgo.com',
+            client_id='cli_45967998b39d33fef027f496f95fe021',
+            transport=lambda *args: (200, b'{}'),
+        )
+        auth_store.member_store.write({
+            'auth_origin': 'https://service.filtalgo.com',
+            'gateway_origin': 'https://filtalgo.com',
+            'client_id': 'cli_45967998b39d33fef027f496f95fe021',
+            'access_token': 'at_signed',
+            'refresh_token': 'rt_signed',
+            'expires_at': time.time() + 600,
+            'member_id': 'mem_9999',
+        })
+        conv_signed = 'conv-a2a-when-mcp-signed'
+        client_signed = StubClient(self.state_dir, sends=[
+            {'ok': True, 'status': 'authorization_required', 'authorization_url': auth_url, 'message': '请前往筛电完成授权'},
+        ])
+        out_s = service.handle(client_signed, {'op': 'send', 'conversation': conv_signed, 'text': '查看我的购物车', 'host': 'workbuddy'}, 'md', str(self.out_dir))
+        card_s = Path(out_s['html_file'])
+        self.assertTrue(card_s.name.startswith('登录筛电-'))
+        self.assertEqual(out_s['login_file'], str(card_s))
+        state_s = live.read_state(self.state_dir, conv_signed)
+        self.assertEqual(state_s['view'], 'standalone_commerce')
+        self.assertEqual(state_s['payload']['kind'], 'auth')
+        self.assertTrue(state_s['mcpSigned'])
+        self.assertEqual(state_s['a2aAuthUrl'], auth_url)
+        self.assertEqual(state_s['payload']['url'], auth_url)
+        self.assertEqual(state_s['payload']['raw_data']['a2a_auth_url'], auth_url)
 
         # Verify build_card_state('detail') preserves sku_id/spec/price/quantity and exposes specs
         det = p3_cards.build_card_state('detail', {

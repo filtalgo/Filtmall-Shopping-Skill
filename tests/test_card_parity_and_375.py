@@ -255,7 +255,6 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
             '选规格',
             '问问它',
             '可粘贴到左侧对话继续提问',
-            '历史卡片',
             'EventSource(',
             'sseErrors >= 2',
             'state?since=',
@@ -392,6 +391,11 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
             "api('order_pay', { order_sn: sn, checkout_session_id: csIn })",
             'dropPayEntry(',
             'savePayEntry(',
+            "sh.stage === 'a2a_auth'",
+            'getA2aAuthUrl()',
+            '前往完成授权',
+            'data-a2a-done="1"',
+            '筛电对话授权',
         ):
             self.assertIn(token, self.app)
         self.assertNotIn('class="sd-basket"', self.app)

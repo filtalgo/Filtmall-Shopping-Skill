@@ -90,7 +90,6 @@ close: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 1
 back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg>',
 bag: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 8.5h13l-1 11h-11zM9 8.5V7a3 3 0 0 1 6 0v1.5"/></svg>',
 user: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.6"/><path d="M5 19.5c1.6-3.4 4.2-5 7-5s5.4 1.6 7 5"/></svg>',
-hist: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.6L4 8.5"/><path d="M4 4.5v4h4M12 8v4.5l3 1.8"/></svg>',
 minus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 12h10"/></svg>',
 plus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 12h10M12 7v10"/></svg>',
 bin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8h12M10 8V6h4v2M8 8l.8 11h6.4L16 8"/></svg>',
@@ -253,9 +252,6 @@ pageStack: [],
 afterAuth: null,
 rootTradeKind: String(boot.view === 'standalone_commerce' ? (boot.payload?.kind || 'cart') : ''),
 rootHydrated: false,
-history: [],
-historyIdx: -1,
-historyOpen: false,
 trioOpen: -1,
 inDetail: false,
 detailBackLabel: '',
@@ -321,20 +317,6 @@ standalone_commerce: payload?.title || '购物服务',
 };
 return String(payload?.history_title || map[view] || '筛电购物').slice(0, 28);
 }
-function pushHistory(rev, view, payload, title) {
-const snap = {
-rev,
-view,
-payload: JSON.parse(JSON.stringify(payload || {})),
-title: title || titleOfState(view, payload),
-ts: new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
-};
-const exist = state.history.findIndex((h) => h.rev === rev);
-if (exist >= 0) state.history[exist] = snap;
-else state.history.push(snap);
-if (state.history.length > 12) state.history = state.history.slice(-12);
-}
-pushHistory(state.rev, state.view, state.payload, boot.historyTitle || boot.history_title);
 const CACHE_TTL = 10 * 60 * 1000;
 const spuCache = new Map();
 const skuCache = new Map();
@@ -501,6 +483,7 @@ const tail = p.member_tail ?? p.memberTail;
 if (tail) state.memberTail = String(tail);
 }
 renderChrome();
+if (SH.open && SH.stage === 'a2a_auth') renderSheet();
 if (!wasOnline) {
 if (state.mcpSigned) refreshCartQuiet();
 if (state.rootTradeKind && !state.rootHydrated) {
@@ -522,15 +505,16 @@ clearTimeout(pingRetryTimer);
 if (!state.liveBase || state.online) return;
 pingRetryTimer = setTimeout(tryPing, delay);
 }
+function syncSingleRev(p) {
+if (!isMulti() && p && Number(p.rev || 0) > state.rev) rawFetch(`state?since=${state.rev}`, undefined, 5000).then((r) => { if (r && r.changed) applyIncomingState(r); }).catch(() => {});
+}
 async function tryPing() {
 if (!state.liveBase || state.online) return;
 pingAttempts += 1;
 try {
 const p = await rawFetch('ping', undefined, 2000);
 markOnline(p);
-if (!isMulti() && p && Number(p.rev || 0) > state.rev) {
-rawFetch(`state?since=${state.rev}`, undefined, 5000).then((r) => { if (r && r.changed) applyIncomingState(r); }).catch(() => {});
-}
+syncSingleRev(p);
 } catch {
 if (pingAttempts < 12) {
 schedulePingRetry(800);
@@ -556,38 +540,17 @@ return false;
 }
 function applyIncomingState(data) {
 if (!data || typeof data !== 'object') return;
-if (isMulti()) return; // Multi-card isolation: never overwrite this card with another turn's state!
-const mcp = data.mcp_signed ?? data.mcpSigned;
-const a2a = data.a2a_signed ?? data.a2aSigned;
-if (typeof mcp === 'boolean') state.mcpSigned = mcp;
-if (typeof a2a === 'boolean') {
-state.a2aSigned = a2a;
-if (a2a) state.a2aAuthUrl = '';
-}
-const tail = data.member_tail ?? data.memberTail;
-if (tail) state.memberTail = String(tail);
-const a2aUrl = data.a2a_auth_url ?? data.a2aAuthUrl;
-if (a2aUrl) {
-state.a2aAuthUrl = safeHttps(a2aUrl);
-state.a2aDismissed = false;
-}
+if (isMulti()) return;
 const nextRev = Number(data.rev || 0);
-if (!nextRev || nextRev <= state.rev) {
-renderChrome();
-return;
-}
+if (!nextRev || nextRev <= state.rev) { renderChrome(); return; }
 state.rev = nextRev;
-state.turnId = String(data.turn_id ?? data.turnId ?? '');
 state.view = String(data.view || state.view);
 state.payload = data.payload || {};
-state.chatSummary = String(data.chat_summary ?? data.chatSummary ?? '');
-state.historyIdx = -1;
 state.trioOpen = -1;
 state.inDetail = false;
 state.exp.idx = -1;
 state.studyTab = 'sides';
 state.activeCite = 0;
-pushHistory(state.rev, state.view, state.payload, data.history_title ?? data.historyTitle);
 renderChrome();
 renderStage();
 if (state.online) prefetchRecommendations();
@@ -628,21 +591,14 @@ es = new EventSource(`${state.liveBase}events?since=${state.rev}`);
 es.onopen = () => {
 sseErrors = 0;
 markOnline(null);
-rawFetch('ping', undefined, 2500).then((p) => {
-markOnline(p);
-if (!isMulti() && p && Number(p.rev || 0) > state.rev) {
-rawFetch(`state?since=${state.rev}`, undefined, 5000).then((r) => { if (r && r.changed) applyIncomingState(r); }).catch(() => {});
-}
-}).catch(() => {});
+rawFetch('ping', undefined, 2500).then((p) => { markOnline(p); syncSingleRev(p); }).catch(() => {});
 };
 es.addEventListener('ready', (ev) => {
 sseErrors = 0;
 let p = null;
 try { p = JSON.parse(ev.data); } catch {}
 markOnline(p);
-if (!isMulti() && p && Number(p.rev || 0) > state.rev) {
-rawFetch(`state?since=${state.rev}`, undefined, 5000).then((r) => { if (r && r.changed) applyIncomingState(r); }).catch(() => {});
-}
+syncSingleRev(p);
 });
 es.addEventListener('state', (ev) => {
 sseErrors = 0;
@@ -714,11 +670,12 @@ function cartTotalCount() {
 return (SH.cart || []).reduce((n, item) => n + (Number(item.quantity) || 0), 0);
 }
 function activeSnap() {
-if (state.historyIdx >= 0 && state.history[state.historyIdx]) return state.history[state.historyIdx];
 return { rev: state.rev, view: state.view, payload: state.payload, title: titleOfState(state.view, state.payload) };
 }
+const getA2aAuthUrl = () => safeHttps(state.a2aAuthUrl || state.payload?.url || state.payload?.raw_data?.a2a_auth_url || '');
 function tradeHeading() {
 const sh = state.sheet;
+if (sh.stage === 'a2a_auth') return '筛电对话授权';
 if (sh.stage === 'auth') return '登录筛电';
 if (sh.stage === 'address_form') return '新增收货地址';
 if (sh.stage === 'address_pick') return '选择收货地址';
@@ -738,7 +695,6 @@ return '购物车';
 function renderChrome() {
 const snap = activeSnap();
 const count = cartTotalCount();
-const viewingOld = !isMulti() && state.historyIdx >= 0 && state.historyIdx < state.history.length - 1;
 const expandedRec = !SH.open && !state.inDetail && snap.view === 'recommendations' && state.trioOpen >= 0;
 const canPopPage = state.pageStack.length > 0;
 const shared = !SH.open && !state.inDetail && snap.view === 'recommendations' && !expandedRec && Array.isArray(snap.payload?.shared) ? snap.payload.shared : [];
@@ -748,19 +704,14 @@ const aboutTerms = isAnalysisRoot
 ? [snap.payload?.in_stock ?? snap.payload?.here ? '筛电在售' : '筛电未上架']
 : (shared.length ? [`${recCount} 款均符合`, ...shared] : []);
 const heading = SH.open ? tradeHeading() : (state.inDetail ? '商品详情' : (isAnalysisRoot ? '选购分析' : (snap.view === 'recommendations' ? (snap.payload?.title || '推荐') : snap.title)));
-const histItems = state.history.slice().reverse().map((h, revIdx) => {
-const idx = state.history.length - 1 - revIdx;
-const on = (state.historyIdx < 0 && idx === state.history.length - 1) || state.historyIdx === idx;
-return `<button type="button" class="sd-hist-item${on ? ' on' : ''}" data-hist="${idx}"><span>${esc(h.title)}</span><small>#${h.rev} ${esc(h.ts || '')}</small></button>`;
-}).join('');
 const backLbl = state.inDetail && state.detailBackLabel ? state.detailBackLabel : '';
 const backBtn = canPopPage
 ? (backLbl ? `<button type="button" class="sd-back-btn labeled" data-mc="back" aria-label="${esc(backLbl)}">${IC.back}<span>${esc(backLbl)}</span></button>` : `<button type="button" class="sd-back-btn" data-mc="back" aria-label="返回上一页">${IC.back}</button>`)
 : (expandedRec
 ? `<button type="button" class="sd-back-btn" data-trio="close" aria-label="返回全部推荐">${IC.back}</button>`
-: (viewingOld ? `<button type="button" class="sd-back-btn" data-chrome="latest" aria-label="回到最新">${IC.back}</button>` : ''));
+: '');
 const hideLogin = state.mcpSigned || (SH.open && SH.stage === 'auth');
-const cartOn = SH.open && SH.tab === 'cart' && SH.stage !== 'auth' && SH.stage !== 'customer_service';
+const cartOn = SH.open && SH.tab === 'cart' && !['auth', 'a2a_auth', 'customer_service'].includes(SH.stage);
 const boughtOn = SH.open && ['bought', 'address', 'me'].includes(SH.tab);
 chromeEl.innerHTML = `
 <div class="sd-brand">
@@ -770,16 +721,11 @@ ${aboutTerms.length ? `<p class="sd-about">${aboutTerms.map((s) => `<span>${esc(
 ${state.online ? '' : (state.connecting ? '<span class="sd-conn-pill" role="status">连接中…</span>' : '<button type="button" class="sd-offline-pill" data-chrome="reconnect" role="status">本地服务已断开 · 重连</button>')}
 </div>
 <div class="sd-chrome-right">
-${!isMulti() && state.history.length > 1 ? `
-<div class="sd-hist-wrap">
-<button type="button" class="sd-pill-btn" data-chrome="toggle-hist" aria-expanded="${state.historyOpen}">${IC.hist}<span>历史卡片 (${state.history.length})</span></button>
-${state.historyOpen ? `<div class="sd-hist-pop" role="menu">${histItems}</div>` : ''}
-</div>` : ''}
 ${!hideLogin ? `<button type="button" class="sd-pill-btn hot" data-chrome="login">${IC.user}<span>登录</span></button>` : ''}
 <button type="button" class="sd-pill-btn${cartOn ? ' on' : ''}" data-chrome="cart"${cartOn ? ' aria-current="page"' : ''}>${IC.bag}<span>购物车</span><span class="badge">${count || ''}</span></button>
 <button type="button" class="sd-pill-btn${boughtOn ? ' on' : ''}" data-chrome="bought"${boughtOn ? ' aria-current="page"' : ''}><span>订单·我的</span></button>
 </div>`;
-if (state.a2aAuthUrl && !state.a2aDismissed) {
+if (state.a2aAuthUrl && !state.a2aDismissed && !(SH.open && SH.stage === 'a2a_auth')) {
 a2aEl.innerHTML = `<div class="sd-a2a-banner" role="region" aria-label="对话授权提示"><span>对话检索需要完成一次筛电授权（不影响当前卡片购物车操作）</span><a href="${esc(state.a2aAuthUrl)}" ${EXT}>前往授权</a><button type="button" data-chrome="dismiss-a2a">稍后</button></div>`;
 } else {
 a2aEl.innerHTML = '';
@@ -2336,7 +2282,7 @@ SH.stage = stage || 'cart';
 SH.activeOrderSn = orderSn || '';
 SH.returning = false;
 SH.notice = '';
-if (stage === 'customer_service') { renderChrome(); renderSheet(); return; }
+if (stage === 'customer_service' || stage === 'a2a_auth') { renderChrome(); renderSheet(); return; }
 if (stage === 'auth') { openAuthView(); return; }
 if (!state.mcpSigned) {
 state.afterAuth = { tab: SH.tab, stage: SH.stage, orderSn: orderSn || '' };
@@ -2360,6 +2306,13 @@ await loadCart();
 async function hydrateRootTrade() {
 const kind = state.rootTradeKind;
 if (!kind) return;
+if (kind === 'auth' && getA2aAuthUrl()) {
+SH.open = true;
+SH.tab = 'cart';
+SH.stage = 'a2a_auth';
+renderSheet();
+return;
+}
 const raw = state.payload?.raw_data || {};
 const ordSn = String(raw.order_sn || raw.order_id || state.payload?.order_sn || '');
 const map = {
@@ -2378,6 +2331,13 @@ await enterTradeTarget(tab, stage, sn);
 function bootRootTradeView() {
 const kind = state.rootTradeKind;
 if (!kind) return;
+if (kind === 'auth' && getA2aAuthUrl()) {
+SH.open = true;
+SH.tab = 'cart';
+SH.stage = 'a2a_auth';
+SH.activeOrderSn = '';
+return;
+}
 const raw = state.payload?.raw_data || {};
 const ordSn = String(raw.order_sn || raw.order_id || state.payload?.order_sn || '');
 const map = {
@@ -2520,11 +2480,24 @@ const subTabs = `<div class="mc-tabs" role="tablist">
 <button type="button" role="tab" data-sh-tab="address" aria-selected="${sh.tab === 'address'}">收货地址</button>
 <button type="button" role="tab" data-sh-tab="me" aria-selected="${sh.tab === 'me'}">账号</button>
 </div>`;
-if (!state.online && !state.connecting && state.rootTradeKind && !sh.cartLoaded && !sh.orders && !sh.bill && sh.stage !== 'customer_service') {
+if (!state.online && !state.connecting && state.rootTradeKind && !sh.cartLoaded && !sh.orders && !sh.bill && sh.stage !== 'customer_service' && sh.stage !== 'a2a_auth') {
 stageEl.innerHTML = renderOfflineTradeSnapshot();
 return;
 }
-if (sh.stage === 'auth') {
+if (sh.stage === 'a2a_auth') {
+const a2aUrl = getA2aAuthUrl();
+bodyHtml = state.a2aSigned
+? `<div class="mc-tile mc-auth">${sieveSvg('static')}<h2>对话授权已完成</h2>
+<p style="color:var(--soft);font-size:14px">已授权筛电商城对话检索，可回到左侧对话继续操作</p>
+<button type="button" class="mc-main" data-a2a-done="1">复制「已登录」继续对话</button>
+</div>`
+: `<div class="mc-tile mc-auth">${sieveSvg('static')}<h2>完成筛电对话授权</h2>
+<p style="color:var(--soft);font-size:14px">扫码或点击下方按钮完成本次对话的筛电商城授权${state.mcpSigned ? '（卡片内购物车/订单已登录，无需重复登录）' : ''}</p>
+${a2aUrl ? `<div class="qr-box">${renderQrSvg(a2aUrl, '筛电对话授权二维码')}<p>使用手机扫码或点击下方按钮打开官方授权页</p></div>
+<a class="mc-main" href="${esc(a2aUrl)}" ${EXT}>前往完成授权 ↗</a>` : '<p class="mc-hint">未获取到对话授权链接，请在左侧对话重试</p>'}
+<button type="button" class="mc-minor" data-a2a-done="1">我已授权，复制「已登录」</button>
+</div>`;
+} else if (sh.stage === 'auth') {
 const a = sh.auth;
 const qrUrl = a?.verification_url || a?.pc_url || '';
 const h5Url = safeHttps(a?.verification_url);
@@ -2816,9 +2789,6 @@ return;
 const chromeBtn = t.closest('[data-chrome]');
 if (chromeBtn) {
 const act = ga(chromeBtn, 'data-chrome');
-if (act === 'toggle-hist') { state.historyOpen = !state.historyOpen; renderChrome(); return; }
-state.historyOpen = false;
-if (act === 'latest') { state.historyIdx = -1; state.trioOpen = -1; state.inDetail = false; state.exp.idx = -1; renderChrome(); renderStage(); prefetchRecommendations(); return; }
 if (act === 'dismiss-a2a') { state.a2aDismissed = true; renderChrome(); return; }
 if (act === 'reconnect') {
 await copyText('请重新启动筛电购物卡片的本地实时服务');
@@ -2844,17 +2814,14 @@ if (act === 'cart') { if (SH.open && SH.tab === 'cart' && SH.stage === 'cart') r
 if (act === 'bought') { if (SH.open && ['bought', 'address', 'me'].includes(SH.tab) && !SH.activeOrderSn && SH.stage === 'cart') return; openSheet('bought', 'cart'); return; }
 return;
 }
-const histBtn = t.closest('[data-hist]');
-if (histBtn) {
-state.historyIdx = Number(ga(histBtn, 'data-hist'));
-state.historyOpen = false;
-state.trioOpen = -1;
-state.inDetail = false;
-state.exp.idx = -1;
-state.studyTab = 'sides';
-renderChrome();
-renderStage();
-prefetchRecommendations();
+const a2aDone = t.closest('[data-a2a-done]');
+if (a2aDone) {
+await copyText('已登录');
+showToast('已复制「已登录」，粘贴到左侧对话发送即可继续', { ms: 5000 });
+const prevTxt = a2aDone.textContent;
+a2aDone.textContent = '已复制，去左侧发送';
+clearTimeout(a2aDone._t);
+a2aDone._t = setTimeout(() => { if (a2aDone.isConnected) a2aDone.textContent = prevTxt; }, 2500);
 return;
 }
 const promptBtn = t.closest('[data-copy-prompt]');
@@ -3279,7 +3246,6 @@ document.addEventListener('keydown', (ev) => {
 if (ev.key === 'Escape') {
 if (state.pageStack.length) popPage();
 else if (state.trioOpen >= 0) closeTrioItem();
-else if (state.historyOpen) { state.historyOpen = false; renderChrome(); }
 }
 });
 bootRootTradeView();

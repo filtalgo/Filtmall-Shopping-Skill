@@ -1259,9 +1259,8 @@ def _select_single_card(
                 title='登录筛电',
                 summary=str(payload.get('message') or '请前往筛电完成授权'),
                 url=a2a_auth_url,
+                raw_data={'a2a_auth_url': a2a_auth_url} if a2a_auth_url else None,
             )
-            if a2a_auth_url:
-                view_payload['raw_data'] = {'a2a_auth_url': a2a_auth_url}
             history_title = '登录筛电'
             alias_keys.append('login_file')
 
