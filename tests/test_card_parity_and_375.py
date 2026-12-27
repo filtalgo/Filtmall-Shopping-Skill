@@ -341,6 +341,9 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
             "dimNames.length > 1 ? `<em>",
             'const rec = sku?.record || sku?.regulatory_evidence || item.certificate || null;',
             'Boolean(r.other_spec ?? r.other)',
+            'shape-rendering="crispEdges" stroke="none" stroke-width="0"',
+            "const existing = sheetHostEl.querySelector('.sd-basket');",
+            "const detTitle = spu?.title || item.title || '商品';",
         ):
             self.assertIn(token, self.app)
         for css_tok in (
@@ -348,6 +351,7 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
             '.fold-text .cut',
             '.grow[aria-expanded=true] path{transform:rotate(180deg)}',
             '.sd-conn-pill',
+            '.qr-box .qr-svg,.qr-box .qr-svg *{stroke:none;stroke-width:0}',
         ):
             self.assertIn(css_tok, self.css)
 

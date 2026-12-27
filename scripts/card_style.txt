@@ -379,6 +379,7 @@ to{opacity:1;transform:none}}
 .qr-box{text-align:center;padding:6px 0}
 .qr-box>strong{display:block;font-size:30px;font-weight:600;line-height:1.25;font-variant-numeric:tabular-nums}
 .qr-box .qr-svg{display:block;margin:10px auto;width:min(208px,45dvh);max-width:min(208px,45dvh);max-height:min(208px,45dvh);height:auto;border-radius:16px;background:#fff;box-shadow:0 0 0 1px var(--line)}
+.qr-box .qr-svg,.qr-box .qr-svg *{stroke:none;stroke-width:0}
 .qr-box .user-code{display:inline-block;margin:4px 0 6px;padding:5px 14px;border-radius:10px;background:var(--bubble);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:18px;font-weight:700;letter-spacing:.12em}
 .qr-box p{color:var(--soft);font-size:13.5px;line-height:1.5}
 .paying-end{padding:26px 0;text-align:center}

@@ -756,7 +756,7 @@ for (let x = 0; x < n; x++) {
 if (code.isDark(y, x)) d += `M${x + 4} ${y + 4}h1v1h-1z`;
 }
 }
-return `<svg class="qr-svg" role="img" aria-label="${esc(label || '二维码')}" viewBox="0 0 ${n + 8} ${n + 8}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+return `<svg class="qr-svg" role="img" aria-label="${esc(label || '二维码')}" viewBox="0 0 ${n + 8} ${n + 8}" shape-rendering="crispEdges" stroke="none" stroke-width="0"><rect width="100%" height="100%" fill="#fff" stroke="none" stroke-width="0"/><path d="${d}" fill="#000" stroke="none" stroke-width="0"/></svg>`;
 } catch {
 return '<p class="hint">暂时无法生成二维码，请直接点击下方官方链接。</p>';
 }
@@ -1943,10 +1943,11 @@ storeMeta ? `<div><dt>店铺</dt><dd>${esc(storeMeta)}</dd></div>` : '',
 makerVals.length ? `<div><dt>生产</dt><dd>${esc(makerVals.join(' · '))}</dd></div>` : '',
 ].filter(Boolean).join('');
 const mallUrl = safeHttps(sku?.url || item.url);
+const detTitle = spu?.title || item.title || '商品';
 const activeCartRow = (state.sheet.cart || []).find((c) => String(c.skuId) === String(selectedSkuId));
-const leftShots = gallery.length ? gallery.map((u) => imgTag(u, 'det-shot', item.title)).join('') : '<div class="photo-empty" style="min-height:240px">暂无主图</div>';
+const leftShots = gallery.length ? gallery.map((u) => imgTag(u, 'det-shot', detTitle)).join('') : '<div class="photo-empty" style="min-height:240px">暂无主图</div>';
 const taleTags = detailImages.slice(0, 12).map((u) => imgTag(u, 'det-tale', '')).join('');
-detailHostEl.innerHTML = `<div class="sd-overlay" role="dialog" aria-modal="true" aria-label="${esc(item.title || '商品详情')}">
+detailHostEl.innerHTML = `<div class="sd-overlay" role="dialog" aria-modal="true" aria-label="${esc(detTitle)}">
 <div class="scrim" data-det="close"></div>
 <div class="sd-detail-shell full">
 <button type="button" class="grow" data-det="close" aria-label="收起详情" aria-expanded="true">${IC.grow}</button>
@@ -1956,7 +1957,7 @@ ${taleTags}
 </div>
 <div class="sd-detail-right">
 <div class="sd-detail-scroll">
-<h2>${esc(item.title || '商品')}</h2>
+<h2>${esc(detTitle)}</h2>
 <p class="price">${esc(currentPrice)}${Number.isFinite(currentStock) && currentStock > 0 && currentStock <= 10 ? `<small class="gone">仅剩 ${currentStock} 件</small>` : ''}</p>
 ${pickerHtml}
 ${variantNote ? `<p class="variant-note">${esc(variantNote)}</p>` : ''}
@@ -2899,11 +2900,29 @@ return `<div class="home${isDef ? ' on' : ''}"><b>${esc(a.name || a.recipient_na
 </div>`;
 footHtml = `<div class="leave"><span>已登录筛电账号${state.memberTail ? `（尾号 ${esc(state.memberTail)}）` : ''}</span><button type="button" class="${outArmed ? 'armed' : ''}" data-sh="logout">${outArmed ? '再点一次，退出' : '退出登录'}</button></div>`;
 }
+const viewKey = `${sh.tab}:${sh.stage}:${sh.activeOrderSn}:${sh.returning ? 1 : 0}`;
+const footerHtml = `<p class="notice" role="status">${esc(sh.notice)}</p>${footHtml}`;
+const existing = sheetHostEl.querySelector('.sd-basket');
+if (existing) {
+const hEl = existing.querySelector(':scope > header');
+const pEl = existing.querySelector(':scope > .page');
+const fEl = existing.querySelector(':scope > footer');
+if (hEl && pEl && fEl) {
+const keepScroll = existing.dataset.view === viewKey;
+const prevTop = keepScroll ? pEl.scrollTop : 0;
+existing.dataset.view = viewKey;
+hEl.innerHTML = headHtml;
+pEl.innerHTML = bodyHtml;
+fEl.innerHTML = footerHtml;
+pEl.scrollTop = keepScroll ? prevTop : 0;
+return;
+}
+}
 sheetHostEl.innerHTML = `<div class="sd-veil" data-sh="close"></div>
-<aside class="sd-basket" role="dialog" aria-modal="true" aria-label="筛电购物面板">
+<aside class="sd-basket" data-view="${esc(viewKey)}" role="dialog" aria-modal="true" aria-label="筛电购物面板">
 <header>${headHtml}</header>
 <div class="page">${bodyHtml}</div>
-<footer><p class="notice" role="status">${esc(sh.notice)}</p>${footHtml}</footer>
+<footer>${footerHtml}</footer>
 </aside>`;
 }
 document.addEventListener('click', async (ev) => {
@@ -3055,7 +3074,7 @@ addToCart(selectedSkuId || item.sku_id, item.goods_id || item.goodsId, item.titl
 return;
 }
 if (act === 'ask') {
-const name = state.detail.item?.title || state.detail.item?.name || '这款商品';
+const name = state.detail.spu?.title || state.detail.item?.title || state.detail.item?.name || '这款商品';
 await copyText(name);
 showToast(`已复制「${name}」，可粘贴到左侧对话继续提问`);
 return;
