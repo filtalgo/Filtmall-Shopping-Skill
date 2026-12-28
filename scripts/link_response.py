@@ -9,7 +9,7 @@ from urllib.request import Request, build_opener, HTTPRedirectHandler
 import env_origin
 import runtime_env
 
-CLIENT_VERSION = '3.1.2'
+CLIENT_VERSION = '3.1.3'
 
 
 def _default_gateway_origin():
