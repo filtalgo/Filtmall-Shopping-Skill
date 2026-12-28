@@ -743,9 +743,11 @@ class SingleCardIntegrationTests(unittest.TestCase):
         # Verify live single_mode writes public product cards (recommendations/welcome/etc.) as 0o644/0o755
         # while standalone_commerce (login/cart/checkout) and md/ files remain strictly 0o600/0o700.
         chmod_calls = []
+        real_set_posix_mode = service._set_posix_mode
 
         def fake_chmod(path, mode):
             chmod_calls.append((Path(path), mode))
+            real_set_posix_mode(path, mode)
 
         client_pub = StubClient(self.state_dir, sends=[_product_reply()])
         with patch.object(service, '_set_posix_mode', side_effect=fake_chmod):
@@ -805,9 +807,11 @@ class SingleCardIntegrationTests(unittest.TestCase):
         ws_cards = self.out_dir.parent / 'workspace' / 'filtmall-cards'
         ws_cards.mkdir(parents=True, exist_ok=True)
         chmod_calls = []
+        real_set_posix_mode = service._set_posix_mode
 
         def fake_chmod(path, mode):
             chmod_calls.append((Path(path), mode))
+            real_set_posix_mode(path, mode)
 
         client = StubClient(self.state_dir, sends=[_product_reply()])
         with patch.object(service, '_set_posix_mode', side_effect=fake_chmod):
