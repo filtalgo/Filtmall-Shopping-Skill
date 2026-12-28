@@ -1293,6 +1293,14 @@ def _select_single_card(
     return state, alias_keys
 
 
+PUBLIC_DISPLAY_VIEWS = frozenset({'recommendations', 'detail', 'compare', 'analysis', 'candidates', 'welcome'})
+
+
+def _set_posix_mode(path, mode):
+    if os.name != 'nt':
+        os.chmod(path, mode)
+
+
 def write_outputs(payload, request, default_out_dir, *, client=None, live_ctx=None):
     """按所选格式保存商品和购物车产物，正文单独保存。"""
     started = time.monotonic()
@@ -1303,25 +1311,27 @@ def write_outputs(payload, request, default_out_dir, *, client=None, live_ctx=No
     for key in OUTPUT_PATH_KEYS:
         if key in request:
             custom[key] = request[key]
-    def private_directory(path):
+    def ensure_directory(path, mode=0o700):
         try:
-            path.mkdir(mode=0o700)
+            path.mkdir(mode=mode)
+            _set_posix_mode(path, mode)
         except FileNotFoundError:
-            private_directory(path.parent)
-            private_directory(path)
+            ensure_directory(path.parent, mode)
+            ensure_directory(path, mode)
         except FileExistsError:
             if not path.is_dir():
                 raise
-    def private_write(target, content, *, allow_replace=False):
-        private_directory(target.parent)
+    def write_file(target, content, *, allow_replace=False, public=False):
+        dir_mode = 0o755 if public else 0o700
+        file_mode = 0o644 if public else 0o600
+        ensure_directory(target.parent, dir_mode)
         fd, temporary = tempfile.mkstemp(dir=target.parent, prefix='.commerce-')
         try:
             with os.fdopen(fd, 'w', encoding='utf8') as stream:
                 stream.write(content)
                 stream.flush()
                 os.fsync(stream.fileno())
-            if os.name != 'nt':
-                os.chmod(temporary, 0o600)
+            _set_posix_mode(temporary, file_mode)
             if allow_replace or target in overwritable:
                 os.replace(temporary, target)
             else:
@@ -1346,9 +1356,9 @@ def write_outputs(payload, request, default_out_dir, *, client=None, live_ctx=No
     answer = payload.pop('answer', '')
     fmt = payload.pop('_format', 'md')
     budget = payload.pop('_image_budget', None)
-    def save(target, content, *, allow_replace=False):
+    def save(target, content, *, allow_replace=False, public=False):
         try:
-            private_write(target, content, allow_replace=allow_replace)
+            write_file(target, content, allow_replace=allow_replace, public=public)
             return True
         except OSError:
             payload['presentation_status'] = 'failed'
@@ -1397,7 +1407,17 @@ def write_outputs(payload, request, default_out_dir, *, client=None, live_ctx=No
                 explicit_card_path = Path(custom['fragment_path']).expanduser().resolve()
             card_path = explicit_card_path or (directory / 'turns' / ('turn-' + stamp) / ('%s-%s.html' % (card_name, time.strftime('%m%d-%H%M'))))
             shell_html = card_kit.build_single_card_shell(written_state, title=card_name)
-            if save(card_path, shell_html, allow_replace=bool(explicit_card_path)):
+            is_public_card = single_state.get('view') in PUBLIC_DISPLAY_VIEWS
+            if os.name != 'nt' and is_public_card and explicit_card_path is None:
+                # 若同会话首轮曾写出私有卡将 conversation/turns 建为 0o700，仅放行这两个容器目录到 0o755；
+                # 绝不触碰 out_dir 外部父目录，也不动 md/ 或私有 turn-* 子目录的 0o700。
+                for ancestor in (directory, directory / 'turns'):
+                    try:
+                        if ancestor.is_dir() and (ancestor.stat().st_mode & 0o777) == 0o700:
+                            _set_posix_mode(ancestor, 0o755)
+                    except OSError:
+                        pass
+            if save(card_path, shell_html, allow_replace=bool(explicit_card_path), public=is_public_card):
                 payload['html_file'] = str(card_path)
                 if fmt == 'widget':
                     payload['fragment_file'] = str(card_path)
@@ -1430,14 +1450,14 @@ def write_outputs(payload, request, default_out_dir, *, client=None, live_ctx=No
             p3_html = payload.pop(p3_kind + '_content')
             if p3_html and (payload.get('host_profile') or {}).get('cards') != 'none' and fmt in ('widget', 'html'):
                 target = target_path(p3_kind + '_path', suffix)
-                if save(target, p3_html):
+                if save(target, p3_html, public=True):
                     payload[p3_kind + '_file'] = str(target)
                     payload.setdefault('html_file', str(target))
         if 'welcome_content' in payload:
             welcome_html = payload.pop('welcome_content')
             if welcome_html and (payload.get('host_profile') or {}).get('cards') != 'none' and fmt in ('widget', 'html'):
                 target = target_path('welcome_path', 'welcome.html')
-                if save(target, welcome_html):
+                if save(target, welcome_html, public=True):
                     payload['welcome_file'] = str(target)
                     payload['html_file'] = str(target)
                     if fmt == 'html':
@@ -1460,12 +1480,12 @@ def write_outputs(payload, request, default_out_dir, *, client=None, live_ctx=No
             fragment = payload.pop('cards_html')
             if fmt == 'html':
                 target = target_path('page_path', 'page.html')
-                if save(target, html_page(fragment, '商品推荐')):
+                if save(target, html_page(fragment, '商品推荐'), public=True):
                     payload['page_file'] = str(target)
                     payload['html_file'] = str(target)
             else:
                 target = target_path('fragment_path', 'fragment.html')
-                if save(target, fragment):
+                if save(target, fragment, public=True):
                     payload['fragment_file'] = str(target)
                     payload['html_file'] = str(target)
         elif 'cards_markdown' in payload:

@@ -815,12 +815,16 @@ const factsHtml = [
 ...(butLine ? [`<li class="no">${hexMark('no')}<span><b>留意</b>${esc(butLine)}</span></li>`] : []),
 ].join('');
 return `<article class="trio-card" data-trio-card="${idx}" data-trio="open" data-idx="${idx}">
+<div class="trio-head">
 <div class="trio-photo">${photoHtml}<span class="trio-no">${idx + 1}</span></div>
-<div class="trio-body">
+<div class="trio-meta">
 <h3 class="trio-title">${esc(item.short_name || item.title || '商品')}</h3>
 ${item.sub ? `<p class="trio-sub">${esc(item.sub)}</p>` : ''}
 <p class="trio-cash"><span class="yen">${esc(price)}</span>${item.unit_price ? `<small>${esc(item.unit_price)}</small>` : ''}${item.origin_price ? `<small><s>${esc(yuanText(item.origin_price))}</s></small>` : ''}${availText ? `<small class="gone">${esc(availText)}</small>` : ''}</p>
 <p class="trio-save">${save ? `<b>省 ${esc(save.diff)}</b>${esc(save.platform)}同款 ${esc(save.compText)}` : ''}</p>
+</div>
+</div>
+<div class="trio-body">
 <p class="trio-must">${mustHtml}</p>
 ${factsHtml ? `<ul class="facts">${factsHtml}</ul>` : ''}
 <div class="trio-acts">

@@ -223,6 +223,12 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
     def test_pitfall_5_375px_zero_horizontal_scroll_guards(self):
         self.assertIn('overflow-x:clip', self.css)
         self.assertIn('grid-template-columns:repeat(auto-fit,minmax(96px,1fr))', self.css)
+        self.assertIn('.sd-brand{flex:1 1 100%;width:100%;flex-wrap:wrap', self.css)
+        self.assertIn('.sd-chrome-right{flex:1 1 100%;width:100%;margin-left:0;justify-content:flex-start;gap:6px;flex-wrap:nowrap}', self.css)
+        self.assertIn('.trio-head{display:grid;grid-template-columns:92px minmax(0,1fr);gap:12px;align-items:center}', self.css)
+        self.assertIn('.trio-body{display:block;width:100%;padding-top:8px}', self.css)
+        self.assertIn('class="trio-head"', self.app)
+        self.assertIn('class="trio-meta"', self.app)
         self.assertRegex(self.css, r'@media\s*\(max-width:380px\)\{[^}]*\.region-grid\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)\}')
 
     def test_pitfall_6_single_screen_sheet_and_qr_cap(self):

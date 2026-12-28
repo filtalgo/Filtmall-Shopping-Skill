@@ -739,6 +739,65 @@ class SingleCardIntegrationTests(unittest.TestCase):
         self.assertIn('功效', keys)
         self.assertNotIn('备案/批准文号/注册证号', keys)
 
+    def test_live_multi_card_public_vs_private_posix_permissions(self):
+        # Verify live single_mode writes public product cards (recommendations/welcome/etc.) as 0o644/0o755
+        # while standalone_commerce (login/cart/checkout) and md/ files remain strictly 0o600/0o700.
+        chmod_calls = []
+
+        def fake_chmod(path, mode):
+            chmod_calls.append((Path(path), mode))
+
+        client_pub = StubClient(self.state_dir, sends=[_product_reply()])
+        with patch.object(service, '_set_posix_mode', side_effect=fake_chmod):
+            res_pub = service.handle(
+                client_pub,
+                {'op': 'send', 'conversation': 'conv-perm-pub', 'text': '推荐一款保湿面膜', 'host': 'workbuddy'},
+                'md',
+                str(self.out_dir),
+            )
+        card_path = Path(res_pub['html_file'])
+        md_dir = Path(res_pub['display_file']).parent
+        self.assertIn((card_path.parent, 0o755), chmod_calls)
+        self.assertIn((md_dir, 0o700), chmod_calls)
+        self.assertFalse(any(p == self.out_dir for p, _ in chmod_calls))
+        pub_file_modes = [mode for p, mode in chmod_calls if p.name.startswith('.commerce-')]
+        self.assertEqual(pub_file_modes[0], 0o644)  # public recommendations HTML card
+        self.assertTrue(all(m == 0o600 for m in pub_file_modes[1:]))  # display/brief/answer
+
+        # Private standalone_commerce auth card (login_file) stays 0o600 / 0o700.
+        chmod_calls.clear()
+        client_login = StubClient(self.state_dir, sends=[{
+            'ok': True,
+            'status': 'authorization_required',
+            'authorization_url': 'https://pre-v3-gateway.filtalgo.com/oauth/authorize?grant=perm1',
+            'message': '请前往筛电完成授权',
+        }])
+        with patch.object(service, '_set_posix_mode', side_effect=fake_chmod):
+            res_login = service.handle(
+                client_login,
+                {'op': 'send', 'conversation': 'conv-perm-login', 'text': '看看购物车', 'host': 'workbuddy'},
+                'md',
+                str(self.out_dir),
+            )
+        login_path = Path(res_login['login_file'])
+        self.assertIn((login_path.parent, 0o700), chmod_calls)
+        login_file_modes = [mode for p, mode in chmod_calls if p.name.startswith('.commerce-')]
+        self.assertTrue(login_file_modes and all(m == 0o600 for m in login_file_modes))
+
+        # On real POSIX (Linux CI), assert actual filesystem stat bits too.
+        if os.name != 'nt':
+            client_real = StubClient(self.state_dir, sends=[_product_reply()])
+            res_real = service.handle(
+                client_real,
+                {'op': 'send', 'conversation': 'conv-perm-real', 'text': '推荐一款保湿面膜', 'host': 'workbuddy'},
+                'md',
+                str(self.out_dir),
+            )
+            self.assertEqual(Path(res_real['html_file']).stat().st_mode & 0o777, 0o644)
+            self.assertEqual(Path(res_real['html_file']).parent.stat().st_mode & 0o777, 0o755)
+            self.assertEqual(Path(res_real['display_file']).stat().st_mode & 0o777, 0o600)
+            self.assertEqual(Path(res_real['display_file']).parent.stat().st_mode & 0o777, 0o700)
+
 
 if __name__ == '__main__':
     unittest.main()

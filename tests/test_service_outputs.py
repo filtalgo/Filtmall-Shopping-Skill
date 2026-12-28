@@ -512,5 +512,95 @@ class OutputTests(unittest.TestCase):
             self.assertNotIn('科尔沁手撕风干牛肉干200g', display_ref)
             self.assertEqual(out_ref.get('card_source'), 'session-library')
 
+    @unittest.skipIf(os.name == 'nt', 'Unix permissions')
+    def test_public_product_html_cards_use_0644_0755_while_private_files_stay_0600(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            root.chmod(0o775)
+            out_pub = {
+                'cards_html': '<section>推荐商品</section>',
+                'detail_content': '<!doctype html><section>详情</section>',
+                'welcome_content': '<!doctype html><section>欢迎</section>',
+                'display_content': '正文内容',
+                'brief_content': '简短摘要',
+                'answer': '远端答复',
+                'host_profile': {'cards': 'required'},
+                '_format': 'html',
+            }
+            out_priv = {
+                'login_content': '<!doctype html><section>登录</section>',
+                'checkout_content': '<!doctype html><section>结算</section>',
+                'cart_content': '<!doctype html><section>购物车</section>',
+                'display_content': '私有正文',
+                'answer': '私有答复',
+                'host_profile': {'cards': 'required'},
+                '_format': 'html',
+            }
+            previous_umask = os.umask(0o077)
+            try:
+                service.write_outputs(out_pub, {'conversation': 'pub-posix'}, str(root))
+                service.write_outputs(out_priv, {'conversation': 'priv-posix'}, str(root))
+            finally:
+                os.umask(previous_umask)
+            # Pre-existing parent permissions are never tightened.
+            self.assertEqual(root.stat().st_mode & 0o777, 0o775)
+            # Public product HTML cards are world-readable (0o644) in 0o755 dirs.
+            for key in ('page_file', 'detail_file', 'welcome_file'):
+                path = Path(out_pub[key])
+                self.assertEqual(path.stat().st_mode & 0o777, 0o644, key)
+                self.assertEqual(path.parent.stat().st_mode & 0o777, 0o755, key)
+            # Markdown files in public conversation still stay 0o600.
+            for key in ('display_file', 'brief_file', 'answer_file'):
+                self.assertEqual(Path(out_pub[key]).stat().st_mode & 0o777, 0o600, key)
+            # Sensitive / private outputs remain strictly 0o600 inside 0o700 dir.
+            for key in ('login_file', 'checkout_file', 'cart_file', 'display_file', 'answer_file'):
+                path = Path(out_priv[key])
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600, key)
+                self.assertEqual(path.parent.stat().st_mode & 0o777, 0o700, key)
+
+    def test_posix_permission_modes_dispatched_for_public_vs_private_outputs(self):
+        chmod_calls = []
+
+        def fake_chmod(path, mode):
+            chmod_calls.append((Path(path), mode))
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            out = {
+                'cards_html': '<section>推荐商品</section>',
+                'detail_content': '<!doctype html><section>详情</section>',
+                'welcome_content': '<!doctype html><section>欢迎</section>',
+                'login_content': '<!doctype html><section>登录</section>',
+                'checkout_content': '<!doctype html><section>结算</section>',
+                'display_content': '正文内容',
+                'brief_content': '简短摘要',
+                'answer': '远端答复',
+                'host_profile': {'cards': 'required'},
+                '_format': 'html',
+            }
+            with patch.object(service, '_set_posix_mode', side_effect=fake_chmod):
+                service.write_outputs(out, {'conversation': 'pub-priv-dispatch'}, str(root))
+
+            # Pre-existing parent dir must never be chmod-ed.
+            self.assertFalse(any(p == root for p, _ in chmod_calls))
+            file_modes = [mode for p, mode in chmod_calls if p.name.startswith('.commerce-')]
+            self.assertEqual(file_modes.count(0o644), 3)  # detail, welcome, page
+            self.assertEqual(file_modes.count(0o600), 5)  # checkout, login, display, brief, answer
+            # Public-only run creates conversation directory with 0o755.
+            chmod_calls.clear()
+            out_pub = {
+                'cards_html': '<section>推荐商品</section>',
+                'display_content': '正文内容',
+                'host_profile': {'cards': 'required'},
+                '_format': 'html',
+            }
+            with patch.object(service, '_set_posix_mode', side_effect=fake_chmod):
+                service.write_outputs(out_pub, {'conversation': 'pub-only-dispatch'}, str(root))
+            conv_dir = Path(out_pub['page_file']).parent
+            self.assertIn((conv_dir, 0o755), chmod_calls)
+            self.assertFalse(any(p == root for p, _ in chmod_calls))
+            pub_file_modes = [mode for p, mode in chmod_calls if p.name.startswith('.commerce-')]
+            self.assertEqual(pub_file_modes, [0o644, 0o600])
+
 
 if __name__ == '__main__': unittest.main()
