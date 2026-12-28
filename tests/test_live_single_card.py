@@ -846,6 +846,111 @@ class SingleCardIntegrationTests(unittest.TestCase):
             for key in ('display_file', 'brief_file', 'answer_file'):
                 self.assertEqual(Path(res[key]).stat().st_mode & 0o777, 0o600, key)
 
+    def test_orders_snapshot_payload_is_clean_and_rich(self):
+        conv = 'conv-orders-rich'
+        orders_reply = {
+            'ok': True,
+            'status': 'completed',
+            'answer': {'value': {'content': '已为你查到最近的订单记录。'}},
+            'orders': [{
+                'value': {
+                    'orders': [
+                        {
+                            'order_sn': 'O2026122800001',
+                            'status': 'CANCELLED',
+                            'payable_amount': 39.9,
+                            'created_at': '2026-12-27 09:15:22',
+                            'store_name': '筛电自营',
+                            'items': [{
+                                'title': '已取消旧订单商品',
+                                'quantity': 1,
+                                'spec': '{"默认":"默认"}',
+                                'thumbnail': 'https://img.alicdn.com/old.jpg',
+                            }],
+                        },
+                        {
+                            'order_sn': 'O2026122800002',
+                            'status': 'UNPAID',
+                            'payable_amount': 68.0,
+                            'created_at': '2026-12-28 11:20:05',
+                            'store_name': '科薇嫚官方旗舰店',
+                            'payment_url': 'https://m.filtalgo.com/pages/mine/payment/payOrder?order_sn=O2026122800002',
+                            'items': [
+                                {
+                                    'title': '科薇嫚玻尿酸保湿面膜',
+                                    'quantity': 2,
+                                    'spec': '{&quot;默认&quot;:&quot;默认&quot;}',
+                                    'thumbnail': 'https://img.alicdn.com/mask.jpg',
+                                },
+                                {
+                                    'title': '赠品小样',
+                                    'quantity': 1,
+                                    'spec': '{"规格":"15ml"}',
+                                },
+                            ],
+                        },
+                        {
+                            'order_sn': 'O2026122800003',
+                            'status': 'UNDELIVERED',
+                            'payable_amount': 129.5,
+                            'created_at': '2026-12-28 12:00:00',
+                            'items': [{
+                                'title': '三合一冲锋衣',
+                                'quantity': 1,
+                                'spec': '{"颜色":"曜石黑","尺码":"L"}',
+                                'image': 'https://img.alicdn.com/jacket.jpg',
+                            }],
+                        },
+                        {
+                            'order_sn': 'O2026122800004',
+                            'status': 'CANCELLED',
+                            'payable_amount': 19.9,
+                            'created_at': '2026-12-26 08:00:00',
+                            'items': [{'title': '第四笔已取消', 'quantity': 1}],
+                        },
+                    ]
+                }
+            }],
+        }
+        client = StubClient(self.state_dir, sends=[orders_reply])
+        res = service.handle(
+            client,
+            {'op': 'send', 'conversation': conv, 'text': '查看我的订单', 'host': 'workbuddy'},
+            'md',
+            str(self.out_dir),
+        )
+        self.assertTrue(res['ok'])
+        state = live.read_state(self.state_dir, conv)
+        self.assertEqual(state['view'], 'standalone_commerce')
+        p = state['payload']
+        self.assertEqual(p['kind'], 'orders')
+        # Clean summary: never dumps raw truncated markdown or HTML-escaped JSON specs
+        self.assertEqual(p['summary'], '共 4 笔订单 · 当前展示 3 笔')
+        self.assertNotIn('&quot;', p['summary'])
+        self.assertNotIn('##', p['summary'])
+        # Active orders sorted before cancelled, capped to default limit 3
+        items = p['items']
+        self.assertEqual(len(items), 3)
+        self.assertEqual([it['order_sn'] for it in items], ['O2026122800002', 'O2026122800003', 'O2026122800001'])
+        first = items[0]
+        self.assertEqual(first['raw_status'], 'UNPAID')
+        self.assertEqual(first['status'], '待付款')
+        self.assertEqual(first['amount'], '¥68.00')
+        self.assertEqual(first['title'], '科薇嫚玻尿酸保湿面膜')
+        self.assertEqual(first['item_count'], 2)
+        self.assertEqual(first['quantity'], 3)
+        self.assertEqual(first['image'], 'https://img.alicdn.com/mask.jpg')
+        self.assertEqual(first['spec'], '')  # stripped {&quot;默认&quot;:&quot;默认&quot;}
+        self.assertIn('order/detail?sn=O2026122800002', first['url'])
+        self.assertIn('payOrder?order_sn=O2026122800002', first['payment_url'])
+        second = items[1]
+        self.assertEqual(second['status'], '待发货')
+        self.assertEqual(second['spec'], '曜石黑 / L')
+        self.assertEqual(second['payment_url'], '')
+        third = items[2]
+        self.assertEqual(third['raw_status'], 'CANCELLED')
+        self.assertEqual(third['spec'], '')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -14,6 +14,7 @@ stdout: {"id":<请求序号>,"ok":true,"status":"completed","card_count":3,"disp
 """
 import argparse
 import hashlib
+import html
 import json
 import os
 import tempfile
@@ -25,6 +26,7 @@ import time
 import traceback
 import uuid
 from pathlib import Path
+from urllib.parse import quote
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SKILL_DIR / 'scripts'))
@@ -589,6 +591,52 @@ def _resolve_order_limit(request_text='', max_cards=0, all_cards=False):
     return commerce_render.DEFAULT_ORDER_LIMIT
 
 
+def _clean_order_spec(raw):
+    """清洗订单商品规格：去掉 HTML 转义和 {"默认":"默认"} 等默认占位 JSON。"""
+    if isinstance(raw, dict):
+        parts = [
+            commerce_render.clean(str(v))
+            for v in raw.values()
+            if v is not None and commerce_render.clean(str(v)) not in ('', '默认', '默认规格')
+        ]
+        return ' / '.join(parts)
+    if not isinstance(raw, str):
+        return ''
+    text = commerce_render.clean(html.unescape(raw))
+    if not text:
+        return ''
+    if (text.startswith('{') and text.endswith('}')) or (text.startswith('[') and text.endswith(']')):
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, dict):
+                return _clean_order_spec(parsed)
+            if isinstance(parsed, list):
+                parts = [
+                    commerce_render.clean(str(v))
+                    for v in parsed
+                    if v is not None and commerce_render.clean(str(v)) not in ('', '默认', '默认规格')
+                ]
+                return ' / '.join(parts)
+        except ValueError:
+            pass
+    return '' if text in ('默认', '默认规格') else text
+
+
+def _format_order_amount(raw):
+    if raw is None or isinstance(raw, bool):
+        return ''
+    if isinstance(raw, dict):
+        return commerce_render.money(raw, major=False) or ''
+    formatted = commerce_render.money(raw, major=True)
+    if formatted:
+        return formatted
+    text = commerce_render.clean(str(raw))
+    if text.startswith('¥'):
+        stripped = text[1:].strip()
+        return commerce_render.money(stripped, major=True) or text
+    return text
+
+
 def _plain_commerce_summary(text, limit=240):
     """Strip Markdown headings/escapes/links so standalone_commerce never leaks raw Markdown."""
     s = str(text or '')
@@ -725,31 +773,84 @@ def render(result, fmt, max_cards, all_cards=False, host_profile=None, cached_ca
                     out['orders_content'] = orders_md
                 elif not cards_none and o_html:
                     out['orders_content'] = o_html
+                all_orders = []
+                for doc in (result.get('orders') or []):
+                    val = doc.get('value') if isinstance(doc, dict) and isinstance(doc.get('value'), dict) else (doc if isinstance(doc, dict) else None)
+                    if not isinstance(val, dict):
+                        continue
+                    if isinstance(val.get('orders'), list):
+                        all_orders.extend(o for o in val['orders'] if isinstance(o, dict))
+                    elif val.get('order_sn') or val.get('sn') or val.get('orderId') or val.get('order_id'):
+                        all_orders.append(val)
+                total_count = len(all_orders)
+                active_orders = [o for o in all_orders if commerce_render.clean(o.get('status') or o.get('order_status')).upper() != 'CANCELLED']
+                cancelled_orders = [o for o in all_orders if commerce_render.clean(o.get('status') or o.get('order_status')).upper() == 'CANCELLED']
+                visible_orders = (active_orders + cancelled_orders)[:order_limit]
+                buyer_origin = cards.BUYER_MOBILE_ORIGIN.rstrip('/')
                 order_items = []
                 first_order_sn = ''
-                for doc in (result.get('orders') or []):
-                    val = doc.get('value') if isinstance(doc, dict) and isinstance(doc.get('value'), dict) else (doc if isinstance(doc, dict) else {})
-                    nested = val.get('orders') if isinstance(val.get('orders'), list) else [val]
-                    for o in nested:
-                        if not isinstance(o, dict):
-                            continue
-                        sn = str(o.get('order_sn') or o.get('sn') or o.get('orderId') or o.get('order_id') or '').strip()
-                        if sn and not first_order_sn:
-                            first_order_sn = sn
-                        order_items.append({
-                            'order_sn': sn,
-                            'status': str(o.get('status_label') or o.get('status') or ''),
-                            'total': str(o.get('total_display') or o.get('payable') or o.get('total') or ''),
-                        })
-                        if len(order_items) >= order_limit:
-                            break
-                    if len(order_items) >= order_limit:
-                        break
+                for o in visible_orders:
+                    sn = commerce_render.clean(o.get('order_sn') or o.get('sn') or o.get('orderId') or o.get('order_id'))
+                    if sn and not first_order_sn:
+                        first_order_sn = sn
+                    raw_status = commerce_render.clean(o.get('status') or o.get('order_status')).upper()
+                    status_label = commerce_render.clean(o.get('status_label')) or commerce_render.ORDER_STATUS_LABELS.get(raw_status, raw_status or '状态未知')
+                    raw_amt = (
+                        o.get('payable_amount')
+                        if o.get('payable_amount') is not None
+                        else o.get('payable')
+                        if o.get('payable') is not None
+                        else o.get('total_amount')
+                        if o.get('total_amount') is not None
+                        else o.get('total_display')
+                        if o.get('total_display') is not None
+                        else o.get('total')
+                    )
+                    amount = _format_order_amount(raw_amt)
+                    created_at = commerce_render.clean(o.get('created_at') or o.get('create_time'))[:16]
+                    store_name = commerce_render.clean(o.get('store_name') or o.get('shop_name'))
+                    order_url = commerce_render.mobile_navigation_url(
+                        o.get('order_url') or (buyer_origin + '/pages/mine/order/detail?sn=' + quote(sn, safe=''))
+                    ) if (o.get('order_url') or sn) else ''
+                    pay_url = commerce_render.mobile_navigation_url(o['payment_url']) if raw_status == 'UNPAID' and o.get('payment_url') else ''
+                    raw_items = [x for x in (o.get('items') or []) if isinstance(x, dict)]
+                    first_it = raw_items[0] if raw_items else {}
+                    title = commerce_render.clean(first_it.get('title') or first_it.get('name') or first_it.get('goods_name'))
+                    qty_total = sum(
+                        int(x['quantity'])
+                        for x in raw_items
+                        if isinstance(x.get('quantity'), (int, float)) and not isinstance(x.get('quantity'), bool) and x.get('quantity') > 0
+                    )
+                    raw_img = str(first_it.get('thumbnail') or first_it.get('image') or '').strip()
+                    image = env_origin.normalize_alicdn_image(raw_img) if raw_img.startswith('https://') else ''
+                    spec = _clean_order_spec(first_it.get('spec') if first_it.get('spec') is not None else first_it.get('specs'))
+                    order_items.append({
+                        'order_sn': sn,
+                        'masked_sn': commerce_ui.mask_identifier(sn) if sn else '',
+                        'raw_status': raw_status,
+                        'status': status_label,
+                        'amount': amount,
+                        'total': amount,
+                        'created_at': created_at,
+                        'store_name': store_name,
+                        'url': order_url,
+                        'payment_url': pay_url,
+                        'title': title,
+                        'item_count': len(raw_items),
+                        'quantity': qty_total,
+                        'image': image,
+                        'spec': spec,
+                    })
                 orders_raw = {'order_sn': first_order_sn, 'order_id': first_order_sn} if first_order_sn else {}
+                orders_summary = (
+                    '共 %d 笔订单 · 当前展示 %d 笔' % (total_count, len(order_items))
+                    if total_count > len(order_items)
+                    else '共 %d 笔订单' % total_count
+                )
                 single_commerce['orders'] = {
-                    'summary': ('共 %d 笔订单' % o_cnt) if not orders_md.strip() else _plain_commerce_summary(orders_md, 320),
+                    'summary': orders_summary,
                     'items': order_items,
-                    'url': '',
+                    'url': commerce_render.mobile_navigation_url(buyer_origin + '/pages/mine/order/list'),
                     'raw_data': orders_raw,
                 }
         except Exception:

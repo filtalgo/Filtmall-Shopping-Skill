@@ -307,7 +307,7 @@ class LinkResponseAndCardVoicesPreTests(unittest.TestCase):
         self.assertEqual(out, {'ok': True})
         self.assertEqual(captured[-1].full_url, 'https://pre-home.filtalgo.com/gateway/mcp')
         payload = json.loads(captured[-1].data)
-        self.assertEqual(payload['params']['_meta']['io.modelcontextprotocol/clientInfo']['version'], '3.1.0')
+        self.assertEqual(payload['params']['_meta']['io.modelcontextprotocol/clientInfo']['version'], '3.1.1')
 
         # resolve_url remains strictly prod-only even when FILTALGO_ENVIRONMENT=pre
         with patch.dict(os.environ, _clean_env(FILTALGO_ENVIRONMENT='pre'), clear=True):

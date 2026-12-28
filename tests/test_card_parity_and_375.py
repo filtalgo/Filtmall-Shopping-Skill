@@ -242,6 +242,18 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
         self.assertIn('buy buy-inline', self.app)
         self.assertIn("cardEl.querySelectorAll('.buy').forEach", self.app)
         self.assertRegex(self.css, r'@media\s*\(max-width:390px\)\{[^}]*\.region-grid\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)\}')
+        # v3.1.1 polish: sleek elevated snackbar .sd-toast (no 999px giant circle), mobile 4-tab fit, offline isOrders UI
+        self.assertIn('--toast-bg:', self.css)
+        self.assertRegex(self.css, r'\.sd-toast\{[^}]*border-radius:14px')
+        self.assertNotRegex(self.css, r'\.sd-toast\{[^}]*border-radius:999px')
+        self.assertIn('.mc-tabs{gap:2px;justify-content:space-between}', self.css)
+        self.assertIn('.mc-tabs button{padding:8px 6px 10px;font-size:13.5px}', self.css)
+        self.assertIn('.mc-tabs button{padding:8px 4px 10px;font-size:12.5px}', self.css)
+        self.assertIn("const isOrders = p.kind === 'orders';", self.app)
+        self.assertIn('订单详情 ↗', self.app)
+        self.assertIn('去付款 ↗', self.app)
+        self.assertIn('cmdText.length > 22', self.app)
+        self.assertIn('本地服务已断开，请直接回复对话继续', self.app)
 
     def test_pitfall_6_single_screen_sheet_and_qr_cap(self):
         # Branch B uses full-width .mc-page independent trade cards (no floating .sd-basket/.sd-veil overlay) + QR cap
