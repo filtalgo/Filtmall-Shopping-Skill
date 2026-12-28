@@ -258,6 +258,11 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
         self.assertIn('打开筛电登录页 ↗', self.app)
         self.assertNotIn('电脑网页登录', self.app)
         self.assertNotIn('手机/H5 登录', self.app)
+        # QA 12-28 Track B: plain add-to-cart toast + toast button reset + findOrd image/spec preservation
+        self.assertIn("showToast('已加入购物车');", self.app)
+        self.assertNotIn("showToast('已加入购物车', { label:", self.app)
+        self.assertIn('.sd-toast button{background:none;border:0;padding:0;font:inherit;cursor:pointer;', self.css)
+        self.assertIn('const img = it?.image || it?.thumbnail || hit.image || hit.thumbnail || \'\';', self.app)
 
     def test_pitfall_6_single_screen_sheet_and_qr_cap(self):
         # Branch B uses full-width .mc-page independent trade cards (no floating .sd-basket/.sd-veil overlay) + QR cap

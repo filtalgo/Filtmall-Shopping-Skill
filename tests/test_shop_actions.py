@@ -1043,6 +1043,125 @@ class ShopActionsTests(unittest.TestCase):
         self.assertIsNone(r_closed['data']['payment_url'])
         self.assertEqual(cold_actions.pay_cache.get('O_CLOSED'), {})
 
+    def test_order_get_backfills_missing_images_from_list_cache_and_spu_fallback(self):
+        # 1. Backfill from _order_list cache with ZERO extra get_spu_detail calls
+        calls = []
+
+        def list_then_get_handler(name, args, _headers):
+            calls.append((name, args))
+            if name == 'shopping.order.list':
+                return {
+                    'orders': [{
+                        'sn': 'O_IMG_1',
+                        'orderStatus': 'UNPAID',
+                        'flowPrice': 68.0,
+                        'orderItems': [{
+                            'orderItemSn': 'OI_101',
+                            'goodsId': 'G_101',
+                            'skuId': 'S_101',
+                            'name': '科薇嫚面膜',
+                            'num': 1,
+                            'price': 68.0,
+                            'image': 'https://img.alicdn.com/from-list-101.jpg',
+                        }],
+                    }],
+                    'total': 1,
+                }
+            if name == 'shopping.order.get':
+                return {
+                    'order': {
+                        'sn': 'O_IMG_1',
+                        'orderStatus': 'UNPAID',
+                        'flowPrice': 68.0,
+                        'orderItems': [{
+                            'orderItemSn': 'OI_101',
+                            'goodsId': 'G_101',
+                            'skuId': 'S_101',
+                            'name': '科薇嫚面膜',
+                            'num': 1,
+                            'price': 68.0,
+                            # shopping.order.get omits image!
+                        }],
+                    }
+                }
+            raise AssertionError('Unexpected tool call: ' + name)
+
+        actions, _ = self._make_actions(list_then_get_handler)
+        listed = actions.dispatch('order_list', {'group': 'all'})
+        self.assertTrue(listed['ok'])
+        detail = actions.dispatch('order_get', {'order_sn': 'O_IMG_1'})
+        self.assertTrue(detail['ok'])
+        self.assertEqual(detail['data']['order']['items'][0]['image'], 'https://img.alicdn.com/from-list-101.jpg')
+        self.assertEqual([c[0] for c in calls], ['shopping.order.list', 'shopping.order.get'])
+
+        # 2. Cold direct _order_get backfills via get_spu_detail (prefers SKU image, falls back to gallery, caps at 5 unique gids)
+        spu_calls = []
+
+        def cold_spu_handler(name, args, _headers):
+            if name == 'shopping.order.get':
+                return {
+                    'order': {
+                        'sn': 'O_IMG_COLD',
+                        'orderStatus': 'UNDELIVERED',
+                        'flowPrice': 199.0,
+                        'orderItems': [
+                            {'orderItemSn': 'OI_A', 'goodsId': 'G_A', 'skuId': 'S_A2', 'name': '商品A', 'num': 1, 'price': 99.0},
+                            {'orderItemSn': 'OI_B', 'goodsId': 'G_B', 'skuId': 'S_B1', 'name': '商品B', 'num': 1, 'price': 50.0},
+                            {'orderItemSn': 'OI_C', 'goodsId': 'G_C', 'skuId': 'S_C1', 'name': '商品C', 'num': 1, 'price': 50.0},
+                            {'orderItemSn': 'OI_D', 'goodsId': 'G_D', 'skuId': 'S_D1', 'name': '商品D', 'num': 1, 'price': 10.0},
+                            {'orderItemSn': 'OI_E', 'goodsId': 'G_E', 'skuId': 'S_E1', 'name': '商品E', 'num': 1, 'price': 10.0},
+                            {'orderItemSn': 'OI_F', 'goodsId': 'G_F', 'skuId': 'S_F1', 'name': '商品F', 'num': 1, 'price': 10.0},
+                        ],
+                    }
+                }
+            if name == 'get_spu_detail':
+                gid = args['goods_id']
+                spu_calls.append(gid)
+                if gid == 'G_A':
+                    return {
+                        'goods_id': 'G_A',
+                        'goods_name': '商品A',
+                        'gallery_images': ['https://img.alicdn.com/ga-gallery.jpg'],
+                        'skus': [
+                            {'sku_id': 'S_A1', 'price': 99.0, 'image': 'https://img.alicdn.com/sa1.jpg'},
+                            {'sku_id': 'S_A2', 'price': 99.0, 'image': 'https://img.alicdn.com/sa2.jpg'},
+                        ],
+                    }
+                if gid == 'G_B':
+                    return {
+                        'goods_id': 'G_B',
+                        'goods_name': '商品B',
+                        'gallery_images': ['https://img.alicdn.com/gb-gallery.jpg'],
+                        'skus': [{'sku_id': 'S_B1', 'price': 50.0}],
+                    }
+                if gid == 'G_C':
+                    # Upstream SPU failure must NEVER fail order_get!
+                    raise mcp_gateway.GatewayError('UPSTREAM_DOWN', 'spu lookup failed')
+                return {
+                    'goods_id': gid,
+                    'goods_name': gid,
+                    'gallery_images': [f'https://img.alicdn.com/{gid.lower()}.jpg'],
+                    'skus': [{'sku_id': 'S_' + gid[-1] + '1', 'price': 10.0}],
+                }
+            raise AssertionError('Unexpected tool: ' + name)
+
+        cold_actions, _ = self._make_actions(cold_spu_handler)
+        cold_detail = cold_actions.dispatch('order_get', {'order_sn': 'O_IMG_COLD'})
+        self.assertTrue(cold_detail['ok'])
+        items = cold_detail['data']['order']['items']
+        self.assertEqual(items[0]['image'], 'https://img.alicdn.com/sa2.jpg')  # exact SKU image
+        self.assertEqual(items[1]['image'], 'https://img.alicdn.com/gb-gallery.jpg')  # SPU gallery fallback
+        self.assertEqual(items[2]['image'], '')  # G_C raised error -> graceful empty string, order_get still OK
+        self.assertEqual(items[3]['image'], 'https://img.alicdn.com/g_d.jpg')
+        self.assertEqual(items[4]['image'], 'https://img.alicdn.com/g_e.jpg')
+        self.assertEqual(items[5]['image'], '')  # 6th unique goods_id skipped due to max-5 cap
+        self.assertEqual(spu_calls, ['G_A', 'G_B', 'G_C', 'G_D', 'G_E'])
+
+        # 3. Cache stays strictly bounded to <= 200 entries
+        for i in range(250):
+            cold_actions._remember_item_image(f'https://img.alicdn.com/p{i}.jpg', sku_id=f'SKU_CAP_{i}')
+        self.assertLessEqual(len(cold_actions._order_item_images), 200)
+
 
 if __name__ == '__main__':
     unittest.main()

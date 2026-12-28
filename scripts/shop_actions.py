@@ -1328,6 +1328,7 @@ class ShopActions:
         self.pay_cache = OrderPayCache(self.state_dir, target.gateway_origin, now=self._now)
         self._lock = threading.Lock()
         self._spu_brand_ids: dict[str, str] = {}
+        self._order_item_images: dict[tuple[str, ...], str] = {}
         self._preview_locks: dict[str, dict[str, Any]] = {}
         self._checkout_snapshots: dict[str, dict[str, Any]] = {}
         self._region_cache: tuple[float, list[dict[str, str]]] = (0.0, [])
@@ -1409,6 +1410,15 @@ class ShopActions:
         if spu['brand_id']:
             with self._lock:
                 self._spu_brand_ids[gid] = spu['brand_id']
+        fallback_img = (spu.get('gallery_images') or [None])[0] or ''
+        for sku in spu.get('skus') or []:
+            sku_img = sku.get('image') or ''
+            if sku_img:
+                self._remember_item_image(sku_img, sku_id=sku.get('sku_id') or '', goods_id=gid)
+                if not fallback_img:
+                    fallback_img = sku_img
+        if fallback_img and gid:
+            self._remember_item_image(fallback_img, goods_id=gid)
         return spu
 
     def _sku_detail(self, body: dict[str, Any], _ch: str, _c: str) -> dict[str, Any]:
@@ -1510,6 +1520,9 @@ class ShopActions:
                 )
             ]
 
+        sku_img = _safe_img(data.get('image') or data.get('image_url') or row.get('image') or row.get('image_url'))
+        if sku_img:
+            self._remember_item_image(sku_img, sku_id=resolved_sid, goods_id=gid)
         return {
             'sku_id': resolved_sid, 'goods_id': gid, 'brand_id': brand_id, 'title': title,
             'price': price, 'price_cents': pc, 'price_text': _fmt_cents(pc), 'original_price_text': _fmt_yuan(orig),
@@ -1522,7 +1535,7 @@ class ShopActions:
             'record_no_origin': evidence['record_no_origin'] if evidence else None,
             'brand_profile': brand_profile, 'voices': voices,
             'product_document': _first(data.get('product_document'), data.get('productDocument'), row.get('product_document')),
-            'image': _safe_img(data.get('image') or data.get('image_url') or row.get('image') or row.get('image_url')),
+            'image': sku_img,
             'brand': brand_name, 'customer_service_url': cs_url or None, 'service_url': cs_url or None,
         }
 
@@ -2082,6 +2095,116 @@ class ShopActions:
         return {'checkout_session_id': sid or None, 'order_sn': osn or None, 'status': st['status'], 'raw_status': st['raw_status']}
 
     # --- 6. Orders & Logistics ---
+    def _remember_item_image(self, image: str, *, order_item_sn: str = '', order_sn: str = '',
+                             sku_id: str = '', goods_id: str = '') -> None:
+        img = _safe_img(image)
+        if not img:
+            return
+        keys: list[tuple[str, ...]] = []
+        if order_item_sn:
+            keys.append(('ois', order_item_sn))
+        if order_sn and sku_id:
+            keys.append(('ord_sku', order_sn, sku_id))
+        if sku_id:
+            keys.append(('sku', sku_id))
+        if goods_id:
+            keys.append(('gid', goods_id))
+        if not keys:
+            return
+        with self._lock:
+            for k in keys:
+                self._order_item_images.pop(k, None)
+                self._order_item_images[k] = img
+            while len(self._order_item_images) > 200:
+                self._order_item_images.pop(next(iter(self._order_item_images)))
+
+    def _lookup_item_image(self, *, order_item_sn: str = '', order_sn: str = '',
+                           sku_id: str = '', goods_id: str = '') -> str:
+        cands: list[tuple[str, ...]] = []
+        if order_item_sn:
+            cands.append(('ois', order_item_sn))
+        if order_sn and sku_id:
+            cands.append(('ord_sku', order_sn, sku_id))
+        if sku_id:
+            cands.append(('sku', sku_id))
+        if goods_id:
+            cands.append(('gid', goods_id))
+        with self._lock:
+            for k in cands:
+                hit = self._order_item_images.get(k)
+                if hit:
+                    return hit
+        return ''
+
+    def _remember_order_images(self, order: dict[str, Any] | None) -> None:
+        if not isinstance(order, dict):
+            return
+        osn = str(order.get('order_sn') or '')
+        for it in order.get('items') or []:
+            if not isinstance(it, dict):
+                continue
+            img = it.get('image') or ''
+            if img:
+                self._remember_item_image(
+                    img,
+                    order_item_sn=str(it.get('order_item_sn') or ''),
+                    order_sn=osn,
+                    sku_id=str(it.get('sku_id') or ''),
+                    goods_id=str(it.get('goods_id') or ''),
+                )
+
+    def _backfill_order_images(self, order: dict[str, Any] | None, ch: str, conv: str) -> None:
+        if not isinstance(order, dict):
+            return
+        items = order.get('items')
+        if not isinstance(items, list) or not items:
+            return
+        osn = str(order.get('order_sn') or '')
+        self._remember_order_images(order)
+
+        # Pass 1: zero-network backfill from in-memory order-list / SPU / SKU image cache
+        missing: list[dict[str, Any]] = []
+        for it in items:
+            if not isinstance(it, dict) or it.get('image'):
+                continue
+            hit = self._lookup_item_image(
+                order_item_sn=str(it.get('order_item_sn') or ''),
+                order_sn=osn,
+                sku_id=str(it.get('sku_id') or ''),
+                goods_id=str(it.get('goods_id') or ''),
+            )
+            if hit:
+                it['image'] = hit
+            else:
+                missing.append(it)
+        if not missing:
+            return
+
+        # Pass 2: best-effort cached get_spu_detail lookup for up to 5 unique missing goods_ids
+        seen_gids: list[str] = []
+        for it in missing:
+            gid = str(it.get('goods_id') or '').strip()
+            if gid and gid not in seen_gids:
+                seen_gids.append(gid)
+                if len(seen_gids) >= 5:
+                    break
+        for gid in seen_gids:
+            try:
+                self._spu_detail({'goods_id': gid}, ch, conv)
+            except Exception:
+                continue
+        for it in missing:
+            if it.get('image'):
+                continue
+            hit = self._lookup_item_image(
+                order_item_sn=str(it.get('order_item_sn') or ''),
+                order_sn=osn,
+                sku_id=str(it.get('sku_id') or ''),
+                goods_id=str(it.get('goods_id') or ''),
+            )
+            if hit:
+                it['image'] = hit
+
     def _cache_order_cs(self, order: dict[str, Any] | None) -> None:
         if order and order.get('order_sn') and order.get('customer_service_url'):
             self.service_cache.put('order|' + order['order_sn'], order['customer_service_url'], source='order')
@@ -2115,14 +2238,16 @@ class ShopActions:
 
         for o in listed['orders']:
             self._cache_order_cs(o)
+            self._remember_order_images(o)
         return {'status': group, 'orders': listed['orders'], 'has_more': listed['has_more'], 'page': listed['page']}
 
-    def _order_get(self, body: dict[str, Any], _ch: str, _c: str) -> dict[str, Any]:
+    def _order_get(self, body: dict[str, Any], ch: str, conv: str) -> dict[str, Any]:
         osn = _first(_pick(body, 'order_sn', 'orderSn', 'order'))
         if not osn:
             raise ActionValidationError('MISSING_PARAM', '缺少订单号 order_sn')
         raw = _as_dict(self.gateway.call_with_auth(self.auth, 'shopping.order.get', {'order_sn': osn})) or {}
         order = _normalize_order(raw.get('order'), self.target.buyer_mobile_origin) or _normalize_order(raw, self.target.buyer_mobile_origin)
+        self._backfill_order_images(order, ch, conv)
         self._cache_order_cs(order)
         return {'order': order}
 

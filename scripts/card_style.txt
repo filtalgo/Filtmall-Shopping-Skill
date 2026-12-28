@@ -448,7 +448,7 @@ to{opacity:1}}
 .leave button.armed{color:var(--danger);font-weight:600}
 .sd-toast{position:fixed;z-index:980;left:16px;right:16px;bottom:18px;width:fit-content;max-width:min(400px,calc(100vw - 32px));margin:0 auto;display:flex;align-items:center;gap:10px;padding:10px 15px;border-radius:14px;background:var(--toast-bg);color:#f4f5f7;border:1px solid var(--toast-bd);font-size:13px;line-height:1.45;text-align:left;box-shadow:0 10px 28px rgba(0,0,0,.32);transition:opacity .2s,transform .24s var(--ease)}
 .sd-toast[hidden]{display:none!important}
-.sd-toast button{color:var(--hot);font-weight:600;text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
+.sd-toast button{background:none;border:0;padding:0;font:inherit;cursor:pointer;color:var(--hot);font-weight:600;text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
 @media (max-width:600px){.sd-face{padding:0 14px 16px}
 .sd-top{min-height:auto;flex-wrap:wrap;gap:8px;padding:12px 0 10px}
 .sd-brand{flex:1 1 100%;width:100%;flex-wrap:wrap;gap:6px 8px}
