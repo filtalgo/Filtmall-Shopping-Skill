@@ -15,6 +15,7 @@ import time
 from urllib import error, parse, request
 import uuid
 import address_cards
+import env_origin
 import logistics_cards
 import customer_service_cards
 
@@ -358,7 +359,7 @@ class Client:
             value = self.conversation(key)
         if not value.get('pending'):
             if value.get('authorization'):
-                return {'ok': True, 'status': 'authorization_required', 'conversation': key, 'authorization_url': value['authorization']['url'], 'message': '请打开链接完成商城授权，然后用 resume 恢复原请求。'}
+                return {'ok': True, 'status': 'authorization_required', 'conversation': key, 'authorization_url': self._normalize_auth_url(value['authorization']['url']), 'message': '请打开链接完成商城授权，然后用 resume 恢复原请求。'}
             if value.get('last_status') == 'authorization_completed':
                 return {'ok': True, 'status': 'idle', 'conversation': key}
             if not value.get('last_request_id'):
@@ -438,7 +439,7 @@ class Client:
                     self.store.save(state)
             raise ClientError('AUTHORIZATION_EXPIRED', '授权已过期，请重新发起业务请求获取新链接。')
         if pending.get('next_poll_at', 0) > time.time() * 1000:
-            return {'ok': True, 'status': 'authorization_required', 'conversation': key, 'authorization_url': pending['url'], 'message': '请先完成商城授权，再用 resume 恢复原请求。'}
+            return {'ok': True, 'status': 'authorization_required', 'conversation': key, 'authorization_url': self._normalize_auth_url(pending['url']), 'message': '请先完成商城授权，再用 resume 恢复原请求。'}
         with self.store.locked() as state:
             current = (state['conversations'].get(key) or {}).get('authorization')
             if current and current.get('id') == pending['id']:
@@ -463,7 +464,7 @@ class Client:
                         current['next_poll_at'] = int(time.time() * 1000) + interval * 1000
                         self.store.save(state)
                 return {'ok': True, 'status': 'authorization_required', 'conversation': key,
-                        'authorization_url': pending['url'],
+                        'authorization_url': self._normalize_auth_url(pending['url']),
                         'authorization_error': {'code': exc.code, 'detail': detail},
                         'message': '授权状态暂未确认（%s），已保留本次授权；请完成商城授权后用 resume 继续。' % exc.code}
             raise
@@ -492,7 +493,7 @@ class Client:
                     current['interval'] = pending['interval']
                     current['next_poll_at'] = int(time.time() * 1000) + pending['interval'] * 1000
                     self.store.save(state)
-            return {'ok': True, 'status': 'authorization_required', 'conversation': key, 'authorization_url': pending['url'], 'message': '请先完成商城授权，再用 resume 恢复原请求。'}
+            return {'ok': True, 'status': 'authorization_required', 'conversation': key, 'authorization_url': self._normalize_auth_url(pending['url']), 'message': '请先完成商城授权，再用 resume 恢复原请求。'}
         if result.get('status') in ('expired', 'denied'):
             with self.store.locked() as state:
                 conversation = state['conversations'].get(key) or {}
@@ -612,6 +613,10 @@ class Client:
             current.pop('pending')
             self.store.save(state)
 
+    def _normalize_auth_url(self, url):
+        active_mobile = getattr(self, 'buyer_origin', None) if getattr(self, 'environment', None) in ('pre', 'dev') else None
+        return env_origin.device_auth_mobile_url(url, active_mobile)
+
     def start_authorization(self, key, doc):
         with self.store.authorization_lock(key):
             return self._start_authorization_locked(key, doc)
@@ -621,7 +626,7 @@ class Client:
             conversation_snapshot = local['conversations'].get(key)
             existing = (conversation_snapshot or {}).get('authorization')
             if existing and existing.get('expires_at', 0) > time.time() * 1000:
-                return {'ok': True, 'status': 'authorization_required', 'conversation': key, 'authorization_url': existing['url'], 'message': '请打开链接完成商城授权，然后用 resume 恢复原请求。'}
+                return {'ok': True, 'status': 'authorization_required', 'conversation': key, 'authorization_url': self._normalize_auth_url(existing['url']), 'message': '请打开链接完成商城授权，然后用 resume 恢复原请求。'}
             session_id = (conversation_snapshot or {}).get('id')
         value = doc.get('value')
         if doc.get('kind') != OAUTH_CHALLENGE_KIND or not isinstance(value, dict):
@@ -648,6 +653,7 @@ class Client:
         url = result.get('verification_uri_complete'); parsed = parse.urlsplit(url) if isinstance(url, str) else None
         if not parsed or parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password or parsed.fragment:
             raise ClientError('INVALID_AUTHORIZATION', '授权链接无效。')
+        url = self._normalize_auth_url(url)
         if not isinstance(result.get('exchange'), str) or not result['exchange'] or not isinstance(result.get('expires_at'), int):
             raise ClientError('INVALID_AUTHORIZATION', '授权接口响应不完整。')
         with self.store.locked() as local:

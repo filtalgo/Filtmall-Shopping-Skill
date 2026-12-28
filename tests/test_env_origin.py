@@ -307,7 +307,7 @@ class LinkResponseAndCardVoicesPreTests(unittest.TestCase):
         self.assertEqual(out, {'ok': True})
         self.assertEqual(captured[-1].full_url, 'https://pre-home.filtalgo.com/gateway/mcp')
         payload = json.loads(captured[-1].data)
-        self.assertEqual(payload['params']['_meta']['io.modelcontextprotocol/clientInfo']['version'], '3.1.1')
+        self.assertEqual(payload['params']['_meta']['io.modelcontextprotocol/clientInfo']['version'], '3.1.2')
 
         # resolve_url remains strictly prod-only even when FILTALGO_ENVIRONMENT=pre
         with patch.dict(os.environ, _clean_env(FILTALGO_ENVIRONMENT='pre'), clear=True):
@@ -402,6 +402,40 @@ class CardsSelectionFixesTests(unittest.TestCase):
         ]
         kept_dup = cards.select_for_answer(dup_items, '推荐理皙，阿恋今天不选。')
         self.assertEqual([c['rank'] for c in kept_dup], [3])
+
+    def test_device_auth_mobile_url_rewrites_strict_buyer_device_only(self):
+        # prod / pre / dev buyer /oauth/device -> matching M-site /pages/oauth/device preserving query & fragment
+        self.assertEqual(
+            env_origin.device_auth_mobile_url('https://buyer.filtalgo.com/oauth/device?user_code=ABCD-1234'),
+            'https://m.filtalgo.com/pages/oauth/device?user_code=ABCD-1234',
+        )
+        self.assertEqual(
+            env_origin.device_auth_mobile_url('https://pre-buyer.filtalgo.com/oauth/device?user_code=PRE1&lang=zh#ok'),
+            'https://pre-m.filtalgo.com/pages/oauth/device?user_code=PRE1&lang=zh#ok',
+        )
+        self.assertEqual(
+            env_origin.device_auth_mobile_url('https://dev-buyer.filtalgo.com/oauth/device?user_code=DEV1'),
+            'https://dev-m.filtalgo.com/pages/oauth/device?user_code=DEV1',
+        )
+        # explicit active_mobile_origin overrides target mobile host
+        self.assertEqual(
+            env_origin.device_auth_mobile_url(
+                'https://buyer.filtalgo.com/oauth/device?user_code=X1',
+                active_mobile_origin='https://pre-m.filtalgo.com',
+            ),
+            'https://pre-m.filtalgo.com/pages/oauth/device?user_code=X1',
+        )
+        # already M-site, non-filtalgo hosts, non-HTTPS, credentials, explicit ports, or non-device paths stay untouched
+        for unchanged in (
+            'https://m.filtalgo.com/pages/oauth/device?user_code=ABCD',
+            'https://buyer.example/oauth/device?user_code=ABCD',
+            'http://buyer.filtalgo.com/oauth/device?user_code=ABCD',
+            'https://u:p@buyer.filtalgo.com/oauth/device?user_code=ABCD',
+            'https://buyer.filtalgo.com:8443/oauth/device?user_code=ABCD',
+            'https://buyer.filtalgo.com/other/path?user_code=ABCD',
+            '',
+        ):
+            self.assertEqual(env_origin.device_auth_mobile_url(unchanged), unchanged)
 
 
 if __name__ == '__main__':

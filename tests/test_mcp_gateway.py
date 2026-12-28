@@ -57,7 +57,7 @@ class McpGatewayTests(unittest.TestCase):
         expected_meta = {
             'io.modelcontextprotocol/protocolVersion': '2026-07-28',
             'io.modelcontextprotocol/clientCapabilities': {},
-            'io.modelcontextprotocol/clientInfo': {'name': 'filtmall-shopping', 'version': '3.1.1'},
+            'io.modelcontextprotocol/clientInfo': {'name': 'filtmall-shopping', 'version': '3.1.2'},
         }
         for url, payload, headers, _timeout in seen:
             self.assertEqual(url, 'https://pre-home.filtalgo.com/gateway/mcp')

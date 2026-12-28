@@ -220,6 +220,60 @@ class AuthorizationResumeTests(unittest.TestCase):
             self.assertEqual(saved['conversations'], {})
             self.assertEqual(calls[0][0][:2], ('POST', '/api/v2/identity/logout'))
 
+    def test_start_and_resume_authorization_rewrite_buyer_device_url_to_m_site(self):
+        for raw_url, expected_url in (
+            (
+                'https://buyer.filtalgo.com/oauth/device?user_code=PROD-1234',
+                'https://m.filtalgo.com/pages/oauth/device?user_code=PROD-1234',
+            ),
+            (
+                'https://pre-buyer.filtalgo.com/oauth/device?user_code=PRE-5678',
+                'https://pre-m.filtalgo.com/pages/oauth/device?user_code=PRE-5678',
+            ),
+            (
+                'https://buyer.example/oauth/device?user_code=EXT-9999',
+                'https://buyer.example/oauth/device?user_code=EXT-9999',
+            ),
+        ):
+            with self.subTest(raw_url=raw_url), tempfile.TemporaryDirectory() as directory:
+                api = self.setup_client(
+                    directory,
+                    lambda method, path, body=None, **kwargs: {
+                        'verification_uri_complete': raw_url,
+                        'exchange': 'ex-1',
+                        'expires_at': int(time.time() * 1000) + 60_000,
+                        'interval': 5,
+                    },
+                )
+                with api.store.locked() as state:
+                    state['conversations']['a'].pop('authorization', None)
+                    api.store.save(state)
+                doc = {
+                    'kind': module.OAUTH_CHALLENGE_KIND,
+                    'document_id': 'doc-1',
+                    'value': {
+                        'provider_id': 'filtmall',
+                        'device_path': '/api/v2/sessions/session/oauth/filtmall/device',
+                        'poll_path': '/api/v2/sessions/session/oauth/filtmall/device/poll',
+                        'scopes': [],
+                    },
+                }
+                res = api.start_authorization('a', doc)
+                self.assertEqual(res['status'], 'authorization_required')
+                self.assertEqual(res['authorization_url'], expected_url)
+                self.assertEqual(api.conversation('a')['authorization']['url'], expected_url)
+
+        # Even a previously persisted legacy buyer.filtalgo.com/oauth/device URL is rewritten on resume
+        with tempfile.TemporaryDirectory() as directory:
+            api = self.setup_client(directory, lambda *a, **k: self.fail('should not poll before next_poll_at'))
+            with api.store.locked() as state:
+                state['conversations']['a']['authorization']['url'] = 'https://buyer.filtalgo.com/oauth/device?user_code=OLD-1'
+                state['conversations']['a']['authorization']['next_poll_at'] = int(time.time() * 1000) + 60_000
+                api.store.save(state)
+            res = api.resume('a')
+            self.assertEqual(res['status'], 'authorization_required')
+            self.assertEqual(res['authorization_url'], 'https://m.filtalgo.com/pages/oauth/device?user_code=OLD-1')
+
 
 if __name__ == '__main__':
     unittest.main()

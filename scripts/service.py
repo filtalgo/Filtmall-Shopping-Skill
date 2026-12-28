@@ -1813,8 +1813,11 @@ def _handle(client, request, default_format, default_out_dir, update_checker, co
     for key in ('authorization_url', 'authorization_error', 'message', 'error', 'presentation_status'):
         if result.get(key):
             payload[key] = result[key]
+    if payload.get('authorization_url'):
+        active_mobile = client_buyer_origin(client) if client_environment(client) != 'prod' else None
+        payload['authorization_url'] = env_origin.device_auth_mobile_url(payload['authorization_url'], active_mobile)
     if result.get('status') == 'authorization_required' and fmt in ('html', 'widget') and host_profile.get('cards') != 'none':
-        login = card_views.login(result.get('authorization_url'))  # 链接原样放进按钮，不改写
+        login = card_views.login(payload.get('authorization_url'))
         if login:
             payload['login_content'] = html_page(login, '登录筛电') if fmt == 'html' else login
     if (result.get('ok', True) and (result.get('answer') is not None or result.get('context_documents') or result.get('region_selector'))) or any(k in result for k in ('cart', 'orders', 'address_snapshots', 'logistics_snapshots', 'customer_service_snapshots')) or any(result.get(k) for k in ('checkouts', 'after_sales', 'after_sale_lists')):

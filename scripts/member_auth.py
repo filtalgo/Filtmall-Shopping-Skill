@@ -98,18 +98,15 @@ def _normalize_origin(origin: str, label: str) -> str:
 def verification_urls(
     user_code: str,
     buyer_mobile_origin: str,
-    buyer_pc_origin: str,
+    buyer_pc_origin: str = '',
 ) -> tuple[str, str]:
-    """Return `(h5_verification_url, pc_verification_url)` for a device `user_code`."""
+    """Return unified M-site `(h5_verification_url, h5_verification_url)` for a device `user_code`."""
     code = urllib_parse.quote(str(user_code or '').strip(), safe='')
     if not code:
         return '', ''
     mobile = buyer_mobile_origin.rstrip('/')
-    pc = buyer_pc_origin.rstrip('/')
-    return (
-        '%s/pages/oauth/device?user_code=%s' % (mobile, code),
-        '%s/oauth/device?user_code=%s' % (pc, code),
-    )
+    h5 = '%s/pages/oauth/device?user_code=%s' % (mobile, code)
+    return h5, h5
 
 
 def member_tail(member_id: Any) -> str:

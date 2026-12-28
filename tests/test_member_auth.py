@@ -87,7 +87,7 @@ class MemberAuthTests(unittest.TestCase):
         self.assertEqual(started['status'], 'pending')
         self.assertEqual(started['user_code'], 'ABCD-1234')
         self.assertEqual(started['verification_url'], 'https://pre-m.filtalgo.com/pages/oauth/device?user_code=ABCD-1234')
-        self.assertEqual(started['pc_url'], 'https://pre-buyer.filtalgo.com/oauth/device?user_code=ABCD-1234')
+        self.assertEqual(started['pc_url'], 'https://pre-m.filtalgo.com/pages/oauth/device?user_code=ABCD-1234')
         self.assertEqual(requests[0][0], 'https://pre-service.filtalgo.com/oauth2/device_authorization')
         self.assertNotIn('/agent-auth/', requests[0][0])
         self.assertEqual(requests[0][1]['scope'], ' '.join(member_auth.DEFAULT_SCOPES))

@@ -251,6 +251,35 @@ def pay_page(href, active_mobile_origin=None):
     return rewrite_to_active_mall_origin(href, active_mobile_origin) if active_mobile_origin else raw
 
 
+def device_auth_mobile_url(href, active_mobile_origin=None):
+    """Rewrite buyer.filtalgo.com/oauth/device (prod/pre/dev) to M-site /pages/oauth/device.
+
+    Only rewrites strict HTTPS URLs (no username/password/port) whose host matches
+    `^(?:(pre-|dev-))?buyer.filtalgo.com$` and `path == '/oauth/device'`, preserving
+    exact query and fragment. Non-matching hosts/paths pass through unchanged.
+    """
+    if not isinstance(href, str) or not href.strip():
+        return href
+    raw = href.strip()
+    try:
+        parts = urlsplit(raw)
+        has_port = _has_explicit_port(parts)
+    except ValueError:
+        return href
+    if parts.scheme != 'https' or parts.username or parts.password or has_port:
+        return href
+    host = (parts.hostname or '').lower()
+    match = _BUYER_HOST_RE.match(host)
+    if not match or parts.path != '/oauth/device':
+        return href
+    if active_mobile_origin:
+        target_host = urlsplit(resolve_buyer_mobile_origin(active_mobile_origin)).hostname
+    else:
+        prefix = (match.group(1) or '').lower()
+        target_host = '%sm.filtalgo.com' % prefix
+    return urlunsplit(('https', target_host, '/pages/oauth/device', parts.query, parts.fragment))
+
+
 def normalize_alicdn_image(url):
     """Rewrite broken g.search*.alicdn.com/img/... thumbnail URLs to img.alicdn.com/..."""
     if not isinstance(url, str):

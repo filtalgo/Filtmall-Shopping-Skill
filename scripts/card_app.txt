@@ -2517,9 +2517,8 @@ ${a2aUrl ? `<div class="qr-box">${renderQrSvg(a2aUrl, '筛电对话授权二维�
 </div>`;
 } else if (sh.stage === 'auth') {
 const a = sh.auth;
-const qrUrl = a?.verification_url || a?.pc_url || '';
-const h5Url = safeHttps(a?.verification_url);
-const pcUrl = safeHttps(a?.pc_url);
+const authUrl = safeHttps(a?.verification_url || a?.pc_url);
+const qrUrl = authUrl || '';
 bodyHtml = `<div class="mc-tile mc-auth">${sieveSvg('static')}<h2>登录筛电</h2>
 ${sh.wantAdd ? '<p style="color:var(--hot-ink);font-size:13.5px">登录后会先核对价格与库存，无变动则自动加购</p>' : '<p style="color:var(--soft);font-size:14px">购物车、订单、收货地址和下单需要登录后使用</p>'}
 ${a ? `<div class="qr-box">
@@ -2527,8 +2526,7 @@ ${renderQrSvg(qrUrl, '登录筛电二维码')}
 ${a.user_code ? `<div class="user-code">${esc(a.user_code)}</div>` : ''}
 <p>使用手机扫码或打开下方链接完成筛电账号授权</p>
 <div class="mc-links">
-${h5Url ? `<a href="${esc(h5Url)}" ${EXT}>手机/H5 登录 ↗</a>` : ''}
-${pcUrl ? `<a href="${esc(pcUrl)}" ${EXT}>电脑网页登录 ↗</a>` : ''}
+${authUrl ? `<a href="${esc(authUrl)}" ${EXT}>打开筛电登录页 ↗</a>` : ''}
 </div>
 </div>` : waitHtml('正在获取登录二维码…')}
 <button type="button" class="mc-main" data-sh="auth-poll"${sh.busy === 'auth_poll' ? ' disabled' : ''}>${sh.busy === 'auth_poll' ? `${sieveSvg('spin')}<span>正在核对…</span>` : '我登录好了'}</button>

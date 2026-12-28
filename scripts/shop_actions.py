@@ -2424,8 +2424,9 @@ class ShopActions:
                     if settled.get('status') == 'authorization_required':
                         au = _safe_https(settled.get('authorization_url'))
                         if au:
+                            au_mobile = env_origin.device_auth_mobile_url(au, self.target.buyer_mobile_origin)
                             return {'status': 'waiting_a2a', 'url': '',
-                                    'authorization_url': env_origin.rewrite_to_active_mall_origin(au, self.target.buyer_mobile_origin)}
+                                    'authorization_url': env_origin.rewrite_to_active_mall_origin(au_mobile, self.target.buyer_mobile_origin)}
                     settled_url = self._extract_a2a_cs_url(settled)
                     if settled_url:
                         return {'status': 'ready', 'url': settled_url, 'authorization_url': ''}
@@ -2449,8 +2450,9 @@ class ShopActions:
             return None
         if res.get('status') == 'authorization_required' and res.get('authorization_url'):
             au = _safe_https(res.get('authorization_url'))
+            au_mobile = env_origin.device_auth_mobile_url(au, self.target.buyer_mobile_origin) if au else ''
             return {'status': 'waiting_a2a', 'url': '',
-                    'authorization_url': env_origin.rewrite_to_active_mall_origin(au, self.target.buyer_mobile_origin) if au else ''}
+                    'authorization_url': env_origin.rewrite_to_active_mall_origin(au_mobile, self.target.buyer_mobile_origin) if au_mobile else ''}
         url = self._extract_a2a_cs_url(res)
         return {'status': 'ready', 'url': url, 'authorization_url': ''} if url else None
 

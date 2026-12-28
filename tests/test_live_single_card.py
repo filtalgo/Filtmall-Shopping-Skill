@@ -528,6 +528,7 @@ class SingleCardIntegrationTests(unittest.TestCase):
         import p3_cards
         conv = 'conv-a2a-independent'
         auth_url = 'https://buyer.filtalgo.com/oauth/device?user_code=A2A9'
+        expected_auth_url = 'https://m.filtalgo.com/pages/oauth/device?user_code=A2A9'
         client = StubClient(self.state_dir, sends=[
             _product_reply('保留的商品卡', 59, '1009', '2009'),
             {'ok': True, 'status': 'authorization_required', 'authorization_url': auth_url, 'message': '请完成授权'},
@@ -548,9 +549,9 @@ class SingleCardIntegrationTests(unittest.TestCase):
         self.assertEqual(state2['cardMode'], 'multi')
         self.assertEqual(state2['view'], 'standalone_commerce')
         self.assertEqual(state2['payload']['kind'], 'auth')
-        self.assertEqual(state2['a2aAuthUrl'], auth_url)
-        self.assertEqual(state2['payload']['url'], auth_url)
-        self.assertEqual(state2['payload']['raw_data']['a2a_auth_url'], auth_url)
+        self.assertEqual(state2['a2aAuthUrl'], expected_auth_url)
+        self.assertEqual(state2['payload']['url'], expected_auth_url)
+        self.assertEqual(state2['payload']['raw_data']['a2a_auth_url'], expected_auth_url)
         # Turn 1 card remains untouched
         self.assertIn('保留的商品卡', card1.read_text('utf-8'))
 
@@ -583,9 +584,9 @@ class SingleCardIntegrationTests(unittest.TestCase):
         self.assertEqual(state_s['view'], 'standalone_commerce')
         self.assertEqual(state_s['payload']['kind'], 'auth')
         self.assertTrue(state_s['mcpSigned'])
-        self.assertEqual(state_s['a2aAuthUrl'], auth_url)
-        self.assertEqual(state_s['payload']['url'], auth_url)
-        self.assertEqual(state_s['payload']['raw_data']['a2a_auth_url'], auth_url)
+        self.assertEqual(state_s['a2aAuthUrl'], expected_auth_url)
+        self.assertEqual(state_s['payload']['url'], expected_auth_url)
+        self.assertEqual(state_s['payload']['raw_data']['a2a_auth_url'], expected_auth_url)
 
         # Verify build_card_state('detail') preserves sku_id/spec/price/quantity and exposes specs
         det = p3_cards.build_card_state('detail', {
@@ -954,6 +955,28 @@ class SingleCardIntegrationTests(unittest.TestCase):
         third = items[2]
         self.assertEqual(third['raw_status'], 'CANCELLED')
         self.assertEqual(third['spec'], '')
+
+    def test_a2a_buyer_device_url_rewritten_to_m_site_in_service_and_card_state(self):
+        conv = 'conv-a2a-msite'
+        raw_url = 'https://buyer.filtalgo.com/oauth/device?user_code=LIVE-8888'
+        expected = 'https://m.filtalgo.com/pages/oauth/device?user_code=LIVE-8888'
+        client = StubClient(self.state_dir, sends=[{
+            'ok': True,
+            'status': 'authorization_required',
+            'authorization_url': raw_url,
+            'message': '请前往筛电完成授权',
+        }])
+        res = service.handle(
+            client,
+            {'op': 'send', 'conversation': conv, 'text': '查看购物车', 'host': 'workbuddy'},
+            'md',
+            str(self.out_dir),
+        )
+        self.assertEqual(res['authorization_url'], expected)
+        state = live.read_state(self.state_dir, conv)
+        self.assertEqual(state['a2aAuthUrl'], expected)
+        self.assertEqual(state['payload']['url'], expected)
+        self.assertEqual(state['payload']['raw_data']['a2a_auth_url'], expected)
 
 
 if __name__ == '__main__':

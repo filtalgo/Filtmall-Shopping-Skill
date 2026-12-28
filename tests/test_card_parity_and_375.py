@@ -254,6 +254,10 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
         self.assertIn('去付款 ↗', self.app)
         self.assertIn('cmdText.length > 22', self.app)
         self.assertIn('本地服务已断开，请直接回复对话继续', self.app)
+        # v3.1.2 unified M-site login link (no split PC web login)
+        self.assertIn('打开筛电登录页 ↗', self.app)
+        self.assertNotIn('电脑网页登录', self.app)
+        self.assertNotIn('手机/H5 登录', self.app)
 
     def test_pitfall_6_single_screen_sheet_and_qr_cap(self):
         # Branch B uses full-width .mc-page independent trade cards (no floating .sd-basket/.sd-veil overlay) + QR cap
