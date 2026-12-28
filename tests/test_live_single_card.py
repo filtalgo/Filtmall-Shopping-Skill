@@ -978,6 +978,80 @@ class SingleCardIntegrationTests(unittest.TestCase):
         self.assertEqual(state['payload']['url'], expected)
         self.assertEqual(state['payload']['raw_data']['a2a_auth_url'], expected)
 
+    def test_a2a_customer_service_snapshot_unifies_to_msite_and_writes_through_to_service_cache(self):
+        import shop_actions
+        conv = 'conv-cs-writethrough'
+        cs_reply = {
+            'ok': True,
+            'status': 'completed',
+            'answer': {'value': {'content': '已为你获取商家客服入口。'}},
+            'customer_service_snapshots': [{
+                'status': 'current',
+                'query': {'scene': 'product', 'goods_id': 'G_CS1', 'sku_id': 'S_CS1', 'order_sn': 'O_CS1'},
+                'entry': {
+                    'scene': 'product',
+                    'store_id': 'ST_CS1',
+                    'store_name': '筛电自营旗舰店',
+                    'default_channel': 'pc_web',
+                    'channels': {
+                        'pc_web': {'url': 'https://buyer.filtalgo.com/customer-service?userId=99&goodsId=G_CS1'},
+                        'mobile_h5': {'url': 'https://m.filtalgo.com/pages/im/index?userId=99&goodsId=G_CS1'},
+                    },
+                },
+            }],
+        }
+        client = StubClient(self.state_dir, sends=[cs_reply])
+        res = service.handle(
+            client,
+            {'op': 'send', 'conversation': conv, 'text': '帮我联系商家客服', 'host': 'workbuddy'},
+            'md',
+            str(self.out_dir),
+        )
+        self.assertTrue(res['ok'])
+        expected_h5 = 'https://m.filtalgo.com/pages/im/index?userId=99&goodsId=G_CS1'
+        state = live.read_state(self.state_dir, conv)
+        self.assertEqual(state['view'], 'standalone_commerce')
+        self.assertEqual(state['payload']['kind'], 'customer_service')
+        self.assertEqual(state['payload']['url'], expected_h5)
+
+        # Verify A2A write-through populated ServiceCache so ShopActions hits 0ms cache on every entity key
+        cache = shop_actions.ServiceCache(self.state_dir, 'https://filtalgo.com')
+        for key in ('order|O_CS1', 'product|G_CS1|S_CS1', 'product|G_CS1', 'product|S_CS1', 'general|ST_CS1'):
+            hit = cache.get(key)
+            self.assertIsNotNone(hit, key)
+            self.assertEqual(hit['url'], expected_h5, key)
+            self.assertEqual(hit['source'], 'a2a', key)
+
+        # Also verify pc_web-only buyer.filtalgo.com/customer-service gets normalized to m.filtalgo.com/pages/im/index
+        conv2 = 'conv-cs-pc-only'
+        cs_pc_only = {
+            'ok': True,
+            'status': 'completed',
+            'answer': {'value': {'content': '客服入口'}},
+            'customer_service_snapshots': [{
+                'status': 'current',
+                'query': {'scene': 'order', 'order_sn': 'O_CS2'},
+                'entry': {
+                    'scene': 'order',
+                    'default_channel': 'pc_web',
+                    'channels': {
+                        'pc_web': {'url': 'https://buyer.filtalgo.com/customer-service?userId=77&orderSn=O_CS2'},
+                    },
+                },
+            }],
+        }
+        client2 = StubClient(self.state_dir, sends=[cs_pc_only])
+        service.handle(
+            client2,
+            {'op': 'send', 'conversation': conv2, 'text': '联系订单客服', 'host': 'workbuddy'},
+            'md',
+            str(self.out_dir),
+        )
+        expected_pc_rewritten = 'https://m.filtalgo.com/pages/im/index?userId=77&orderSn=O_CS2'
+        state2 = live.read_state(self.state_dir, conv2)
+        self.assertEqual(state2['payload']['url'], expected_pc_rewritten)
+        self.assertEqual(cache.get('order|O_CS2')['url'], expected_pc_rewritten)
+
 
 if __name__ == '__main__':
     unittest.main()

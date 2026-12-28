@@ -294,6 +294,7 @@ returnState: { itemIdx: 0, type: '', terms: null, reasons: null, reason: '', wor
 returnAddress: null,
 showAllTraces: false,
 serviceFallbackUrl: '',
+serviceFallbackOrderSn: '',
 mineCounts: {},
 auth: null,
 wantAdd: null,
@@ -849,7 +850,7 @@ know: d.knowHtml,
 facts: d.detFactsHtml ? `<ul class="facts">${d.detFactsHtml}</ul>` : '',
 acts: `${d.activeCartRow ? `<span class="count"><button type="button" data-exp-qty="-1" aria-label="少一件"${SH.busy ? ' disabled' : ''}>${d.activeCartRow.quantity > 1 ? IC.minus : IC.bin}</button><span>${d.activeCartRow.quantity}</span><button type="button" data-exp-qty="1" aria-label="多一件"${SH.busy || d.activeCartRow.quantity >= 99 ? ' disabled' : ''}>${IC.plus}</button></span>` : `<button type="button" class="det-buy" data-exp="add"${d.soldOut ? ' disabled' : ''}>${d.soldOut ? '暂时没货' : '加入购物车'}</button>`}<button type="button" class="det-ask" data-exp="ask">问问它</button><button type="button" class="det-sub" data-exp="ask-seller">问商家</button>${d.mallUrl ? `<a class="det-sub" href="${esc(d.mallUrl)}" ${EXT}>去商城看 ↗</a>` : ''}`,
 loading: `${ctx.loading ? `<div class="fetching">${sieveSvg('spin')}<span>正在读取完整规格与评价…</span></div>` : ''}${ctx.error ? `<p class="variant-note">${esc(ctx.error)}</p>` : ''}`,
-csfb: ctx.serviceFallbackUrl ? `<p class="service-fallback" style="margin-top:8px"><a href="${esc(ctx.serviceFallbackUrl)}" ${EXT}>点此直接打开商家客服</a></p>` : '',
+csfb: ctx.serviceFallbackUrl ? `<p class="service-fallback" style="margin-top:8px"><a href="${esc(ctx.serviceFallbackUrl)}" ${EXT}>打开商家客服 ↗</a></p>` : '',
 more: `${(d.cmpRows.length || d.paramRows) ? `<h4>参数</h4><dl>${d.cmpRows.length ? `<div><dt>比价</dt><dd>${d.cmpRows.join('<br>')}</dd></div>` : ''}${d.paramRows}</dl>` : ''}${d.voicesHtml}${d.tailRows ? `<dl class="tail">${d.tailRows}</dl>` : ''}`,
 tales: d.detailImages.length ? `<details class="extra-fold"><summary>展开商品详情图 (${d.detailImages.length} 张)</summary><div class="exp-tales">${d.detailImages.slice(0, 12).map((u) => imgTag(u, 'det-tale', '')).join('')}</div></details>` : '',
 };
@@ -2092,6 +2093,7 @@ SH.activeOrderSn = String(orderSn);
 SH.returning = false;
 SH.showAllTraces = false;
 SH.serviceFallbackUrl = '';
+SH.serviceFallbackOrderSn = '';
 SH.returnAddress = null;
 SH.notice = '';
 renderSheet();
@@ -2155,64 +2157,49 @@ SH.busy = '';
 renderSheet();
 }
 }
-function openCustomerService(params, knownUrl, targetObj) {
-if (targetObj) targetObj.serviceFallbackUrl = '';
+async function openCustomerService(params, knownUrl, scope) {
+const fbPrompt = params?.order_sn ? `帮我联系订单 ${params.order_sn} 的商家客服` : (params?.title ? `帮我联系「${params.title}」的商家客服` : '帮我联系商家客服');
+if (scope === 'exp') state.exp.serviceFallbackUrl = '';
+else { SH.serviceFallbackUrl = ''; SH.serviceFallbackOrderSn = ''; }
 const direct = safeHttps(knownUrl);
 if (direct) {
-const w = window.open(direct, '_blank', 'noopener,noreferrer');
-if (!w && targetObj) { targetObj.serviceFallbackUrl = direct; renderSheet(); patchExpandedSections(); }
+window.open(direct, '_blank', 'noopener,noreferrer');
 return;
 }
-if (!state.liveBase) {
-offlineFallback('帮我联系这单的商家客服');
+if (!state.liveBase || (!state.online && !(await probeOnline(1200)))) {
+offlineFallback(fbPrompt);
 return;
 }
-let win = null;
+showToast('正在获取商家客服…', { stay: true });
 try {
-win = window.open('about:blank', '_blank');
-if (win) {
-try { win.opener = null; } catch {}
-try {
-if (win.document) {
-win.document.title = '正在打开商家客服…';
-if (win.document.body) win.document.body.textContent = '正在为您打开商家客服…';
+const res = await api('customer_service_open', params);
+if (res?.needs_agent_auth || res?.status === 'needs_agent_auth') {
+const pr = String(res.prompt || fbPrompt);
+const ok = await copyText(pr);
+const brief = pr.length > 22 ? `${pr.slice(0, 22)}…` : pr;
+showToast(ok ? `已复制「${brief}」，粘贴到对话发给助手获取客服授权` : (res.message || '未获得客服直连授权，请在对话中联系客服'), { ms: 5500 });
+return;
 }
-} catch {}
-}
-} catch { win = null; }
-const readyP = state.online ? Promise.resolve(true) : probeOnline(1200);
-readyP.then((ok) => {
-if (!ok) {
-try { if (win && !win.closed) win.close(); } catch {}
-offlineFallback('帮我联系这单的商家客服');
-return null;
-}
-return api('customer_service_open', params);
-}).then((res) => {
-if (!res) return;
-const isA2aAuth = Boolean(res?.fallback !== false && res?.a2a_authorization_url);
-const target = safeHttps(res?.fallback === false ? res?.url : (res?.a2a_authorization_url || res?.allow_url || res?.url));
+const target = safeHttps(res?.url);
 if (!target) {
-try { if (win && !win.closed) win.close(); } catch {}
-showToast('暂时没拿到商家客服链接，请稍后再试');
+showToast(res?.message || '暂时没拿到商家客服链接，请稍后再试');
 return;
 }
-if (win && !win.closed) {
-try { win.location.replace(target); }
-catch {
-if (targetObj) targetObj.serviceFallbackUrl = target;
-renderSheet(); patchExpandedSections();
+window.open(target, '_blank', 'noopener,noreferrer');
+if (scope === 'exp') {
+if (String(state.exp.item?.goods_id || state.exp.item?.goodsId || '') === String(params?.goods_id || '')) {
+state.exp.serviceFallbackUrl = target;
+if (!SH.open) patchExpandedSections();
 }
-if (isA2aAuth) showToast('在打开的页面里允许一次，再点问商家', { ms: 6000 });
 } else {
-if (targetObj) targetObj.serviceFallbackUrl = target;
-renderSheet(); patchExpandedSections();
-showToast(isA2aAuth ? '在打开的页面里允许一次，再点问商家' : '浏览器拦截了弹窗，请点击下方链接打开客服', { ms: 6000 });
+SH.serviceFallbackUrl = target;
+SH.serviceFallbackOrderSn = String(params?.order_sn || '');
+if (SH.open) renderSheet();
 }
-}).catch(() => {
-try { if (win && !win.closed) win.close(); } catch {}
-showToast('暂时没拿到商家客服链接，请稍后再试');
-});
+showToast('已打开商家客服');
+} catch (e) {
+showToast(e?.message || '暂时没拿到商家客服链接，请稍后再试');
+}
 }
 function snapshotCurrentPage() {
 if (SH.open) {
@@ -2559,16 +2546,14 @@ ${authUrl ? `<a href="${esc(authUrl)}" ${EXT}>打开筛电登录页 ↗</a>` : '
 } else if (sh.stage === 'customer_service') {
 const p = state.payload || {};
 const raw = p.raw_data || {};
-const knownUrl = safeHttps(p.url || raw.url || raw.customer_service_url);
+const knownUrl = safeHttps(p.url || raw.url || raw.customer_service_url || sh.serviceFallbackUrl);
 bodyHtml = `<div class="mc-tile">
 <h3>${esc(p.title || '联系商家客服')}</h3>
 <p style="font-size:14px;color:var(--soft);margin-bottom:14px">${esc(p.summary || '点击下方按钮直接打开筛电商家客服会话窗口。')}</p>
 ${raw.order_sn ? `<p style="font-size:13px;color:var(--soft);margin-bottom:10px">关联订单：${esc(raw.order_sn)}</p>` : ''}
 <div class="mc-foot">
-<button type="button" class="mc-main" data-sh="cs-open">打开商家客服</button>
-${knownUrl ? `<a class="mc-minor" href="${esc(knownUrl)}" ${EXT}>在筛电打开 ↗</a>` : ''}
+${knownUrl ? `<a class="mc-main" href="${esc(knownUrl)}" ${EXT}>打开商家客服 ↗</a>` : '<button type="button" class="mc-main" data-sh="cs-open">获取商家客服</button>'}
 </div>
-${sh.serviceFallbackUrl ? `<p class="service-fallback" style="margin-top:12px"><a href="${esc(sh.serviceFallbackUrl)}" ${EXT}>点此直接打开商家客服</a></p>` : ''}
 </div>`;
 } else if (sh.stage === 'address_form') {
 const f = sh.addressForm || { raw: '', name: '', mobile: '', detail: '', region: [], options: [], pickingRegion: true };
@@ -2722,8 +2707,10 @@ const h5FillUrl = safeHttps(sh.returnAddress?.h5_fill_url || ord.order_detail_ur
 const retAddrText = sh.returnAddress ? (sh.returnAddress.copy_text || sh.returnAddress.full_text || [sh.returnAddress.consignee || sh.returnAddress.name, sh.returnAddress.mobile, sh.returnAddress.region, sh.returnAddress.detail || sh.returnAddress.address].filter(Boolean).join(' ')) : '';
 const cancelArmed = isArmed(`order_cancel:${sn}`);
 const dropSaleArmed = sale ? isArmed(`sale_cancel:${sale.after_sale_sn || sale.sn}`) : false;
+const ordDetailUrl = safeHttps(ord.order_detail_url || ord.order_url || ord.url);
 let mainBtn = '';
 const linkBtns = ['<button type="button" class="mc-minor" data-sh="order-service">问商家</button>'];
+if (ordDetailUrl) linkBtns.push(`<a class="mc-minor" href="${esc(ordDetailUrl)}" ${EXT}>订单详情 ↗</a>`);
 if (isBuyerReturn && h5FillUrl) mainBtn = `<a class="mc-main" href="${esc(h5FillUrl)}" ${EXT}>去筛电填快递单号 ↗</a>`;
 else if (isUnpaid) {
 mainBtn = `<button type="button" class="mc-main" data-sh="order-pay">去付款 ${esc(yuanText(ord.amount))}</button>`;
@@ -2758,7 +2745,7 @@ ${sale ? `<ol class="steps" style="--n:${steps.length}">${steps.map((lbl, i) => 
 <p style="font-size:13px;color:var(--soft);margin-bottom:10px">${sale.actual_refund_confirmed ? `实际到账：${esc(sale.actual_refund_text || yuanText(sale.actual_refund_amount))}` : '实际到账：尚未确认'}</p>` : ''}
 ${isBuyerReturn ? `<div class="send-back">${sh.returnAddress ? (sh.returnAddress.failed ? '<p style="font-size:13.5px;color:var(--soft)">没读到商家的退货地址，先问问商家</p>' : `<div class="home" style="background:var(--card)"><b>${esc(sh.returnAddress.consignee || sh.returnAddress.name || '商家退货地址')}<span>${esc(sh.returnAddress.mobile || '')}</span></b><p>${esc([sh.returnAddress.region, sh.returnAddress.detail || sh.returnAddress.address].filter(Boolean).join(' ') || retAddrText)}</p><button type="button" class="copy" data-copy-text="${esc(retAddrText)}">复制退货地址</button></div>`) : '<p style="font-size:13px;color:var(--soft)">正在读取商家退货地址…</p>'}</div>` : ''}
 <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">${mainBtn}${linkBtns.join('')}</div>
-${sh.serviceFallbackUrl ? `<p class="service-fallback" style="margin-top:10px"><a href="${esc(sh.serviceFallbackUrl)}" ${EXT}>点此直接打开商家客服</a></p>` : ''}
+${sh.serviceFallbackUrl && (!sh.serviceFallbackOrderSn || sh.serviceFallbackOrderSn === sn) ? `<p class="service-fallback" style="margin-top:10px"><a href="${esc(sh.serviceFallbackUrl)}" ${EXT}>打开商家客服 ↗</a></p>` : ''}
 </div>
 </div>
 </div>`;
@@ -2790,6 +2777,7 @@ ${mcThumbHtml(first.image || first.thumbnail, first.title, false)}
 <button type="button" class="mc-minor" data-open-order="${esc(sn)}">查看详情</button>
 ${isUnp ? `<button type="button" class="mc-main" style="min-width:96px;min-height:36px;padding:0 16px;font-size:13.5px" data-ord-pay="${esc(sn)}">去支付</button>` : `<button type="button" class="mc-minor" data-open-order="${esc(sn)}">查看物流</button>`}
 <button type="button" class="mc-minor" data-ord-service="${esc(sn)}">问商家</button>
+${sh.serviceFallbackUrl && sh.serviceFallbackOrderSn === sn ? `<a class="mc-minor" href="${esc(sh.serviceFallbackUrl)}" ${EXT}>打开商家客服 ↗</a>` : ''}
 </div>
 </article>`;
 }).join('')}</div>`)}
@@ -2916,8 +2904,7 @@ return;
 }
 if (act === 'ask-seller') {
 const { item, spu, sku, selectedSkuId } = state.exp;
-openCustomerService({ scene: 'product', goods_id: String(item?.goods_id || item?.goodsId || ''), sku_id: String(selectedSkuId || ''), title: spu?.title || item?.title || '' }, sku?.customer_service_url || sku?.service_url || item?.service_url, state.exp);
-patchExpandedSections();
+openCustomerService({ scene: 'product', goods_id: String(item?.goods_id || item?.goodsId || ''), sku_id: String(selectedSkuId || ''), title: spu?.title || item?.title || '' }, sku?.customer_service_url || sku?.service_url || item?.service_url, 'exp');
 return;
 }
 }
@@ -3080,7 +3067,7 @@ if (ordSvcBtn) {
 const sn = ga(ordSvcBtn, 'data-ord-service');
 const ord = SH.orderDetails[sn] || {};
 const parcel = SH.parcels[sn] || {};
-openCustomerService({ scene: 'order', order_sn: sn }, ord.customer_service_url || parcel.customer_service_url, state.sheet);
+openCustomerService({ scene: 'order', order_sn: sn }, ord.customer_service_url || parcel.customer_service_url, 'order');
 return;
 }
 const addrDef = t.closest('[data-addr-def]');
@@ -3138,7 +3125,7 @@ if (act === 'addr-back') { popPage(); return; }
 if (act === 'cs-open') {
 const raw = state.payload?.raw_data || {};
 const params = raw.order_sn ? { scene: 'order', order_sn: String(raw.order_sn) } : (raw.goods_id ? { scene: 'product', goods_id: String(raw.goods_id), sku_id: String(raw.sku_id || '') } : { scene: 'general', store_id: String(raw.store_id || '') });
-openCustomerService(params, state.payload?.url || raw.url || raw.customer_service_url, state.sheet);
+openCustomerService(params, state.payload?.url || raw.url || raw.customer_service_url, 'sheet');
 return;
 }
 if (act === 'addr-reopen' && SH.addressForm) { loadRegionLevel([]); return; }
@@ -3246,7 +3233,7 @@ if (act === 'order-service') {
 const sn = SH.activeOrderSn;
 const ord = SH.orderDetails[sn] || {};
 const parcel = SH.parcels[sn] || {};
-openCustomerService({ scene: 'order', order_sn: sn }, ord.customer_service_url || parcel.customer_service_url, state.sheet);
+openCustomerService({ scene: 'order', order_sn: sn }, ord.customer_service_url || parcel.customer_service_url, 'order');
 return;
 }
 if (act === 'logout') {

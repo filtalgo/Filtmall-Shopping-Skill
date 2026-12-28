@@ -194,12 +194,24 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
             'https://img.alicdn.com/bao/uploaded/i2/pic.jpg_300x300.jpg',
         )
 
-    def test_pitfall_2_sync_customer_service_window_open_and_fallback(self):
-        self.assertIn("window.open('about:blank', '_blank')", self.app)
-        self.assertIn('win.opener = null', self.app)
-        self.assertIn('win.location.replace(', self.app)
+    def test_pitfall_2_electron_safe_customer_service_and_deduped_entry(self):
+        # Issue #1: NEVER pre-open window.open('about:blank') (triggers Windows "about" protocol dialog in Electron)
+        self.assertNotIn("window.open('about:blank'", self.app)
+        self.assertIn("res?.needs_agent_auth || res?.status === 'needs_agent_auth'", self.app)
+        self.assertIn('粘贴到对话发给助手获取客服授权', self.app)
         self.assertIn('service-fallback', self.app)
-        self.assertIn('点此直接打开商家客服', self.app)
+        self.assertIn('打开商家客服 ↗', self.app)
+        # Issue #4: standalone customer_service card renders ONE button (no duplicate 在筛电打开 ↗ or 点此直接打开商家客服)
+        cs_start = self.app.index("} else if (sh.stage === 'customer_service') {")
+        cs_end = self.app.index("} else if (sh.stage === 'address_form') {", cs_start)
+        cs_block = self.app[cs_start:cs_end]
+        self.assertIn('打开商家客服 ↗', cs_block)
+        self.assertIn('获取商家客服', cs_block)
+        self.assertNotIn('在筛电打开 ↗', cs_block)
+        self.assertNotIn('点此直接打开商家客服', cs_block)
+        # Order detail has both 问商家 and 订单详情 ↗; order list has per-order fallback slot
+        self.assertIn('const ordDetailUrl = safeHttps(ord.order_detail_url || ord.order_url || ord.url);', self.app)
+        self.assertIn('sh.serviceFallbackUrl && sh.serviceFallbackOrderSn === sn', self.app)
 
     def test_pitfall_3_compare_grid_layout_rules(self):
         self.assertIn('.cmp-img', self.css)
@@ -313,7 +325,6 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
             'order-buy-again',
             'after_sale_apply_info',
             '没读到商家的退货地址，先问问商家',
-            '在打开的页面里允许一次，再点问商家',
             "act === 'open-cart'",
         ):
             self.assertIn(token, self.app)

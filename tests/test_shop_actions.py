@@ -628,68 +628,65 @@ class ShopActionsTests(unittest.TestCase):
         self.assertTrue(ok_cancel['ok'])
 
     # ------------------------------------------------------------------
-    # Customer Service 3-Tier Cascade (Scope Skip + A2A + H5 Fallback)
+    # Customer Service Fast Path (Cache -> Auth-Gated MCP -> Instant Needs-Auth)
     # ------------------------------------------------------------------
-    def test_customer_service_skips_tool_when_scope_missing_and_falls_back(self):
-        def handler(name, args, _headers):
-            if name == 'shopping.order.get':
-                return {'order': {'sn': 'O99', 'orderStatus': 'PAID'}}
-            if name == 'shopping.customer_service.open':
-                raise AssertionError('MUST NOT call shopping.customer_service.open when scope is missing!')
-            raise AssertionError('Unexpected: ' + name)
+    def test_customer_service_returns_instant_needs_agent_auth_when_scope_missing(self):
+        class NeverCallA2A:
+            def send(self, *args, **kwargs):
+                raise AssertionError('MUST NOT call slow A2A send when customer_service:open scope is missing!')
 
-        # Member lacks customer_service:open scope, no A2A client -> H5 fallback URL
-        actions, calls = self._make_actions(handler, scopes='openid profile order:read')
+        def handler(name, args, _headers):
+            raise AssertionError('MUST NOT call MCP when scope is missing: ' + name)
+
+        actions, calls = self._make_actions(handler, scopes='openid profile order:read', a2a_client=NeverCallA2A())
         res = actions.dispatch('customer_service_open', {'scene': 'order', 'order_sn': 'O99'})
         self.assertTrue(res['ok'])
+        self.assertEqual(res['data']['status'], 'needs_agent_auth')
+        self.assertTrue(res['data']['needs_agent_auth'])
         self.assertTrue(res['data']['fallback'])
-        self.assertEqual(res['data']['source'], 'h5_fallback')
-        self.assertEqual(res['data']['url'], 'https://pre-m.filtalgo.com/pages/mine/order/detail?sn=O99')
-        self.assertNotIn('shopping.customer_service.open', [c[0] for c in calls])
+        self.assertEqual(res['data']['source'], 'needs_agent_auth')
+        self.assertEqual(res['data']['url'], '')
+        self.assertEqual(res['data']['prompt'], '帮我联系订单 O99 的商家客服')
+        self.assertEqual(calls, [])
 
-    def test_customer_service_uses_a2a_after_clearing_stale_grant(self):
-        class FakeA2A:
-            def __init__(self):
-                self.cleared = []
-                self.sent = []
+        # Product scene builds title-based copyable prompt
+        res_p = actions.dispatch('customer_service_open', {'scene': 'product', 'goods_id': 'G1', 'sku_id': 'S1', 'title': '科薇嫚面膜'})
+        self.assertTrue(res_p['ok'])
+        self.assertTrue(res_p['data']['needs_agent_auth'])
+        self.assertEqual(res_p['data']['prompt'], '帮我联系「科薇嫚面膜」的商家客服')
 
-            def clear_stale_authorization(self, conv):
-                self.cleared.append(conv)
-
-            def send(self, conv, text, wait=True, timeout=30):
-                self.sent.append((conv, text))
-                return {'status': 'completed', 'customer_service_url': 'https://m.filtalgo.com/pages/im/chat?from=a2a'}
-
+    def test_customer_service_prioritizes_mobile_h5_and_normalizes_cached_buyer_url(self):
         def handler(name, args, _headers):
-            if name == 'get_product_details':
-                return {'products': [{'sku_id': 'S1'}]}
-            raise AssertionError('Unexpected: ' + name)
-
-        a2a = FakeA2A()
-        actions, _calls = self._make_actions(handler, scopes='openid profile', a2a_client=a2a)
-        res = actions.dispatch('customer_service_open', {'scene': 'product', 'goods_id': 'G1', 'sku_id': 'S1'}, conversation='conv-1')
-        self.assertTrue(res['ok'])
-        self.assertEqual(res['data']['source'], 'a2a')
-        self.assertEqual(res['data']['url'], 'https://pre-m.filtalgo.com/pages/im/chat?from=a2a')
-        self.assertEqual(a2a.cleared, ['conv-1'])
-        self.assertEqual(len(a2a.sent), 1)
-
-    def test_customer_service_calls_tool_when_scope_present_and_infers_scene(self):
-        def handler(name, args, _headers):
-            if name == 'shopping.order.get':
-                return {'order': {'sn': 'O88', 'orderStatus': 'PAID'}}
             if name == 'shopping.customer_service.open':
                 self.assertEqual(args['scene'], 'order')
                 self.assertEqual(args['order_sn'], 'O88')
-                return {'buyer_link_targets': {'customer_service': {'channels': {'pc_web': {'url': 'https://m.filtalgo.com/pages/im/chat?id=88'}}}}}
+                return {
+                    'buyer_link_targets': {
+                        'customer_service': {
+                            'default_channel': 'pc_web',
+                            'channels': {
+                                'pc_web': {'url': 'https://buyer.filtalgo.com/customer-service?id=pc88'},
+                                'mobile_h5': {'url': 'https://m.filtalgo.com/pages/im/index?id=h588'},
+                            },
+                        }
+                    }
+                }
             raise AssertionError('Unexpected: ' + name)
 
         actions, calls = self._make_actions(handler, scopes='openid order:read customer_service:open')
         res = actions.dispatch('customer_service_open', {'order_sn': 'O88'})
         self.assertTrue(res['ok'])
         self.assertEqual(res['data']['source'], 'gateway')
-        self.assertEqual(res['data']['url'], 'https://pre-m.filtalgo.com/pages/im/chat?id=88')
-        self.assertIn('shopping.customer_service.open', [c[0] for c in calls])
+        self.assertEqual(res['data']['url'], 'https://pre-m.filtalgo.com/pages/im/index?id=h588')
+        self.assertEqual([c[0] for c in calls], ['shopping.customer_service.open'])
+
+        # Even if only pc_web buyer.filtalgo.com/customer-service is cached or returned, normalize to M-site /pages/im/index
+        actions.service_cache.put('product|G_LEGACY|S_LEGACY', 'https://buyer.filtalgo.com/customer-service?userId=7', source='cache')
+        hit = actions.dispatch('customer_service_open', {'scene': 'product', 'goods_id': 'G_LEGACY', 'sku_id': 'S_LEGACY'})
+        self.assertTrue(hit['ok'])
+        self.assertEqual(hit['data']['source'], 'cache')
+        self.assertEqual(hit['data']['url'], 'https://pre-m.filtalgo.com/pages/im/index?userId=7')
+        self.assertEqual(len(calls), 1)  # 0 extra network calls on cache hit!
 
     def test_buy_now_checkout_select_address_cart_mutation_and_status_fallback(self):
         def handler(name, args, _headers):
@@ -877,64 +874,19 @@ class ShopActionsTests(unittest.TestCase):
         self.assertTrue(sku['data']['comparisons'][0]['historical'])
         self.assertIsNone(sku['data']['comparisons'][0]['saving_cents'])
 
-    def test_a2a_cs_resets_expired_grant_and_returns_settled_url_without_redundant_send(self):
-        class RealLikeClientExpired:
-            def __init__(self):
-                self.reset_calls = []
-                self.send_calls = []
-
-            def conversation(self, conv):
-                return {'authorization': {'id': 'stale-1', 'expires_at': 1}}
-
-            def complete_authorization(self, conv, deadline=None):
-                raise RuntimeError('AUTHORIZATION_EXPIRED')
-
-            def reset_authorization(self, conv):
-                self.reset_calls.append(conv)
-                return {'ok': True, 'status': 'authorization_reset'}
-
-            def send(self, conv, text, wait=True, timeout=30):
-                self.send_calls.append(conv)
-                return {'status': 'completed', 'customer_service_url': 'https://m.filtalgo.com/pages/im/chat?recovered=1'}
-
-        class RealLikeClientSettled:
-            def __init__(self):
-                self.send_calls = []
-
-            def conversation(self, conv):
-                return {'authorization': {'id': 'active-2', 'expires_at': 9999999999999}}
-
-            def complete_authorization(self, conv, deadline=None):
-                return {'status': 'completed', 'customer_service_url': 'https://m.filtalgo.com/pages/im/chat?settled=1'}
-
-            def reset_authorization(self, conv):
-                raise AssertionError('Should not reset when settled already yielded URL')
-
-            def send(self, conv, text, wait=True, timeout=30):
-                self.send_calls.append(conv)
-                raise AssertionError('Should not call send redundantly when complete_authorization returned URL')
-
+    def test_customer_service_mcp_error_returns_clean_unavailable_without_a2a(self):
         def handler(name, args, _headers):
-            if name == 'get_product_details':
-                return {'products': [{'sku_id': 'S1'}]}
+            if name == 'shopping.customer_service.open':
+                raise mcp_gateway.GatewayError('UPSTREAM_ERROR', 'cs down')
             raise AssertionError('Unexpected: ' + name)
 
-        c1 = RealLikeClientExpired()
-        a1, _ = self._make_actions(handler, scopes='openid', a2a_client=c1)
-        r1 = a1.dispatch('customer_service_open', {'scene': 'product', 'goods_id': 'G_EXP', 'sku_id': 'S1'}, conversation='conv-exp')
-        self.assertTrue(r1['ok'])
-        self.assertEqual(r1['data']['source'], 'a2a')
-        self.assertEqual(r1['data']['url'], 'https://pre-m.filtalgo.com/pages/im/chat?recovered=1')
-        self.assertEqual(c1.reset_calls, ['conv-exp'])
-        self.assertEqual(c1.send_calls, ['conv-exp'])
-
-        c2 = RealLikeClientSettled()
-        a2, _ = self._make_actions(handler, scopes='openid', a2a_client=c2)
-        r2 = a2.dispatch('customer_service_open', {'scene': 'product', 'goods_id': 'G_SET', 'sku_id': 'S2'}, conversation='conv-set')
-        self.assertTrue(r2['ok'])
-        self.assertEqual(r2['data']['source'], 'a2a')
-        self.assertEqual(r2['data']['url'], 'https://pre-m.filtalgo.com/pages/im/chat?settled=1')
-        self.assertEqual(c2.send_calls, [])
+        actions, calls = self._make_actions(handler, scopes='openid customer_service:open')
+        res = actions.dispatch('customer_service_open', {'scene': 'order', 'order_sn': 'O_ERR'})
+        self.assertTrue(res['ok'])
+        self.assertEqual(res['data']['status'], 'unavailable')
+        self.assertEqual(res['data']['url'], '')
+        self.assertEqual(res['data']['source'], 'gateway_empty')
+        self.assertEqual([c[0] for c in calls], ['shopping.customer_service.open'])
 
     def test_order_pay_cache_persists_restores_cold_fallback_evicts_and_isolates_envs(self):
         # 1. _checkout_submit persists order-pay-cache.json -> _order_pay restores cached URL/cs across restarts

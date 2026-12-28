@@ -101,7 +101,7 @@ ENRICH_TIMEOUT_S = 3.5
 CS_RELATIONS = ('customer_service', 'customerService', 'customer-service')
 CS_CONTAINERS = ('buyer_link_targets', 'buyer_links', 'selected_buyer_links')
 CS_DIRECT_KEYS = ('customer_service_url', 'customerServiceUrl')
-CS_CHANNELS = ('pc_web', 'mobile_h5')
+CS_CHANNELS = ('mobile_h5', 'pc_web')
 
 
 class ActionValidationError(ValueError):
@@ -348,7 +348,7 @@ def customer_service_url_from(value: Any, mobile_origin: str, depth: int = 0) ->
 
     def safe(cand: Any) -> str:
         u = _safe_https(cand)
-        return env_origin.rewrite_to_active_mall_origin(u, mobile_origin) if u else ''
+        return env_origin.customer_service_mobile_url(u, mobile_origin) if u else ''
 
     def rel_url(entry: Any) -> str:
         if isinstance(entry, str):
@@ -360,7 +360,9 @@ def customer_service_url_from(value: Any, mobile_origin: str, depth: int = 0) ->
         if not chs:
             return safe(d.get('url'))
         pref = d.get('default_channel') if isinstance(d.get('default_channel'), str) else ''
-        order = list(CS_CHANNELS) if pref in CS_CHANNELS else [pref, *CS_CHANNELS]
+        order = list(CS_CHANNELS)
+        if pref and pref not in order:
+            order.append(pref)
         for ch in order:
             ce = _as_dict(chs.get(ch)) if ch else None
             u = safe(ce.get('url')) if ce else ''
@@ -2489,99 +2491,24 @@ class ShopActions:
         return {'after_sale_sn': sn, 'logistics_no': _first(r.get('logistics_no'), r.get('logisticsNo')),
                 'logistics_name': _first(r.get('logistics_name'), r.get('logisticsName')), 'traces': traces}
 
-    # --- 8. Customer Service 3-Tier Cascade ---
+    # --- 8. Customer Service Fast Path (Cache -> Auth-Gated MCP -> Instant Needs-Auth Prompt) ---
     def _cs_keys(self, scene: str, osn: str, asn: str, gid: str, sid: str, store_id: str) -> list[str]:
         if scene == 'order':
             return ['order|' + osn] if osn else []
         if scene == 'after_sale':
             return ['after_sale|' + (asn or osn)] if (asn or osn) else []
         if scene == 'product':
-            return list(dict.fromkeys(['product|' + x for x in (gid, sid) if x]))
+            keys = []
+            if gid and sid:
+                keys.append('product|%s|%s' % (gid, sid))
+            if gid:
+                keys.append('product|' + gid)
+            if sid:
+                keys.append('product|' + sid)
+            return list(dict.fromkeys(keys))
         return ['general|' + store_id] if store_id else []
 
-    def _cs_h5_fallback(self, osn: str, asn: str, gid: str, sid: str) -> str:
-        origin = self.target.buyer_mobile_origin.rstrip('/')
-        if osn:
-            return '%s/pages/mine/order/detail?sn=%s' % (origin, quote(osn, safe=''))
-        if asn:
-            return '%s/pages/mine/afterSale/detail?sn=%s' % (origin, quote(asn, safe=''))
-        if gid:
-            return '%s/pages/goods/product/detail?goodsId=%s%s' % (origin, quote(gid, safe=''), '&skuId=' + quote(sid, safe='') if sid else '')
-        return origin + '/'
-
-    def _extract_a2a_cs_url(self, res: Any) -> str:
-        if not isinstance(res, dict):
-            return ''
-        url = customer_service_url_from(res, self.target.buyer_mobile_origin)
-        if url:
-            return url
-        ans = res.get('answer')
-        txt = ans if isinstance(ans, str) else (_clean((_as_dict(ans.get('value')) or {}).get('content')) if isinstance(ans, dict) else '')
-        ms = re.findall(r'https://[^\s)\]>"\']+', txt)
-        pick = next((m for m in ms if re.search(r'customer|service|chat|\bim\b', m, re.I)), ms[0] if ms else '')
-        safe = _safe_https(pick)
-        return env_origin.rewrite_to_active_mall_origin(safe, self.target.buyer_mobile_origin) if safe else ''
-
-    def _try_a2a_cs(self, conv: str, scene: str, title: str, osn: str, asn: str, gid: str, sid: str) -> dict[str, Any] | None:
-        client = self.a2a_client
-        if client is None:
-            return None
-        if hasattr(client, 'clear_stale_authorization'):
-            try:
-                client.clear_stale_authorization(conv)
-            except Exception:
-                pass
-        elif hasattr(client, 'conversation'):
-            st = None
-            try:
-                st = client.conversation(conv)
-            except Exception:
-                st = None
-            if isinstance(st, dict) and _as_dict(st.get('authorization')):
-                settled = None
-                failed_settle = False
-                if hasattr(client, 'complete_authorization'):
-                    try:
-                        settled = client.complete_authorization(conv, deadline=time.monotonic() + 3.0)
-                    except Exception:
-                        failed_settle = True
-                if isinstance(settled, dict):
-                    if settled.get('status') == 'authorization_required':
-                        au = _safe_https(settled.get('authorization_url'))
-                        if au:
-                            au_mobile = env_origin.device_auth_mobile_url(au, self.target.buyer_mobile_origin)
-                            return {'status': 'waiting_a2a', 'url': '',
-                                    'authorization_url': env_origin.rewrite_to_active_mall_origin(au_mobile, self.target.buyer_mobile_origin)}
-                    settled_url = self._extract_a2a_cs_url(settled)
-                    if settled_url:
-                        return {'status': 'ready', 'url': settled_url, 'authorization_url': ''}
-                    failed_settle = True
-                if failed_settle and hasattr(client, 'reset_authorization'):
-                    try:
-                        client.reset_authorization(conv)
-                    except Exception:
-                        pass
-        detail = '；'.join(x for x in (
-            '商品：%s' % title if title else '', '订单号：%s' % osn if osn else '',
-            '商品编号：%s' % gid if gid else '', '规格编号：%s' % sid if sid else '',
-            '售后单号：%s' % asn if asn else '',
-        ) if x)
-        prompt = '请获取商家客服入口。场景：%s%s。只返回商城官方客服入口链接，不要创建聊天。' % (scene, '；' + detail if detail else '')
-        try:
-            res = client.send(conv, prompt, wait=True, timeout=30)
-        except Exception:
-            return None
-        if not isinstance(res, dict):
-            return None
-        if res.get('status') == 'authorization_required' and res.get('authorization_url'):
-            au = _safe_https(res.get('authorization_url'))
-            au_mobile = env_origin.device_auth_mobile_url(au, self.target.buyer_mobile_origin) if au else ''
-            return {'status': 'waiting_a2a', 'url': '',
-                    'authorization_url': env_origin.rewrite_to_active_mall_origin(au_mobile, self.target.buyer_mobile_origin) if au_mobile else ''}
-        url = self._extract_a2a_cs_url(res)
-        return {'status': 'ready', 'url': url, 'authorization_url': ''} if url else None
-
-    def _customer_service_open(self, body: dict[str, Any], _ch: str, conv: str) -> dict[str, Any]:
+    def _customer_service_open(self, body: dict[str, Any], _ch: str, _conv: str) -> dict[str, Any]:
         osn = _first(_pick(body, 'order_sn', 'orderSn', 'order'))
         asn = _first(_pick(body, 'after_sale_sn', 'afterSaleSn', 'after_sale'))
         gid, sid = _first(_pick(body, 'goods_id', 'goodsId')), _first(_pick(body, 'sku_id', 'skuId'))
@@ -2589,56 +2516,54 @@ class ShopActions:
         scene = _first(_pick(body, 'scene')) or ('order' if osn else ('after_sale' if asn else ('product' if (gid or sid) else 'general')))
         keys = self._cs_keys(scene, osn, asn, gid, sid, store_id)
 
-        # Tier 1a: 24h persistent service-cache.json
+        # Step 1 (0 ms): 24h persistent service-cache.json (normalized to M-site H5)
         for ck in keys:
             hit = self.service_cache.get(ck)
             if hit and hit.get('url'):
-                return {'scene': scene, 'url': hit['url'], 'source': 'cache', 'fallback': False, 'order_sn': osn or None}
+                cached_url = env_origin.customer_service_mobile_url(hit['url'], self.target.buyer_mobile_origin)
+                return {'scene': scene, 'url': cached_url, 'source': 'cache', 'fallback': False, 'order_sn': osn or None}
 
-        # Tier 1b: Existing entity reads (order.get / after_sale.get / anon get_product_details)
-        linked, signed = '', self._is_signed()
-        if osn and signed:
-            try:
-                linked = customer_service_url_from(self.gateway.call_with_auth(self.auth, 'shopping.order.get', {'order_sn': osn}, timeout=10.0), self.target.buyer_mobile_origin)
-            except Exception:
-                linked = ''
-        if not linked and asn and signed:
-            try:
-                linked = customer_service_url_from(self.gateway.call_with_auth(self.auth, 'shopping.after_sale.get', {'after_sale_sn': asn, 'include_logs': False, 'include_store_address': False}, timeout=10.0), self.target.buyer_mobile_origin)
-            except Exception:
-                linked = ''
-        if not linked and (sid or gid):
-            try:
-                linked = customer_service_url_from(self.gateway.call_tool('get_product_details', {'productIds': [sid or gid]}, anonymous=True, timeout=10.0, cache_ttl=240.0), self.target.buyer_mobile_origin)
-            except Exception:
-                linked = ''
-        if linked:
-            for ck in keys:
-                self.service_cache.put(ck, linked, source='member_link')
-            return {'scene': scene, 'url': linked, 'source': 'member_link', 'fallback': False, 'order_sn': osn or None}
-
-        # Tier 2: Pre-check member.scope for `customer_service:open`; SKIP tool if absent.
-        if signed and 'customer_service:open' in self.auth.granted_scopes():
+        # Step 2 (<1 s MCP): Only call shopping.customer_service.open when signed & granted scope
+        if self._is_signed() and 'customer_service:open' in self.auth.granted_scopes():
             cs_args = {'scene': scene, **{k: v for k, v in (('store_id', store_id), ('goods_id', gid), ('sku_id', sid), ('order_sn', osn), ('after_sale_sn', asn)) if v}}
             try:
-                gw_url = customer_service_url_from(self.gateway.call_with_auth(self.auth, 'shopping.customer_service.open', cs_args, timeout=10.0), self.target.buyer_mobile_origin)
+                gw_url = customer_service_url_from(
+                    self.gateway.call_with_auth(self.auth, 'shopping.customer_service.open', cs_args, timeout=10.0),
+                    self.target.buyer_mobile_origin,
+                )
             except Exception:
                 gw_url = ''
             if gw_url:
                 for ck in keys:
                     self.service_cache.put(ck, gw_url, source='gateway')
                 return {'scene': scene, 'url': gw_url, 'source': 'gateway', 'fallback': False, 'order_sn': osn or None}
+            return {
+                'scene': scene,
+                'status': 'unavailable',
+                'url': '',
+                'source': 'gateway_empty',
+                'fallback': True,
+                'order_sn': osn or None,
+                'message': '暂时没拿到商家客服链接，请稍后再试',
+            }
 
-        # Tier 3: Optional A2A fallback (after clearing stale grant), else guaranteed H5 fallback URL.
-        a2a_res = self._try_a2a_cs(conv, scene, title, osn, asn, gid, sid)
-        if a2a_res and a2a_res.get('url'):
-            for ck in keys:
-                self.service_cache.put(ck, a2a_res['url'], source='a2a')
-            return {'scene': scene, 'url': a2a_res['url'], 'source': 'a2a', 'fallback': False, 'order_sn': osn or None}
-        out: dict[str, Any] = {'scene': scene, 'url': self._cs_h5_fallback(osn, asn, gid, sid),
-                               'source': 'h5_fallback', 'fallback': True, 'order_sn': osn or None}
-        if a2a_res and a2a_res.get('authorization_url'):
-            out['a2a_authorization_url'] = a2a_res['authorization_url']
-            out['allow_url'] = a2a_res['authorization_url']
-            out['status'] = 'waiting_a2a'
-        return out
+        # Step 3 (<20 ms): Not authorized for direct MCP CS -> return instant copyable prompt for agent (0 A2A calls)
+        if osn:
+            prompt = '帮我联系订单 %s 的商家客服' % osn
+        elif asn:
+            prompt = '帮我联系售后单 %s 的商家客服' % asn
+        elif title:
+            prompt = '帮我联系「%s」的商家客服' % title
+        else:
+            prompt = '帮我联系商家客服'
+        return {
+            'scene': scene,
+            'status': 'needs_agent_auth',
+            'needs_agent_auth': True,
+            'url': '',
+            'prompt': prompt,
+            'source': 'needs_agent_auth',
+            'fallback': True,
+            'order_sn': osn or None,
+            'message': '未获得客服直连授权，已复制指令，粘贴发给助手即可获取客服入口',
+        }

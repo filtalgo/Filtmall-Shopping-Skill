@@ -694,16 +694,18 @@ def render(result, fmt, max_cards, all_cards=False, host_profile=None, cached_ca
                     cs_raw['order_id'] = cs_raw['order_sn']
                 channels = entry.get('channels') if isinstance(entry.get('channels'), dict) else {}
                 if not cs_url:
-                    def_ch = entry.get('default_channel')
-                    cand = (channels.get(def_ch) or {}).get('url') if isinstance(channels.get(def_ch), dict) else ''
-                    if not cand:
-                        for ch_key in ('mobile_h5', 'pc_web'):
-                            ch_obj = channels.get(ch_key)
-                            if isinstance(ch_obj, dict) and isinstance(ch_obj.get('url'), str) and ch_obj['url'].startswith('https://'):
-                                cand = ch_obj['url']
-                                break
+                    cand = ''
+                    def_ch = entry.get('default_channel') if isinstance(entry.get('default_channel'), str) else ''
+                    ch_order = ['mobile_h5', 'pc_web']
+                    if def_ch and def_ch not in ch_order:
+                        ch_order.append(def_ch)
+                    for ch_key in ch_order:
+                        ch_obj = channels.get(ch_key)
+                        if isinstance(ch_obj, dict) and isinstance(ch_obj.get('url'), str) and ch_obj['url'].startswith('https://'):
+                            cand = ch_obj['url']
+                            break
                     if isinstance(cand, str) and cand.startswith('https://'):
-                        cs_url = cand
+                        cs_url = env_origin.customer_service_mobile_url(cand, cards.BUYER_MOBILE_ORIGIN)
         single_commerce['customer_service'] = {'summary': _plain_commerce_summary(customer_service_md, 320), 'items': [], 'url': cs_url, 'raw_data': cs_raw}
     if 'logistics_snapshots' in result:
         out['logistics_status'], out['logistics_count'], logistics_md = logistics_cards.render(result['logistics_snapshots'], 'md')
@@ -1339,6 +1341,8 @@ def _select_single_card(
             snap_items = snap.get('items') if isinstance(snap.get('items'), list) else []
             pay_links = payload.get('payment_links') or []
             snap_url = str(snap.get('url') or (pay_links[0] if pay_links else '')).strip()
+            if primary == 'customer_service' and snap_url:
+                snap_url = env_origin.customer_service_mobile_url(snap_url, client_buyer_origin(client))
             view_payload = card_kit.standalone_commerce_state(
                 primary,
                 title=_COMMERCE_TITLES.get(primary, '购物服务'),
@@ -1484,6 +1488,39 @@ def write_outputs(payload, request, default_out_dir, *, client=None, live_ctx=No
     if single_mode:
         state_dir = live_ctx['state_dir']
         conf = live_ctx['conf']
+        # A2A 客服快照直写 ServiceCache，后续卡片点「问商家」0ms 命中缓存
+        _cs_comm = (payload.get('_single_card_commerce') or {}).get('customer_service') if isinstance(payload.get('_single_card_commerce'), dict) else None
+        if isinstance(_cs_comm, dict):
+            _cs_u = env_origin.customer_service_mobile_url(str(_cs_comm.get('url') or '').strip(), client_buyer_origin(client))
+            if _cs_u and _cs_u.startswith('https://'):
+                _cs_comm['url'] = _cs_u
+                try:
+                    import shop_actions as _sa
+                    _gw = getattr(client, 'gateway_origin', None) or env_origin.resolve_gateway_origin(client_environment(client))
+                    _cache = _sa.ServiceCache(state_dir, _gw)
+                    _raw = _cs_comm.get('raw_data') if isinstance(_cs_comm.get('raw_data'), dict) else {}
+                    _osn = str(_raw.get('order_sn') or '').strip()
+                    _asn = str(_raw.get('after_sale_sn') or '').strip()
+                    _gid = str(_raw.get('goods_id') or '').strip()
+                    _sid = str(_raw.get('sku_id') or '').strip()
+                    _store = str(_raw.get('store_id') or '').strip()
+                    _keys = []
+                    if _osn:
+                        _keys.append('order|' + _osn)
+                    if _asn:
+                        _keys.append('after_sale|' + _asn)
+                    if _gid and _sid:
+                        _keys.append('product|%s|%s' % (_gid, _sid))
+                    if _gid:
+                        _keys.append('product|' + _gid)
+                    if _sid:
+                        _keys.append('product|' + _sid)
+                    if _store:
+                        _keys.append('general|' + _store)
+                    for _ck in dict.fromkeys(_keys):
+                        _cache.put(_ck, _cs_u, source='a2a')
+                except Exception:
+                    pass
         single_state, alias_keys = _select_single_card(
             payload, request, budget, client=client, live_base=live.base(conf), turn_id=stamp,
             display_content=display_content, brief_content=brief_content, answer=answer,

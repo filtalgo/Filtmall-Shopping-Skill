@@ -27,6 +27,7 @@ PROD_HOSTS = frozenset({
 
 BUYER_MOBILE_PATHS = {
     '/cart': '/pages/tabbar/cart',
+    '/customer-service': '/pages/im/index',
     '/user/home/orderCenter/myOrder': '/pages/mine/order/list',
     '/user/home/orderCenter/orderDetail': '/pages/mine/order/detail',
     '/user/home/orderCenter/myAddress': '/pages/mine/address/manager',
@@ -278,6 +279,35 @@ def device_auth_mobile_url(href, active_mobile_origin=None):
         prefix = (match.group(1) or '').lower()
         target_host = '%sm.filtalgo.com' % prefix
     return urlunsplit(('https', target_host, '/pages/oauth/device', parts.query, parts.fragment))
+
+
+def customer_service_mobile_url(href, active_mobile_origin=None):
+    """Rewrite buyer.filtalgo.com/customer-service (prod/pre/dev) to M-site /pages/im/index.
+
+    Applies on BOTH prod and non-prod (`pre`/`dev`), preserving query & fragment.
+    For non-prod, also rewrites prod `m.filtalgo.com` URLs to `active_mobile_origin`.
+    Non-HTTPS, credentials, explicit ports, and non-filtalgo hosts pass through unchanged.
+    """
+    if not isinstance(href, str) or not href.strip():
+        return href
+    raw = href.strip()
+    try:
+        parts = urlsplit(raw)
+        has_port = _has_explicit_port(parts)
+    except ValueError:
+        return href
+    if parts.scheme != 'https' or parts.username or parts.password or has_port:
+        return href
+    host = (parts.hostname or '').lower()
+    match = _BUYER_HOST_RE.match(host)
+    if match and parts.path == '/customer-service':
+        if active_mobile_origin:
+            target_host = urlsplit(resolve_buyer_mobile_origin(active_mobile_origin)).hostname
+        else:
+            prefix = (match.group(1) or '').lower()
+            target_host = '%sm.filtalgo.com' % prefix
+        return urlunsplit(('https', target_host, '/pages/im/index', parts.query, parts.fragment))
+    return rewrite_to_active_mall_origin(raw, active_mobile_origin) if active_mobile_origin else raw
 
 
 def normalize_alicdn_image(url):

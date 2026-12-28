@@ -437,6 +437,61 @@ class CardsSelectionFixesTests(unittest.TestCase):
         ):
             self.assertEqual(env_origin.device_auth_mobile_url(unchanged), unchanged)
 
+    def test_customer_service_mobile_url_rewrites_buyer_cs_on_both_prod_and_pre(self):
+        # prod: buyer.filtalgo.com/customer-service -> m.filtalgo.com/pages/im/index
+        self.assertEqual(
+            env_origin.customer_service_mobile_url('https://buyer.filtalgo.com/customer-service?userId=10&goodsId=20'),
+            'https://m.filtalgo.com/pages/im/index?userId=10&goodsId=20',
+        )
+        self.assertEqual(
+            env_origin.customer_service_mobile_url(
+                'https://buyer.filtalgo.com/customer-service?userId=10',
+                active_mobile_origin='https://m.filtalgo.com',
+            ),
+            'https://m.filtalgo.com/pages/im/index?userId=10',
+        )
+        # pre & dev: buyer -> pre-m / dev-m /pages/im/index preserving query & fragment
+        self.assertEqual(
+            env_origin.customer_service_mobile_url(
+                'https://buyer.filtalgo.com/customer-service?userId=10&orderSn=O1#chat',
+                active_mobile_origin='https://pre-m.filtalgo.com',
+            ),
+            'https://pre-m.filtalgo.com/pages/im/index?userId=10&orderSn=O1#chat',
+        )
+        self.assertEqual(
+            env_origin.customer_service_mobile_url('https://pre-buyer.filtalgo.com/customer-service?userId=11'),
+            'https://pre-m.filtalgo.com/pages/im/index?userId=11',
+        )
+        self.assertEqual(
+            env_origin.customer_service_mobile_url('https://dev-buyer.filtalgo.com/customer-service?userId=12'),
+            'https://dev-m.filtalgo.com/pages/im/index?userId=12',
+        )
+        # m.filtalgo.com rewritten to active pre-m on non-prod; preserved on prod
+        self.assertEqual(
+            env_origin.customer_service_mobile_url(
+                'https://m.filtalgo.com/pages/im/index?userId=10',
+                active_mobile_origin='https://pre-m.filtalgo.com',
+            ),
+            'https://pre-m.filtalgo.com/pages/im/index?userId=10',
+        )
+        # rewrite_to_active_mall_origin also maps /customer-service -> /pages/im/index on non-prod
+        self.assertEqual(
+            env_origin.rewrite_to_active_mall_origin(
+                'https://buyer.filtalgo.com/customer-service?userId=9',
+                active_mobile_origin='https://pre-m.filtalgo.com',
+            ),
+            'https://pre-m.filtalgo.com/pages/im/index?userId=9',
+        )
+        # Non-HTTPS, creds, ports, external hosts pass through unchanged
+        for unchanged in (
+            'https://buyer.example/customer-service?userId=1',
+            'http://buyer.filtalgo.com/customer-service?userId=1',
+            'https://u:p@buyer.filtalgo.com/customer-service?userId=1',
+            'https://buyer.filtalgo.com:8443/customer-service?userId=1',
+            '',
+        ):
+            self.assertEqual(env_origin.customer_service_mobile_url(unchanged), unchanged)
+
 
 if __name__ == '__main__':
     unittest.main()
