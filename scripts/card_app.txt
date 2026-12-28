@@ -848,9 +848,9 @@ price: `${esc(d.currentPrice)}${Number.isFinite(d.currentStock) && d.currentStoc
 picker: d.pickerHtml.replace(/data-det-sku=/g, 'data-exp-sku='),
 know: d.knowHtml,
 facts: d.detFactsHtml ? `<ul class="facts">${d.detFactsHtml}</ul>` : '',
-acts: `${d.activeCartRow ? `<span class="count"><button type="button" data-exp-qty="-1" aria-label="少一件"${SH.busy ? ' disabled' : ''}>${d.activeCartRow.quantity > 1 ? IC.minus : IC.bin}</button><span>${d.activeCartRow.quantity}</span><button type="button" data-exp-qty="1" aria-label="多一件"${SH.busy || d.activeCartRow.quantity >= 99 ? ' disabled' : ''}>${IC.plus}</button></span>` : `<button type="button" class="det-buy" data-exp="add"${d.soldOut ? ' disabled' : ''}>${d.soldOut ? '暂时没货' : '加入购物车'}</button>`}<button type="button" class="det-ask" data-exp="ask">问问它</button><button type="button" class="det-sub" data-exp="ask-seller">问商家</button>${d.mallUrl ? `<a class="det-sub" href="${esc(d.mallUrl)}" ${EXT}>去商城看 ↗</a>` : ''}`,
+acts: `${d.activeCartRow ? `<span class="count"><button type="button" data-exp-qty="-1" aria-label="少一件"${SH.busy ? ' disabled' : ''}>${d.activeCartRow.quantity > 1 ? IC.minus : IC.bin}</button><span>${d.activeCartRow.quantity}</span><button type="button" data-exp-qty="1" aria-label="多一件"${SH.busy || d.activeCartRow.quantity >= 99 ? ' disabled' : ''}>${IC.plus}</button></span>` : `<button type="button" class="det-buy" data-exp="add"${d.soldOut ? ' disabled' : ''}>${d.soldOut ? '暂时没货' : '加入购物车'}</button>`}<button type="button" class="det-ask" data-exp="ask">问问它</button>${ctx.serviceFallbackUrl ? `<a class="det-sub" href="${esc(ctx.serviceFallbackUrl)}" ${EXT}>问商家 ↗</a>` : '<button type="button" class="det-sub" data-exp="ask-seller">问商家</button>'}${d.mallUrl ? `<a class="det-sub" href="${esc(d.mallUrl)}" ${EXT}>去商城看 ↗</a>` : ''}`,
 loading: `${ctx.loading ? `<div class="fetching">${sieveSvg('spin')}<span>正在读取完整规格与评价…</span></div>` : ''}${ctx.error ? `<p class="variant-note">${esc(ctx.error)}</p>` : ''}`,
-csfb: ctx.serviceFallbackUrl ? `<p class="service-fallback" style="margin-top:8px"><a href="${esc(ctx.serviceFallbackUrl)}" ${EXT}>打开商家客服 ↗</a></p>` : '',
+csfb: '',
 more: `${(d.cmpRows.length || d.paramRows) ? `<h4>参数</h4><dl>${d.cmpRows.length ? `<div><dt>比价</dt><dd>${d.cmpRows.join('<br>')}</dd></div>` : ''}${d.paramRows}</dl>` : ''}${d.voicesHtml}${d.tailRows ? `<dl class="tail">${d.tailRows}</dl>` : ''}`,
 tales: d.detailImages.length ? `<details class="extra-fold"><summary>展开商品详情图 (${d.detailImages.length} 张)</summary><div class="exp-tales">${d.detailImages.slice(0, 12).map((u) => imgTag(u, 'det-tale', '')).join('')}</div></details>` : '',
 };
@@ -2708,8 +2708,9 @@ const retAddrText = sh.returnAddress ? (sh.returnAddress.copy_text || sh.returnA
 const cancelArmed = isArmed(`order_cancel:${sn}`);
 const dropSaleArmed = sale ? isArmed(`sale_cancel:${sale.after_sale_sn || sale.sn}`) : false;
 const ordDetailUrl = safeHttps(ord.order_detail_url || ord.order_url || ord.url);
+const ordCsUrl = safeHttps(ord.customer_service_url || parcel.customer_service_url || (sh.serviceFallbackUrl && (!sh.serviceFallbackOrderSn || sh.serviceFallbackOrderSn === sn) ? sh.serviceFallbackUrl : ''));
 let mainBtn = '';
-const linkBtns = ['<button type="button" class="mc-minor" data-sh="order-service">问商家</button>'];
+const linkBtns = [ordCsUrl ? `<a class="mc-minor" href="${esc(ordCsUrl)}" ${EXT}>问商家 ↗</a>` : '<button type="button" class="mc-minor" data-sh="order-service">问商家</button>'];
 if (ordDetailUrl) linkBtns.push(`<a class="mc-minor" href="${esc(ordDetailUrl)}" ${EXT}>订单详情 ↗</a>`);
 if (isBuyerReturn && h5FillUrl) mainBtn = `<a class="mc-main" href="${esc(h5FillUrl)}" ${EXT}>去筛电填快递单号 ↗</a>`;
 else if (isUnpaid) {
@@ -2745,7 +2746,6 @@ ${sale ? `<ol class="steps" style="--n:${steps.length}">${steps.map((lbl, i) => 
 <p style="font-size:13px;color:var(--soft);margin-bottom:10px">${sale.actual_refund_confirmed ? `实际到账：${esc(sale.actual_refund_text || yuanText(sale.actual_refund_amount))}` : '实际到账：尚未确认'}</p>` : ''}
 ${isBuyerReturn ? `<div class="send-back">${sh.returnAddress ? (sh.returnAddress.failed ? '<p style="font-size:13.5px;color:var(--soft)">没读到商家的退货地址，先问问商家</p>' : `<div class="home" style="background:var(--card)"><b>${esc(sh.returnAddress.consignee || sh.returnAddress.name || '商家退货地址')}<span>${esc(sh.returnAddress.mobile || '')}</span></b><p>${esc([sh.returnAddress.region, sh.returnAddress.detail || sh.returnAddress.address].filter(Boolean).join(' ') || retAddrText)}</p><button type="button" class="copy" data-copy-text="${esc(retAddrText)}">复制退货地址</button></div>`) : '<p style="font-size:13px;color:var(--soft)">正在读取商家退货地址…</p>'}</div>` : ''}
 <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">${mainBtn}${linkBtns.join('')}</div>
-${sh.serviceFallbackUrl && (!sh.serviceFallbackOrderSn || sh.serviceFallbackOrderSn === sn) ? `<p class="service-fallback" style="margin-top:10px"><a href="${esc(sh.serviceFallbackUrl)}" ${EXT}>打开商家客服 ↗</a></p>` : ''}
 </div>
 </div>
 </div>`;
@@ -2776,8 +2776,7 @@ ${mcThumbHtml(first.image || first.thumbnail, first.title, false)}
 <div class="mc-order-acts">
 <button type="button" class="mc-minor" data-open-order="${esc(sn)}">查看详情</button>
 ${isUnp ? `<button type="button" class="mc-main" style="min-width:96px;min-height:36px;padding:0 16px;font-size:13.5px" data-ord-pay="${esc(sn)}">去支付</button>` : `<button type="button" class="mc-minor" data-open-order="${esc(sn)}">查看物流</button>`}
-<button type="button" class="mc-minor" data-ord-service="${esc(sn)}">问商家</button>
-${sh.serviceFallbackUrl && sh.serviceFallbackOrderSn === sn ? `<a class="mc-minor" href="${esc(sh.serviceFallbackUrl)}" ${EXT}>打开商家客服 ↗</a>` : ''}
+${sh.serviceFallbackUrl && sh.serviceFallbackOrderSn === sn ? `<a class="mc-minor" href="${esc(sh.serviceFallbackUrl)}" ${EXT}>问商家 ↗</a>` : `<button type="button" class="mc-minor" data-ord-service="${esc(sn)}">问商家</button>`}
 </div>
 </article>`;
 }).join('')}</div>`)}

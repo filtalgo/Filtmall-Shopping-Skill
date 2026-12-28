@@ -199,8 +199,9 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
         self.assertNotIn("window.open('about:blank'", self.app)
         self.assertIn("res?.needs_agent_auth || res?.status === 'needs_agent_auth'", self.app)
         self.assertIn('粘贴到对话发给助手获取客服授权', self.app)
-        self.assertIn('service-fallback', self.app)
-        self.assertIn('打开商家客服 ↗', self.app)
+        self.assertNotIn('class="service-fallback"', self.app)
+        self.assertIn('问商家 ↗', self.app)
+        self.assertIn("csfb: '',", self.app)
         # Issue #4: standalone customer_service card renders ONE button (no duplicate 在筛电打开 ↗ or 点此直接打开商家客服)
         cs_start = self.app.index("} else if (sh.stage === 'customer_service') {")
         cs_end = self.app.index("} else if (sh.stage === 'address_form') {", cs_start)
@@ -209,8 +210,9 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
         self.assertIn('获取商家客服', cs_block)
         self.assertNotIn('在筛电打开 ↗', cs_block)
         self.assertNotIn('点此直接打开商家客服', cs_block)
-        # Order detail has both 问商家 and 订单详情 ↗; order list has per-order fallback slot
+        # Order detail has both 问商家 (upgraded in-place to 问商家 ↗) and 订单详情 ↗; order list upgrades in-place
         self.assertIn('const ordDetailUrl = safeHttps(ord.order_detail_url || ord.order_url || ord.url);', self.app)
+        self.assertIn('const ordCsUrl = safeHttps(ord.customer_service_url || parcel.customer_service_url', self.app)
         self.assertIn('sh.serviceFallbackUrl && sh.serviceFallbackOrderSn === sn', self.app)
 
     def test_pitfall_3_compare_grid_layout_rules(self):
