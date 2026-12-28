@@ -2904,7 +2904,7 @@ return;
 }
 if (act === 'ask-seller') {
 const { item, spu, sku, selectedSkuId } = state.exp;
-openCustomerService({ scene: 'product', goods_id: String(item?.goods_id || item?.goodsId || ''), sku_id: String(selectedSkuId || ''), title: spu?.title || item?.title || '' }, sku?.customer_service_url || sku?.service_url || item?.service_url, 'exp');
+openCustomerService({ scene: 'product', goods_id: String(item?.goods_id || item?.goodsId || ''), sku_id: String(selectedSkuId || ''), store_id: String(spu?.store_id || sku?.store_id || item?.store_id || ''), title: spu?.title || item?.title || '' }, sku?.customer_service_url || sku?.service_url || item?.service_url, 'exp');
 return;
 }
 }
@@ -3065,9 +3065,9 @@ if (ordPayBtn) { startOrderPay(ga(ordPayBtn, 'data-ord-pay'), true); return; }
 const ordSvcBtn = t.closest('[data-ord-service]');
 if (ordSvcBtn) {
 const sn = ga(ordSvcBtn, 'data-ord-service');
-const ord = SH.orderDetails[sn] || {};
+const ord = findOrd(sn);
 const parcel = SH.parcels[sn] || {};
-openCustomerService({ scene: 'order', order_sn: sn }, ord.customer_service_url || parcel.customer_service_url, 'order');
+openCustomerService({ scene: 'order', order_sn: sn, store_id: String(ord.store_id || ord.storeId || '') }, ord.customer_service_url || parcel.customer_service_url, 'order');
 return;
 }
 const addrDef = t.closest('[data-addr-def]');
@@ -3231,9 +3231,9 @@ return;
 }
 if (act === 'order-service') {
 const sn = SH.activeOrderSn;
-const ord = SH.orderDetails[sn] || {};
+const ord = findOrd(sn);
 const parcel = SH.parcels[sn] || {};
-openCustomerService({ scene: 'order', order_sn: sn }, ord.customer_service_url || parcel.customer_service_url, 'order');
+openCustomerService({ scene: 'order', order_sn: sn, store_id: String(ord.store_id || ord.storeId || '') }, ord.customer_service_url || parcel.customer_service_url, 'order');
 return;
 }
 if (act === 'logout') {

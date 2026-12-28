@@ -9,6 +9,7 @@ orders/logistics, after-sale, and 3-tier customer service cascade.
 from __future__ import annotations
 
 import base64
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, wait as wait_futures
 from datetime import datetime, timezone
 import gzip
@@ -21,7 +22,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import parse_qsl, quote, urlsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 import zlib
 
 import env_origin
@@ -1241,6 +1242,7 @@ def _normalize_order(val: Any, mobile_origin: str) -> dict[str, Any] | None:
     out: dict[str, Any] = {
         'order_sn': sn, 'raw_status': raw_st, 'status': status_label, 'status_text': status_label,
         'phase': ORDER_PHASES.get(raw_st, 'other' if raw_st else ''),
+        'store_id': _first(o.get('storeId'), o.get('store_id')),
         'created_at': _first(o.get('createTime'), o.get('create_time'), o.get('createdAt')),
         'amount_cents': ac, 'amount': _fmt_cents(ac) or '', 'items': items,
         'payment_url': link(o.get('payment_url'), bl.get('payment'), sl.get('payment'), t_url('payment'), pay=True),
@@ -1330,6 +1332,7 @@ class ShopActions:
         self.pay_cache = OrderPayCache(self.state_dir, target.gateway_origin, now=self._now)
         self._lock = threading.Lock()
         self._spu_brand_ids: dict[str, str] = {}
+        self._order_store_ids: OrderedDict[str, str] = OrderedDict()
         self._order_item_images: dict[tuple[str, ...], str] = {}
         self._preview_locks: dict[str, dict[str, Any]] = {}
         self._checkout_snapshots: dict[str, dict[str, Any]] = {}
@@ -2240,6 +2243,7 @@ class ShopActions:
 
         for o in listed['orders']:
             self._cache_order_cs(o)
+            self._cache_order_store(o)
             self._remember_order_images(o)
         return {'status': group, 'orders': listed['orders'], 'has_more': listed['has_more'], 'page': listed['page']}
 
@@ -2251,6 +2255,7 @@ class ShopActions:
         order = _normalize_order(raw.get('order'), self.target.buyer_mobile_origin) or _normalize_order(raw, self.target.buyer_mobile_origin)
         self._backfill_order_images(order, ch, conv)
         self._cache_order_cs(order)
+        self._cache_order_store(order)
         return {'order': order}
 
     def _order_pay(self, body: dict[str, Any], ch: str, _c: str) -> dict[str, Any]:
@@ -2508,7 +2513,108 @@ class ShopActions:
             return list(dict.fromkeys(keys))
         return ['general|' + store_id] if store_id else []
 
-    def _customer_service_open(self, body: dict[str, Any], _ch: str, _conv: str) -> dict[str, Any]:
+    def _cache_order_store(self, order: dict[str, Any] | None) -> None:
+        if not isinstance(order, dict):
+            return
+        osn = _first(order.get('order_sn'), order.get('orderSn'), order.get('sn'))
+        stid = _first(order.get('store_id'), order.get('storeId'))
+        if not osn or not stid:
+            return
+        with self._lock:
+            self._order_store_ids[osn] = stid
+            self._order_store_ids.move_to_end(osn)
+            while len(self._order_store_ids) > 200:
+                self._order_store_ids.popitem(last=False)
+
+    def _build_im_mobile_url(self, store_id: str, scene: str, gid: str, sid: str, osn: str, asn: str) -> str:
+        base = self.target.buyer_mobile_origin.rstrip('/') + '/pages/im/index'
+        pairs = [
+            ('userId', store_id),
+            ('scene', scene),
+            ('storeId', store_id),
+            ('goodsId', gid),
+            ('skuId', sid),
+            ('orderSn', osn),
+            ('afterSaleSn', asn),
+        ]
+        return '%s?%s' % (base, urlencode([(k, v) for k, v in pairs if v]))
+
+    def _extract_store_id(self, payload: Any) -> str:
+        d = _as_dict(payload)
+        if not d:
+            return ''
+        st = _as_dict(d.get('store')) or {}
+        val = _first(d.get('store_id'), d.get('storeId'), st.get('store_id'), st.get('storeId'))
+        if val:
+            return val
+        for key in ('order', 'after_sale', 'afterSale', 'data', 'result'):
+            sub = _as_dict(d.get(key))
+            if sub:
+                found = self._extract_store_id(sub)
+                if found:
+                    return found
+        for row in _detail_rows(d):
+            rst = _as_dict(row.get('store')) or {}
+            found = _first(row.get('store_id'), row.get('storeId'), rst.get('store_id'), rst.get('storeId'))
+            if found:
+                return found
+        return ''
+
+    def _resolve_store_id(self, store_id: str, gid: str, sid: str, osn: str, asn: str, ch: str, conv: str) -> str:
+        if store_id:
+            return store_id
+        if osn:
+            with self._lock:
+                cached_store = self._order_store_ids.get(osn, '')
+            if cached_store:
+                return cached_store
+            if self._is_signed():
+                try:
+                    raw = self.gateway.call_with_auth(self.auth, 'shopping.order.get', {'order_sn': osn}, timeout=10.0)
+                    found = self._extract_store_id(raw)
+                    if found:
+                        self._cache_order_store({'order_sn': osn, 'store_id': found})
+                        return found
+                except Exception:
+                    pass
+        if asn and self._is_signed():
+            try:
+                raw = self.gateway.call_with_auth(
+                    self.auth,
+                    'shopping.after_sale.get',
+                    {'after_sale_sn': asn, 'include_logs': False, 'include_store_address': False},
+                    timeout=10.0,
+                )
+                found = self._extract_store_id(raw)
+                if found:
+                    return found
+            except Exception:
+                pass
+        if gid:
+            try:
+                spu = self._spu_detail({'goods_id': gid}, ch, conv)
+                found = _first(spu.get('store_id'), spu.get('storeId'))
+                if found:
+                    return found
+            except Exception:
+                pass
+        if sid or gid:
+            try:
+                raw = self.gateway.call_tool(
+                    'get_product_details',
+                    {'productIds': [sid or gid]},
+                    anonymous=True,
+                    timeout=10.0,
+                    cache_ttl=240.0,
+                )
+                found = self._extract_store_id(raw)
+                if found:
+                    return found
+            except Exception:
+                pass
+        return ''
+
+    def _customer_service_open(self, body: dict[str, Any], ch: str, conv: str) -> dict[str, Any]:
         osn = _first(_pick(body, 'order_sn', 'orderSn', 'order'))
         asn = _first(_pick(body, 'after_sale_sn', 'afterSaleSn', 'after_sale'))
         gid, sid = _first(_pick(body, 'goods_id', 'goodsId')), _first(_pick(body, 'sku_id', 'skuId'))
@@ -2537,17 +2643,24 @@ class ShopActions:
                 for ck in keys:
                     self.service_cache.put(ck, gw_url, source='gateway')
                 return {'scene': scene, 'url': gw_url, 'source': 'gateway', 'fallback': False, 'order_sn': osn or None}
+
+        # Step 2.5 (Direct M-site IM URL via store_id — zero customer_service:open scope needed)
+        resolved_store = self._resolve_store_id(store_id, gid, sid, osn, asn, ch, conv)
+        if resolved_store:
+            im_url = self._build_im_mobile_url(resolved_store, scene, gid, sid, osn, asn)
+            save_keys = keys or ['general|' + resolved_store]
+            for ck in save_keys:
+                self.service_cache.put(ck, im_url, source='im_direct')
             return {
                 'scene': scene,
-                'status': 'unavailable',
-                'url': '',
-                'source': 'gateway_empty',
-                'fallback': True,
+                'url': im_url,
+                'store_id': resolved_store,
+                'source': 'im_direct',
+                'fallback': False,
                 'order_sn': osn or None,
-                'message': '暂时没拿到商家客服链接，请稍后再试',
             }
 
-        # Step 3 (<20 ms): Not authorized for direct MCP CS -> return instant copyable prompt for agent (0 A2A calls)
+        # Step 3 (<20 ms): Only fall back when even store_id cannot be resolved
         if osn:
             prompt = '帮我联系订单 %s 的商家客服' % osn
         elif asn:

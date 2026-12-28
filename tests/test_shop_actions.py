@@ -630,13 +630,15 @@ class ShopActionsTests(unittest.TestCase):
     # ------------------------------------------------------------------
     # Customer Service Fast Path (Cache -> Auth-Gated MCP -> Instant Needs-Auth)
     # ------------------------------------------------------------------
-    def test_customer_service_returns_instant_needs_agent_auth_when_scope_missing(self):
+    def test_customer_service_returns_instant_needs_agent_auth_when_scope_and_store_missing(self):
         class NeverCallA2A:
             def send(self, *args, **kwargs):
                 raise AssertionError('MUST NOT call slow A2A send when customer_service:open scope is missing!')
 
         def handler(name, args, _headers):
-            raise AssertionError('MUST NOT call MCP when scope is missing: ' + name)
+            if name in ('shopping.order.get', 'get_spu_detail', 'get_product_details'):
+                return {}
+            raise AssertionError('Unexpected MCP call: ' + name)
 
         actions, calls = self._make_actions(handler, scopes='openid profile order:read', a2a_client=NeverCallA2A())
         res = actions.dispatch('customer_service_open', {'scene': 'order', 'order_sn': 'O99'})
@@ -647,13 +649,86 @@ class ShopActionsTests(unittest.TestCase):
         self.assertEqual(res['data']['source'], 'needs_agent_auth')
         self.assertEqual(res['data']['url'], '')
         self.assertEqual(res['data']['prompt'], '帮我联系订单 O99 的商家客服')
-        self.assertEqual(calls, [])
+        self.assertEqual([c[0] for c in calls], ['shopping.order.get'])
 
-        # Product scene builds title-based copyable prompt
+        # Product scene with no store_id falls back to title-based copyable prompt
         res_p = actions.dispatch('customer_service_open', {'scene': 'product', 'goods_id': 'G1', 'sku_id': 'S1', 'title': '科薇嫚面膜'})
         self.assertTrue(res_p['ok'])
         self.assertTrue(res_p['data']['needs_agent_auth'])
         self.assertEqual(res_p['data']['prompt'], '帮我联系「科薇嫚面膜」的商家客服')
+
+        # General scene without store_id performs 0 MCP calls
+        before = len(calls)
+        res_g = actions.dispatch('customer_service_open', {'scene': 'general'})
+        self.assertTrue(res_g['ok'])
+        self.assertTrue(res_g['data']['needs_agent_auth'])
+        self.assertEqual(len(calls), before)
+
+    def test_customer_service_direct_im_url_via_store_id_without_scope(self):
+        class NeverCallA2A:
+            def send(self, *args, **kwargs):
+                raise AssertionError('MUST NOT call slow A2A send!')
+
+        def handler(name, args, _headers):
+            if name == 'get_spu_detail':
+                if args.get('goods_id') == 'G_SPU':
+                    return {'goods_id': 'G_SPU', 'goods_name': '测试面膜', 'store_id': '20001', 'skus': [{'sku_id': 'S_SPU', 'price': 29.9}]}
+                return {}
+            if name == 'get_product_details':
+                return {'items': [{'sku_id': 'S_DET', 'goods_id': 'G_DET', 'store': {'store_id': '20002', 'name': '专卖店'}}]}
+            if name == 'shopping.order.list':
+                return {'orders': [{'sn': 'O_LIST', 'orderStatus': 'UNDELIVERED', 'storeId': '30001', 'flowPrice': 49.0, 'orderItems': []}]}
+            if name == 'shopping.order.get':
+                if args.get('order_sn') == 'O_GET':
+                    return {'order': {'sn': 'O_GET', 'orderStatus': 'UNPAID', 'storeId': '30002', 'flowPrice': 59.0, 'orderItems': []}}
+                return {}
+            raise AssertionError('Unexpected MCP call: ' + name)
+
+        actions, calls = self._make_actions(handler, scopes='openid profile order:read', a2a_client=NeverCallA2A())
+
+        # 1. Product via get_spu_detail -> im_direct + cached
+        r1 = actions.dispatch('customer_service_open', {'scene': 'product', 'goods_id': 'G_SPU', 'sku_id': 'S_SPU'})
+        self.assertTrue(r1['ok'])
+        self.assertEqual(r1['data']['source'], 'im_direct')
+        self.assertFalse(r1['data']['fallback'])
+        self.assertEqual(
+            r1['data']['url'],
+            'https://pre-m.filtalgo.com/pages/im/index?userId=20001&scene=product&storeId=20001&goodsId=G_SPU&skuId=S_SPU',
+        )
+        before = len(calls)
+        r1_cached = actions.dispatch('customer_service_open', {'scene': 'product', 'goods_id': 'G_SPU', 'sku_id': 'S_SPU'})
+        self.assertEqual(r1_cached['data']['source'], 'cache')
+        self.assertEqual(len(calls), before)
+
+        # 2. Product via get_product_details fallback when get_spu_detail has no store_id
+        r2 = actions.dispatch('customer_service_open', {'scene': 'product', 'goods_id': 'G_DET', 'sku_id': 'S_DET'})
+        self.assertTrue(r2['ok'])
+        self.assertEqual(r2['data']['source'], 'im_direct')
+        self.assertEqual(
+            r2['data']['url'],
+            'https://pre-m.filtalgo.com/pages/im/index?userId=20002&scene=product&storeId=20002&goodsId=G_DET&skuId=S_DET',
+        )
+
+        # 3. Order via _order_list cached store_id (0 extra MCP calls!)
+        actions.dispatch('order_list', {'status': 'all'})
+        before = len(calls)
+        r3 = actions.dispatch('customer_service_open', {'scene': 'order', 'order_sn': 'O_LIST'})
+        self.assertTrue(r3['ok'])
+        self.assertEqual(r3['data']['source'], 'im_direct')
+        self.assertEqual(
+            r3['data']['url'],
+            'https://pre-m.filtalgo.com/pages/im/index?userId=30001&scene=order&storeId=30001&orderSn=O_LIST',
+        )
+        self.assertEqual(len(calls), before)
+
+        # 4. Cold order via shopping.order.get
+        r4 = actions.dispatch('customer_service_open', {'scene': 'order', 'order_sn': 'O_GET'})
+        self.assertTrue(r4['ok'])
+        self.assertEqual(r4['data']['source'], 'im_direct')
+        self.assertEqual(
+            r4['data']['url'],
+            'https://pre-m.filtalgo.com/pages/im/index?userId=30002&scene=order&storeId=30002&orderSn=O_GET',
+        )
 
     def test_customer_service_prioritizes_mobile_h5_and_normalizes_cached_buyer_url(self):
         def handler(name, args, _headers):
@@ -874,19 +949,24 @@ class ShopActionsTests(unittest.TestCase):
         self.assertTrue(sku['data']['comparisons'][0]['historical'])
         self.assertIsNone(sku['data']['comparisons'][0]['saving_cents'])
 
-    def test_customer_service_mcp_error_returns_clean_unavailable_without_a2a(self):
+    def test_customer_service_mcp_error_falls_back_to_im_direct_or_needs_auth_without_a2a(self):
         def handler(name, args, _headers):
             if name == 'shopping.customer_service.open':
                 raise mcp_gateway.GatewayError('UPSTREAM_ERROR', 'cs down')
+            if name == 'shopping.order.get':
+                return {'order': {'sn': 'O_ERR', 'orderStatus': 'UNPAID', 'storeId': '40001', 'orderItems': []}}
             raise AssertionError('Unexpected: ' + name)
 
         actions, calls = self._make_actions(handler, scopes='openid customer_service:open')
         res = actions.dispatch('customer_service_open', {'scene': 'order', 'order_sn': 'O_ERR'})
         self.assertTrue(res['ok'])
-        self.assertEqual(res['data']['status'], 'unavailable')
-        self.assertEqual(res['data']['url'], '')
-        self.assertEqual(res['data']['source'], 'gateway_empty')
-        self.assertEqual([c[0] for c in calls], ['shopping.customer_service.open'])
+        self.assertEqual(res['data']['source'], 'im_direct')
+        self.assertFalse(res['data']['fallback'])
+        self.assertEqual(
+            res['data']['url'],
+            'https://pre-m.filtalgo.com/pages/im/index?userId=40001&scene=order&storeId=40001&orderSn=O_ERR',
+        )
+        self.assertEqual([c[0] for c in calls], ['shopping.customer_service.open', 'shopping.order.get'])
 
     def test_order_pay_cache_persists_restores_cold_fallback_evicts_and_isolates_envs(self):
         # 1. _checkout_submit persists order-pay-cache.json -> _order_pay restores cached URL/cs across restarts
