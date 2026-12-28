@@ -798,6 +798,54 @@ class SingleCardIntegrationTests(unittest.TestCase):
             self.assertEqual(Path(res_real['display_file']).stat().st_mode & 0o777, 0o600)
             self.assertEqual(Path(res_real['display_file']).parent.stat().st_mode & 0o777, 0o700)
 
+    def test_workspace_out_dir_contains_only_html_while_md_routes_to_state_dir(self):
+        import hashlib
+        conv = 'conv-ws-out-dir'
+        conv_hash = hashlib.sha256(conv.encode()).hexdigest()[:16]
+        ws_cards = self.out_dir.parent / 'workspace' / 'filtmall-cards'
+        ws_cards.mkdir(parents=True, exist_ok=True)
+        chmod_calls = []
+
+        def fake_chmod(path, mode):
+            chmod_calls.append((Path(path), mode))
+
+        client = StubClient(self.state_dir, sends=[_product_reply()])
+        with patch.object(service, '_set_posix_mode', side_effect=fake_chmod):
+            res = service.handle(
+                client,
+                {
+                    'op': 'send',
+                    'conversation': conv,
+                    'text': '推荐一款保湿面膜',
+                    'host': 'workbuddy',
+                    'out_dir': str(ws_cards),
+                },
+                'md',
+                str(self.out_dir),
+            )
+
+        # Workspace out_dir must contain ONLY .html card(s), zero .md helper artifacts.
+        self.assertEqual(list(ws_cards.rglob('*.md')), [])
+        html_files = list(ws_cards.rglob('*.html'))
+        self.assertEqual(len(html_files), 1)
+        self.assertEqual(Path(res['html_file']).resolve(), html_files[0].resolve())
+
+        # display_file / brief_file / answer_file are routed privately inside state_dir/output/<conv_hash>/md.
+        expected_md_dir = (self.state_dir / 'output' / conv_hash / 'md').resolve()
+        for key in ('display_file', 'brief_file', 'answer_file'):
+            p = Path(res[key])
+            self.assertTrue(p.is_file(), key)
+            self.assertEqual(p.parent.resolve(), expected_md_dir, key)
+        self.assertIn((expected_md_dir, 0o700), [(p.resolve(), m) for p, m in chmod_calls])
+        file_modes = [m for p, m in chmod_calls if p.name.startswith('.commerce-')]
+        self.assertEqual(file_modes[0], 0o644)  # public HTML card in workspace
+        self.assertEqual(file_modes[1:], [0o600, 0o600, 0o600])  # display, brief, answer
+        if os.name != 'nt':
+            self.assertEqual(html_files[0].stat().st_mode & 0o777, 0o644)
+            self.assertEqual(expected_md_dir.stat().st_mode & 0o777, 0o700)
+            for key in ('display_file', 'brief_file', 'answer_file'):
+                self.assertEqual(Path(res[key]).stat().st_mode & 0o777, 0o600, key)
+
 
 if __name__ == '__main__':
     unittest.main()

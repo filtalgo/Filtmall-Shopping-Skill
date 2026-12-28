@@ -512,12 +512,12 @@ async function tryPing() {
 if (!state.liveBase || state.online) return;
 pingAttempts += 1;
 try {
-const p = await rawFetch('ping', undefined, 2000);
+const p = await rawFetch('ping', undefined, 900);
 markOnline(p);
 syncSingleRev(p);
 } catch {
-if (pingAttempts < 12) {
-schedulePingRetry(800);
+if (pingAttempts < 3) {
+schedulePingRetry(450);
 } else {
 state.connecting = false;
 state.online = false;
@@ -779,14 +779,14 @@ if (saveEl) {
 const save = bestLiveSaving(item.samples || item.price_samples, item.price);
 saveEl.innerHTML = save ? `<b>省 ${esc(save.diff)}</b>${esc(save.platform)}同款 ${esc(save.compText)}` : '';
 }
-const buyBtn = cardEl.querySelector('.trio-acts .buy');
-if (buyBtn) {
 const info = trioBuyInfo(item);
-buyBtn.className = `buy${item.sold ? ' sold' : ''}${info.cartRow ? ' has' : ''}`;
+cardEl.querySelectorAll('.buy').forEach((buyBtn) => {
+const isInline = buyBtn.classList.contains('buy-inline');
+buyBtn.className = `buy${isInline ? ' buy-inline' : ''}${item.sold ? ' sold' : ''}${info.cartRow ? ' has' : ''}`;
 buyBtn.setAttribute('data-trio', info.action);
 buyBtn.disabled = Boolean(item.sold);
 buyBtn.textContent = info.label;
-}
+});
 }
 function syncVisibleCartButtons() {
 if (state.inDetail) { patchExpandedSections(); return; }
@@ -815,16 +815,17 @@ const factsHtml = [
 ...(butLine ? [`<li class="no">${hexMark('no')}<span><b>留意</b>${esc(butLine)}</span></li>`] : []),
 ].join('');
 return `<article class="trio-card" data-trio-card="${idx}" data-trio="open" data-idx="${idx}">
-<div class="trio-head">
 <div class="trio-photo">${photoHtml}<span class="trio-no">${idx + 1}</span></div>
 <div class="trio-meta">
 <h3 class="trio-title">${esc(item.short_name || item.title || '商品')}</h3>
 ${item.sub ? `<p class="trio-sub">${esc(item.sub)}</p>` : ''}
+<div class="trio-cash-row">
 <p class="trio-cash"><span class="yen">${esc(price)}</span>${item.unit_price ? `<small>${esc(item.unit_price)}</small>` : ''}${item.origin_price ? `<small><s>${esc(yuanText(item.origin_price))}</s></small>` : ''}${availText ? `<small class="gone">${esc(availText)}</small>` : ''}</p>
-<p class="trio-save">${save ? `<b>省 ${esc(save.diff)}</b>${esc(save.platform)}同款 ${esc(save.compText)}` : ''}</p>
+<button type="button" class="buy buy-inline${item.sold ? ' sold' : ''}${info.cartRow ? ' has' : ''}" data-trio="${info.action}" data-idx="${idx}"${item.sold ? ' disabled' : ''}>${esc(info.label)}</button>
 </div>
 </div>
 <div class="trio-body">
+<p class="trio-save">${save ? `<b>省 ${esc(save.diff)}</b>${esc(save.platform)}同款 ${esc(save.compText)}` : ''}</p>
 <p class="trio-must">${mustHtml}</p>
 ${factsHtml ? `<ul class="facts">${factsHtml}</ul>` : ''}
 <div class="trio-acts">
@@ -2453,8 +2454,8 @@ const items = Array.isArray(p.items) ? p.items : [];
 const link = safeHttps(p.url);
 const cleanSum = cleanPlainSummary(p.summary);
 const summary = isAddr
-? ((cleanSum && !/收货地址|管理地址/.test(cleanSum)) ? cleanSum : (items.length ? `共 ${items.length} 个收货地址，本地服务暂未连接。` : '本地服务暂未连接，点击上方「重连」即可实时管理收货地址。'))
-: (cleanSum || '本地服务暂未连接，以下为最近一次快照。点击上方「重连」即可实时操作。');
+? ((cleanSum && !/收货地址|管理地址/.test(cleanSum)) ? cleanSum : (state.connecting ? '正在连接本地服务，以下为当前快照…' : (items.length ? `共 ${items.length} 个收货地址，本地服务暂未连接。` : '本地服务暂未连接，点击上方「重连」即可实时管理收货地址。')))
+: (cleanSum || (state.connecting ? '正在连接本地服务，以下为当前快照…' : '本地服务暂未连接，以下为最近一次快照。点击上方「重连」即可实时操作。'));
 const listHtml = isAddr
 ? (items.length ? `<div class="homes grid-two" style="margin-bottom:12px">${items.map((a) => {
 const isDef = Boolean(a.is_default || a.isDefault);
@@ -2484,7 +2485,7 @@ const subTabs = `<div class="mc-tabs" role="tablist">
 <button type="button" role="tab" data-sh-tab="address" aria-selected="${sh.tab === 'address'}">收货地址</button>
 <button type="button" role="tab" data-sh-tab="me" aria-selected="${sh.tab === 'me'}">账号</button>
 </div>`;
-if (!state.online && !state.connecting && state.rootTradeKind && !sh.cartLoaded && !sh.orders && !sh.bill && sh.stage !== 'customer_service' && sh.stage !== 'a2a_auth') {
+if (!state.online && state.rootTradeKind && !sh.cartLoaded && !sh.orders && !sh.bill && sh.stage !== 'customer_service' && sh.stage !== 'a2a_auth') {
 stageEl.innerHTML = renderOfflineTradeSnapshot();
 return;
 }

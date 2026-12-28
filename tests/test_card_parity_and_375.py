@@ -209,7 +209,7 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
         self.assertIn('.cmp-meta .save b{margin-right:6px', self.css)
         self.assertIn('text-align:left', self.css)
         self.assertIn('overflow-wrap:anywhere', self.css)
-        self.assertRegex(self.css, r'@container\s*\(max-width:520px\)\{[^}]*\.cmp-grid\{grid-template-columns:1fr\}')
+        self.assertRegex(self.css, r'@media\s*\(max-width:560px\)\{[^}]*\.cmp-grid\{grid-template-columns:1fr\}')
 
     def test_pitfall_4_analysis_4tab_prototype_and_citation_jump(self):
         self.assertIn("studyTab: 'sides'", self.app)
@@ -223,13 +223,25 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
     def test_pitfall_5_375px_zero_horizontal_scroll_guards(self):
         self.assertIn('overflow-x:clip', self.css)
         self.assertIn('grid-template-columns:repeat(auto-fit,minmax(96px,1fr))', self.css)
+        # Android/X5 WebView compatibility: zero @container, zero container-type, zero color-mix()
+        self.assertNotIn('@container', self.css)
+        self.assertNotIn('container-type', self.css)
+        self.assertNotIn('color-mix(', self.css)
+        self.assertIn('--pill:', self.css)
+        self.assertIn('--hot-bg:', self.css)
+        # Mobile 2-row top bar + prototype 2-col .trio-card with inline buy button + ultra-narrow <=350px full-width body
         self.assertIn('.sd-brand{flex:1 1 100%;width:100%;flex-wrap:wrap', self.css)
-        self.assertIn('.sd-chrome-right{flex:1 1 100%;width:100%;margin-left:0;justify-content:flex-start;gap:6px;flex-wrap:nowrap}', self.css)
-        self.assertIn('.trio-head{display:grid;grid-template-columns:92px minmax(0,1fr);gap:12px;align-items:center}', self.css)
-        self.assertIn('.trio-body{display:block;width:100%;padding-top:8px}', self.css)
-        self.assertIn('class="trio-head"', self.app)
-        self.assertIn('class="trio-meta"', self.app)
-        self.assertRegex(self.css, r'@media\s*\(max-width:380px\)\{[^}]*\.region-grid\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)\}')
+        self.assertIn('.sd-chrome-right{flex:1 1 100%;width:100%;margin-left:0;justify-content:flex-start;gap:6px;flex-wrap:wrap}', self.css)
+        self.assertIn('.trio-card{display:grid;grid-template-columns:104px minmax(0,1fr);gap:0 12px;align-items:start', self.css)
+        self.assertIn('.trio-photo{grid-column:1;grid-row:1 / span 2;width:104px;height:104px;border-radius:14px}', self.css)
+        self.assertIn('.trio-cash-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap', self.css)
+        self.assertIn('.buy-inline{display:inline-flex', self.css)
+        self.assertIn('@media (max-width:350px){.trio-card{grid-template-columns:84px minmax(0,1fr)', self.css)
+        self.assertIn('.trio-body{grid-column:1 / -1;grid-row:2;padding-top:2px}', self.css)
+        self.assertIn('class="trio-cash-row"', self.app)
+        self.assertIn('buy buy-inline', self.app)
+        self.assertIn("cardEl.querySelectorAll('.buy').forEach", self.app)
+        self.assertRegex(self.css, r'@media\s*\(max-width:390px\)\{[^}]*\.region-grid\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)\}')
 
     def test_pitfall_6_single_screen_sheet_and_qr_cap(self):
         # Branch B uses full-width .mc-page independent trade cards (no floating .sd-basket/.sd-veil overlay) + QR cap
@@ -309,8 +321,11 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
             '本地服务已断开 · 重连',
             'data-chrome="reconnect"',
             'es.onopen =',
-            "es.addEventListener('ready'",
-            'pingAttempts < 12',
+            'es.addEventListener(\'ready\'',
+            'pingAttempts < 3',
+            'schedulePingRetry(450)',
+            '正在连接本地服务，以下为当前快照…',
+            "!state.online && state.rootTradeKind && !sh.cartLoaded",
             'async function probeOnline(',
             '!(await probeOnline(1200))',
         ):

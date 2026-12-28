@@ -1305,8 +1305,8 @@ def write_outputs(payload, request, default_out_dir, *, client=None, live_ctx=No
     """按所选格式保存商品和购物车产物，正文单独保存。"""
     started = time.monotonic()
     conversation = request['conversation']
-    directory = Path(request.get('out_dir') or default_out_dir or Path.home() / '.local/state/filtalgo-agent/output')
-    directory = directory / hashlib.sha256(conversation.encode()).hexdigest()[:16]
+    conv_hash = hashlib.sha256(conversation.encode()).hexdigest()[:16]
+    directory = Path(request.get('out_dir') or default_out_dir or Path.home() / '.local/state/filtalgo-agent/output') / conv_hash
     custom = dict(request.get('out_dirs') or {})
     for key in OUTPUT_PATH_KEYS:
         if key in request:
@@ -1342,7 +1342,14 @@ def write_outputs(payload, request, default_out_dir, *, client=None, live_ctx=No
     overwritable = {Path(value).expanduser().resolve() for value in custom.values()}
     stamp = time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex
     single_mode = isinstance(live_ctx, dict)
-    md_dir = (directory / 'md') if single_mode else directory
+    if single_mode and request.get('out_dir'):
+        # 宿主显式把 out_dir 指到会话工作区时，仅把用户可见 HTML 卡片落进工作区；
+        # display/brief/answer 等 .md 辅助产物继续私有落在 state_dir 内，避免撑爆云桌面工作区产物条。
+        md_dir = Path(live_ctx['state_dir']) / 'output' / conv_hash / 'md'
+    elif single_mode:
+        md_dir = directory / 'md'
+    else:
+        md_dir = directory
     def target_path(key, suffix):
         if key in custom:
             return Path(custom[key]).expanduser().resolve()
