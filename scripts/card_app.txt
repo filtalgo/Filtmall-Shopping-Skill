@@ -487,7 +487,7 @@ state.rootHydrated = true;
 hydrateRootTrade();
 } else {
 prefetchRecommendations();
-if ((state.trioOpen >= 0 || state.inDetail) && (!state.exp.spu || !state.exp.sku)) {
+if ((state.trioOpen >= 0 || state.inDetail || (document.getElementById('sd-trio-open') && state.exp.item)) && (!state.exp.spu || !state.exp.sku)) {
 const it = state.exp.item || {};
 const gId = String(it.goods_id || it.goodsId || '');
 const sId = String(state.exp.selectedSkuId || it.sku_id || it.skuId || '');
@@ -790,7 +790,7 @@ const snap = activeSnap();
 if (snap.view === 'recommendations') {
 const items = Array.isArray(snap.payload?.items) ? snap.payload.items : [];
 items.forEach((_, idx) => patchTrioCardMeta(idx));
-if (state.trioOpen >= 0) patchExpandedSections();
+if (state.trioOpen >= 0 || items.length === 1) patchExpandedSections();
 } else if (snap.view === 'analysis' && !SH.open) {
 renderStage();
 }
@@ -880,7 +880,7 @@ return `<section class="exp-deep" id="sd-exp-deep"><div class="more" data-exp-sl
 }
 function patchExpandedSections() {
 const host = document.getElementById('sd-trio-open');
-if (!host || (state.trioOpen < 0 && !state.inDetail) || !state.exp.item) return;
+if (!host || !state.exp.item) return;
 const deep = document.getElementById('sd-exp-deep');
 const s = expSlotMap(state.exp);
 const prev = state.exp._slots || (state.exp._slots = {});
@@ -963,8 +963,9 @@ else if (!ok && state.trioOpen === idx) { state.exp.loading = false; patchExpand
 async function loadExpandedData(goodsId, skuId) {
 const myIdx = state.trioOpen;
 const myDet = state.inDetail;
+const myItem = state.exp.item;
 const mySku = String(skuId || '');
-const alive = () => (myDet ? state.inDetail : state.trioOpen === myIdx);
+const alive = () => state.exp.item === myItem && (myDet ? state.inDetail : state.trioOpen === myIdx);
 const cachedSpu = goodsId ? cacheGet(spuCache, goodsId) : null;
 const cachedSku = skuId ? cacheGet(skuCache, `${skuId}|${goodsId}`) : null;
 if (cachedSpu && state.exp.spu !== cachedSpu) {
@@ -1026,17 +1027,19 @@ if (items.length === 1 && state.trioOpen < 0) {
 const item = items[0];
 const gId = String(item.goods_id || item.goodsId || '');
 const sId = String(item.sku_id || item.skuId || '');
+const keep = state.exp.item === item;
+const curSku = (keep && state.exp.selectedSkuId) ? state.exp.selectedSkuId : sId;
 state.exp = {
 idx: 0,
 item,
-spu: (gId ? cacheGet(spuCache, gId) : null) || item._spu || null,
-sku: (sId ? cacheGet(skuCache, `${sId}|${gId}`) : null) || item._sku || null,
-selectedSkuId: sId,
+spu: (gId ? cacheGet(spuCache, gId) : null) || (keep ? state.exp.spu : null) || item._spu || null,
+sku: (curSku ? cacheGet(skuCache, `${curSku}|${gId}`) : null) || (keep && curSku === state.exp.selectedSkuId ? state.exp.sku : null) || (curSku === sId ? item._sku : null) || null,
+selectedSkuId: curSku,
 initialSkuId: sId,
-galleryIdx: 0,
+galleryIdx: keep ? (state.exp.galleryIdx || 0) : 0,
 loading: false,
 error: '',
-serviceFallbackUrl: '',
+serviceFallbackUrl: keep ? (state.exp.serviceFallbackUrl || '') : '',
 };
 return `<div class="trio expanded" id="sd-trio">${renderExpandedCard(state.exp)}</div>${renderExpandedDeep(state.exp)}`;
 }

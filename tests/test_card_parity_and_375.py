@@ -489,6 +489,17 @@ class FrontendParityAnd8PitfallsTests(unittest.TestCase):
             self.assertEqual(res2.returncode, 0, res2.stderr)
             self.assertIn('QR_OK:', res2.stdout)
 
+    def test_single_item_recommendation_spec_thumbnail_and_cart_sync(self):
+        self.assertIn('if (!host || !state.exp.item) return;', self.app)
+        self.assertNotIn('if (!host || (state.trioOpen < 0 && !state.inDetail) || !state.exp.item) return;', self.app)
+        self.assertIn('if (state.trioOpen >= 0 || items.length === 1) patchExpandedSections();', self.app)
+        self.assertIn("document.getElementById('sd-trio-open') && state.exp.item", self.app)
+        self.assertIn('const myItem = state.exp.item;', self.app)
+        self.assertIn('const alive = () => state.exp.item === myItem && (myDet ? state.inDetail : state.trioOpen === myIdx);', self.app)
+        self.assertIn('const keep = state.exp.item === item;', self.app)
+        self.assertIn('const curSku = (keep && state.exp.selectedSkuId) ? state.exp.selectedSkuId : sId;', self.app)
+        self.assertIn('galleryIdx: keep ? (state.exp.galleryIdx || 0) : 0,', self.app)
+
 
 if __name__ == '__main__':
     unittest.main()
