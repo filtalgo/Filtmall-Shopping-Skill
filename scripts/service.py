@@ -509,7 +509,13 @@ def _merge_checkout_pair(preview, session, same_id=False):
     )
     value['status'] = 'current'
     value['items'] = preview_value.get('items') or session_value.get('items') or []
-    value['amounts'] = preview_value.get('amounts') or session_value.get('amounts') or {}
+    # Equal totals can hide a shipping charge offset by a discount.
+    # Keep one breakdown intact. A total-only session adds no line details.
+    session_amounts = session_value.get('amounts')
+    if after and any(key in session_amounts for key in ('goods', 'shipping', 'discount')):
+        value['amounts'] = session_amounts
+    else:
+        value['amounts'] = preview_value.get('amounts') or session_amounts or {}
     value['checkout_status'] = session_value.get('checkout_status', preview_value.get('checkout_status'))
     value['payment_status'] = session_value.get('payment_status', preview_value.get('payment_status'))
     value['links'] = session_value.get('links') or preview_value.get('links') or []
