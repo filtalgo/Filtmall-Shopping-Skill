@@ -71,6 +71,38 @@ class CheckoutMergeTests(unittest.TestCase):
         self.assertEqual(document['revision'], 2)
         self.assertEqual(document['display_order'], 1)
 
+    def test_equal_total_keeps_session_shipping_and_discount(self):
+        quote = preview()
+        order = session()
+        amounts = order['value']['amounts']
+        amounts.update({
+            'goods': {'currency': 'CNY', 'minor_units': 7900},
+            'shipping': {'currency': 'CNY', 'minor_units': 500},
+            'discount': {'currency': 'CNY', 'minor_units': 500},
+        })
+
+        merged = service.merge_checkout_documents([(quote, 'checkout'), (order, 'checkout')])
+
+        self.assertEqual(len(merged), 1)
+        value = merged[0][0]['value']
+        self.assertEqual(value['amounts'], amounts)
+        self.assertEqual(value['items'], quote['value']['items'])
+        self.assertEqual(quote['value']['amounts']['shipping']['minor_units'], 0)
+
+    def test_total_only_session_preserves_preview_breakdown(self):
+        quote = preview()
+        merged = service.merge_checkout_documents([(quote, 'checkout'), (session(), 'checkout')])
+        self.assertEqual(merged[0][0]['value']['amounts'], quote['value']['amounts'])
+
+    def test_partial_session_breakdown_does_not_inherit_stale_preview_fees(self):
+        quote = preview()
+        order = session()
+        amounts = order['value']['amounts']
+        amounts['shipping'] = {'currency': 'CNY', 'minor_units': 500}
+
+        merged = service.merge_checkout_documents([(quote, 'checkout'), (order, 'checkout')])
+        self.assertEqual(merged[0][0]['value']['amounts'], amounts)
+
     def test_different_checkout_ids_same_amount_quantity_are_merged(self):
         merged = service.merge_checkout_documents([
             (preview('checkout-1'), 'checkout'),
